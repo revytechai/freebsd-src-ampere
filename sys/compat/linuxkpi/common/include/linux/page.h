@@ -82,7 +82,23 @@ pgprot2cachemode(pgprot_t prot)
 
 #define	pgprot_noncached(prot)		\
 	(((prot) & VM_PROT_ALL) | cachemode2protval(VM_MEMATTR_UNCACHEABLE))
-#ifdef VM_MEMATTR_WRITE_COMBINING
+#if defined(__aarch64__)
+#include <linux/pcie_mappings.h>
+/*
+ * arm64 VM_MEMATTR_WRITE_COMBINING is Normal write-through cacheable, which
+ * must not be used for the PCIe BARs of a platform that needs the forced
+ * device mappings: there pgprot_writecombine is Normal non-cacheable,
+ * everywhere else it is stock.  It is used on mmap paths with VM locks
+ * held, so the state is read without deciding or waiting.
+ * Neither macro ever returns Device: the Device conversion for the device
+ * windows is made in one place, where the scope (kernel or user mapping) is
+ * known, so a user page is never Device memory.
+ */
+#define	pgprot_writecombine(prot)	\
+	(((prot) & VM_PROT_ALL) | cachemode2protval(			\
+	    lkpi_pcie_mappings_wc_attr(platform_pcie_mappings_peek(),	\
+	    VM_MEMATTR_WRITE_COMBINING, VM_MEMATTR_UNCACHEABLE)))
+#elif defined(VM_MEMATTR_WRITE_COMBINING)
 #define	pgprot_writecombine(prot)	\
 	(((prot) & VM_PROT_ALL) | cachemode2protval(VM_MEMATTR_WRITE_COMBINING))
 #else

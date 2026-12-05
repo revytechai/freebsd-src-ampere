@@ -563,6 +563,8 @@
         ..
         aio
         ..
+        alignfixup
+        ..
         arch
         ..
         audit
@@ -904,6 +906,8 @@
             ..
         ..
         libkern
+        ..
+        linuxkpi
         ..
         mac
             bsdextended

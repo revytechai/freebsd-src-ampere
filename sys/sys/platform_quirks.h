@@ -175,6 +175,25 @@ platform_quirks_flags_value(unsigned int flags, int decided, char *buf,
 #define	PQ_SAFETY_FLAGS	(PQ_PCIE_DEVICE_MAPPINGS | PQ_ALIGN_FIXUP)
 
 /*
+ * The device windows of a platform: the ranges of physical addresses where
+ * its PCIe devices are, [start, end).  The forced device mappings are for
+ * these ranges only, and a range that overlaps RAM is never in a window,
+ * see lkpi_pcie_mappings_in_ram().  The windows belong to the row of the
+ * platform: a correction on another system is one more row, with its own
+ * windows, and no change to the fix.
+ *
+ * A platform whose windows are not known (it could not be told apart, or
+ * its row carries none) has no windows, and every range that is not RAM
+ * is taken for one: the safe answer, because a mapping that is forced
+ * where it need not be costs speed, and one that is not forced where it
+ * must be corrupts a write.
+ */
+struct platform_window {
+	uint64_t	start;		/* the first address of the window */
+	uint64_t	end;		/* the first address after it */
+};
+
+/*
  * The width of the fields of an ACPI table header, in bytes.  The
  * signature is four bytes, the OEM id six and the table id eight; the
  * last two are space padded.
@@ -377,6 +396,9 @@ struct platform_quirk_entry {
 	const char		*name;
 	unsigned int		flags;
 	const char		*reference;
+	/* The device windows of the platform: NULL when not known. */
+	const struct platform_window	*windows;
+	size_t			nwindows;
 };
 
 /*
@@ -390,10 +412,20 @@ struct platform_quirk_entry {
 #define	PQ_ALTRA_32BIT_READS	0
 
 /* The forced device mappings. */
-#define	PQ_ALTRA_MAPPINGS	0
+#define	PQ_ALTRA_MAPPINGS	PQ_PCIE_DEVICE_MAPPINGS
 
 /* The alignment fault fixup. */
-#define	PQ_ALTRA_ALIGN_FIXUP	0
+#define	PQ_ALTRA_ALIGN_FIXUP	PQ_ALIGN_FIXUP
+
+/*
+ * The device windows of the Ampere Altra: below 2 GiB, and the two high
+ * windows at 0x2000_0000_0000 and 0x6000_0000_0000.
+ */
+#define	PQ_ALTRA_WINDOW_LOW_END		0x80000000UL
+#define	PQ_ALTRA_WINDOW_HIGH0_START	0x200000000000UL
+#define	PQ_ALTRA_WINDOW_HIGH0_END	0x400000000000UL
+#define	PQ_ALTRA_WINDOW_HIGH1_START	0x600000000000UL
+#define	PQ_ALTRA_WINDOW_HIGH1_END	0x800000000000UL
 
 /*
  * The registry.  A platform may have one row with all of its quirks, or
@@ -412,6 +444,11 @@ struct platform_quirk_entry {
 static __inline const struct platform_quirk_entry *
 platform_quirk_table(size_t *count)
 {
+	static const struct platform_window altra_windows[] = {
+		{ 0, PQ_ALTRA_WINDOW_LOW_END },
+		{ PQ_ALTRA_WINDOW_HIGH0_START, PQ_ALTRA_WINDOW_HIGH0_END },
+		{ PQ_ALTRA_WINDOW_HIGH1_START, PQ_ALTRA_WINDOW_HIGH1_END },
+	};
 	static const struct platform_quirk_entry table[] = {
 		{
 			.match = {
@@ -425,6 +462,9 @@ platform_quirk_table(size_t *count)
 			.flags = PQ_ALTRA_32BIT_READS | PQ_ALTRA_MAPPINGS |
 			    PQ_ALTRA_ALIGN_FIXUP,
 			.reference = "Ampere Altra erratum 82288 (PCIE_65)",
+			.windows = altra_windows,
+			.nwindows = sizeof(altra_windows) /
+			    sizeof(altra_windows[0]),
 		},
 	};
 
@@ -444,6 +484,12 @@ struct platform_quirk_result {
 	const char	*reference;	/* the reference of the platform */
 	/* A row of the same vendor that did not match, or NULL. */
 	const char	*near_name;
+	/*
+	 * The device windows of the first matching row that has any, or
+	 * NULL: then every range that is not RAM is taken for one.
+	 */
+	const struct platform_window	*windows;
+	size_t		nwindows;
 };
 
 /*
@@ -465,9 +511,16 @@ platform_quirk_lookup_in(const struct platform_quirk_entry *table,
 	result->name = NULL;
 	result->reference = NULL;
 	result->near_name = NULL;
+	result->windows = NULL;
+	result->nwindows = 0;
 	for (i = 0; i < count; i++) {
 		if (!platform_identity_matches(&table[i].match, id))
 			continue;
+		if (result->windows == NULL && table[i].windows != NULL &&
+		    table[i].nwindows != 0) {
+			result->windows = table[i].windows;
+			result->nwindows = table[i].nwindows;
+		}
 		if (!result->matched) {
 			result->matched = 1;
 			result->name = table[i].name;
@@ -639,37 +692,6 @@ platform_quirks_boot_message_base(int reason, const char *name,
 }
 
 /*
- * Decide once.  The word that guards a decision is NEW (nobody has
- * started), BUSY (one caller is deciding) or DONE (the decision is
- * published), and may carry EARLY.  The caller that finds it NEW makes
- * the decision, which writes all of it (the flags, the name, the
- * reference and the reason), and only then publishes DONE with a release
- * store; every other caller waits for DONE, so that nobody can see part
- * of the decision.  A reader that sees DONE with an acquire load sees
- * all of it.  The decision must not ask for the decision itself, or it
- * would wait for itself.
- *
- * EARLY is set, with the same word, by a fix that had to be told the
- * provisional answer because the decision could not be made yet.  Setting
- * EARLY and starting the decision are both compare-and-swaps of this one
- * word, so either the decision starts after EARLY was set and sees it, or
- * it started first and the fix waits for the published decision instead
- * of taking the provisional answer.
- */
-#define	PQ_BOOT_NEW		0
-#define	PQ_BOOT_BUSY		1
-#define	PQ_BOOT_DONE		2
-#define	PQ_BOOT_EARLY		4
-
-#ifdef	_KERNEL
-#include <machine/cpu.h>
-#define	PQ_SPINWAIT()	cpu_spinwait()
-#else
-#include <sched.h>
-#define	PQ_SPINWAIT()	sched_yield()
-#endif
-
-/*
  * The line the kernel prints at boot, with the provisional answer.
  * "early" is set when a fix asked before the platform was known and was
  * given the provisional answer: the safety quirks are kept in effect, and
@@ -700,6 +722,364 @@ platform_quirks_boot_message(int reason, const char *name,
 	strlcat(buf, " kept in effect (fail safe)", buflen);
 	return (buf);
 }
+
+/*
+ * The value of a knob: automatic, on or off.  The words are the values:
+ * a number is never taken, so that what a knob says is what it means.
+ */
+enum platform_value_word {
+	PQ_VALUE_AUTO = -1,
+	PQ_VALUE_OFF = 0,
+	PQ_VALUE_ON = 1
+};
+
+/*
+ * The sizes of what a write of a knob carries and what is said about it.
+ * A word is at most PLATFORM_KNOB_WORD_SIZE - 1 bytes; each byte of it is
+ * shown as one character or, when it is not printable, as four ("\x1f"),
+ * so that the longest word, shown whole, fits in PLATFORM_KNOB_SHOWN_SIZE;
+ * and the message that names the knob, shows the word, and lists the
+ * words that are accepted and where to see the list fits in
+ * PLATFORM_KNOB_MSG_SIZE, whatever the bytes of the word are.
+ */
+#define	PLATFORM_KNOB_WORD_SIZE		32
+#define	PLATFORM_KNOB_SHOWN_SIZE	(4 * PLATFORM_KNOB_WORD_SIZE)
+#define	PLATFORM_KNOB_MSG_SIZE		256
+
+struct platform_value {
+	const char	*name;
+	int		value;
+};
+
+/*
+ * The value table of a knob: the words a knob takes.  Each knob has its
+ * own table, spelled out, so that the words of one knob can be changed
+ * without changing the words of another: the loader tunable, the sysctl
+ * and the tests of a knob read the same table, and cannot disagree about
+ * what a value is called.
+ */
+#define	PLATFORM_PCIE_MAPPINGS_VALUES					\
+	{ "auto",	PQ_VALUE_AUTO },				\
+	{ "off",	PQ_VALUE_OFF },					\
+	{ "on",	PQ_VALUE_ON },						\
+	{ NULL,		PQ_VALUE_OFF }
+
+#define	PLATFORM_ALIGN_FIXUP_VALUES					\
+	{ "auto",	PQ_VALUE_AUTO },				\
+	{ "off",	PQ_VALUE_OFF },					\
+	{ "on",	PQ_VALUE_ON },						\
+	{ NULL,		PQ_VALUE_OFF }
+
+/*
+ * The shared value-table helper: the index of a name in the table, or -1
+ * when the name is not in it.
+ */
+static __inline int
+platform_value_index(const struct platform_value *tab, const char *name)
+{
+	int i;
+
+	if (name != NULL) {
+		for (i = 0; tab[i].name != NULL; i++)
+			if (strcasecmp(tab[i].name, name) == 0)
+				return (i);
+	}
+	return (-1);
+}
+
+/*
+ * The value a name stands for.  A name that is not in the table falls
+ * back to "auto" and "known" is cleared, so that the caller can say so;
+ * a name is never used raw.
+ */
+static __inline int
+platform_value_setting(const struct platform_value *tab, const char *name,
+    int *known)
+{
+	int i;
+
+	i = platform_value_index(tab, name);
+	if (i < 0) {
+		if (known != NULL)
+			*known = 0;
+		return (PQ_VALUE_AUTO);
+	}
+	if (known != NULL)
+		*known = 1;
+	return (tab[i].value);
+}
+
+/* The name a value stands for, or NULL when it is not in the table. */
+static __inline const char *
+platform_value_name(const struct platform_value *tab, int value)
+{
+	int i;
+
+	for (i = 0; tab[i].name != NULL; i++)
+		if (tab[i].value == value)
+			return (tab[i].name);
+	return (NULL);
+}
+
+/* A value table as a printable list, for a _values sysctl. */
+static __inline void
+platform_value_list(const struct platform_value *tab, char *buf, size_t buflen)
+{
+	int i;
+
+	if (buflen == 0)
+		return;
+	buf[0] = '\0';
+	for (i = 0; tab[i].name != NULL; i++) {
+		if (i > 0)
+			strlcat(buf, " ", buflen);
+		strlcat(buf, tab[i].name, buflen);
+	}
+}
+
+/*
+ * The word of an "active" sysctl: on or off, from the value table of the
+ * knob, so that it says what the knob says.  A table that has no word for
+ * the value falls back to the plain word.
+ */
+static __inline const char *
+platform_active_word(const struct platform_value *tab, int active)
+{
+	const char *name;
+
+	name = platform_value_name(tab, active ? PQ_VALUE_ON : PQ_VALUE_OFF);
+	if (name != NULL)
+		return (name);
+	return (active ? "on" : "off");
+}
+
+/*
+ * Is what a write carries one word, and nothing else?  The bytes are
+ * copied by length and then read as a string, so a NUL inside the write
+ * would hide whatever follows it: "on", a NUL and more bytes would be
+ * taken as "on".  One NUL at the end is what a client that writes its
+ * string with the terminator sends, and is tolerated.
+ */
+static __inline int
+platform_word_is_clean(const char *word, size_t len)
+{
+	size_t n;
+
+	n = strnlen(word, len);
+	if (n == len)
+		return (1);
+	return (n + 1 == len);
+}
+
+/*
+ * The word as it is shown: the control characters are escaped, so that a
+ * value with a newline in it cannot make the message look like two
+ * messages, and so that every byte of the value is seen.
+ */
+#define	PLATFORM_PRINTABLE_FIRST	0x20	/* the space */
+#define	PLATFORM_PRINTABLE_LAST		0x7e	/* the tilde */
+#define	PLATFORM_ESCAPE_SIZE		4	/* a backslash, x, two digits */
+#define	PLATFORM_NIBBLE_SHIFT		4
+#define	PLATFORM_NIBBLE_MASK		0xf
+
+static __inline void
+platform_value_escape(const char *word, char *buf, size_t buflen)
+{
+	static const char hex[] = "0123456789abcdef";
+	size_t i, n;
+	unsigned char c;
+
+	if (buflen == 0)
+		return;
+	n = 0;
+	for (i = 0; word[i] != '\0'; i++) {
+		c = (unsigned char)word[i];
+		if (c >= PLATFORM_PRINTABLE_FIRST &&
+		    c <= PLATFORM_PRINTABLE_LAST) {
+			/* One character, and the NUL that ends the text. */
+			if (n + 1 >= buflen)
+				break;
+			buf[n++] = (char)c;
+			continue;
+		}
+		/* "\\x" and two digits, and the NUL that ends the text. */
+		if (n + PLATFORM_ESCAPE_SIZE >= buflen)
+			break;
+		buf[n++] = '\\';
+		buf[n++] = 'x';
+		buf[n++] = hex[c >> PLATFORM_NIBBLE_SHIFT];
+		buf[n++] = hex[c & PLATFORM_NIBBLE_MASK];
+	}
+	buf[n] = '\0';
+}
+
+/*
+ * The tail of the message: the words that are accepted, and where the
+ * list is to be seen.
+ */
+static __inline void
+platform_value_expected(const char *values_knob,
+    const struct platform_value *tab, char *buf, size_t buflen)
+{
+	int i;
+
+	for (i = 0; tab[i].name != NULL; i++) {
+		strlcat(buf, i > 0 ? ", " : " ", buflen);
+		strlcat(buf, tab[i].name, buflen);
+	}
+	strlcat(buf, " (", buflen);
+	strlcat(buf, values_knob, buflen);
+	strlcat(buf, ")", buflen);
+}
+
+/*
+ * The message for a value that is not in the table: what was asked for,
+ * what would have been accepted, and where the list is to be seen.  An
+ * error that says nothing of the kind leaves the reader guessing.
+ */
+static __inline void
+platform_value_invalid(const char *knob, const char *values_knob,
+    const struct platform_value *tab, const char *value, char *buf,
+    size_t buflen)
+{
+	char shown[PLATFORM_KNOB_SHOWN_SIZE];
+
+	if (buflen == 0)
+		return;
+	platform_value_escape(value != NULL ? value : "", shown,
+	    sizeof(shown));
+	strlcpy(buf, knob, buflen);
+	strlcat(buf, ": invalid value \"", buflen);
+	strlcat(buf, shown, buflen);
+	strlcat(buf, "\"; expected", buflen);
+	platform_value_expected(values_knob, tab, buf, buflen);
+}
+
+/*
+ * The message for a value that is too long to be a word: as much of it as
+ * fits, and the words that are accepted.
+ */
+static __inline void
+platform_value_too_long(const char *knob, const char *values_knob,
+    const struct platform_value *tab, const char *word, char *buf,
+    size_t buflen)
+{
+	char shown[PLATFORM_KNOB_SHOWN_SIZE];
+
+	if (buflen == 0)
+		return;
+	platform_value_escape(word, shown, sizeof(shown));
+	strlcpy(buf, knob, buflen);
+	strlcat(buf, ": value too long (\"", buflen);
+	strlcat(buf, shown, buflen);
+	strlcat(buf, "\"); expected", buflen);
+	platform_value_expected(values_knob, tab, buf, buflen);
+}
+
+/*
+ * Is a knob in effect?  The platform wins: where a quirk is in effect,
+ * "off" is refused, because the quirk is what keeps a fault from
+ * happening.  Otherwise the setting decides.
+ */
+static __inline int
+platform_knob_active(int setting, unsigned int flags, unsigned int mask)
+{
+
+	if ((flags & mask) != 0)
+		return (1);
+	return (setting == PQ_VALUE_ON);
+}
+
+/*
+ * Was "off" refused, because the platform needs the quirk the knob
+ * covers?
+ */
+static __inline int
+platform_knob_off_refused(int setting, unsigned int flags, unsigned int mask)
+{
+
+	return (setting == PQ_VALUE_OFF && (flags & mask) != 0);
+}
+
+/*
+ * The state of the knobs, in one place, so that the kernel and the tests
+ * cannot disagree about it.  The setting and the flags are given as
+ * arguments: the kernel passes the setting it has and the flags it has
+ * read, the tests pass the ones of the case at hand.
+ */
+
+/*
+ * Are the forced device mappings in effect?  Where the quirk of the
+ * platform is in effect, or where the operator asked for them.
+ */
+static __inline int
+platform_pcie_mappings_active_in(int setting, unsigned int flags)
+{
+
+	return (platform_knob_active(setting, flags, PQ_PCIE_DEVICE_MAPPINGS));
+}
+
+/*
+ * Is the alignment fault fixup required?  Where the quirk of the platform
+ * is in effect, or where the forced device mappings are in effect: a
+ * mapping of Device memory takes an alignment fault on an unaligned
+ * access, and the kernel cannot emulate that for a program.  A required
+ * fixup is one that cannot be turned off.
+ */
+static __inline int
+platform_align_fixup_required_in(unsigned int flags, int mappings_active)
+{
+
+	if ((flags & PQ_ALIGN_FIXUP) != 0)
+		return (1);
+	return (mappings_active);
+}
+
+/*
+ * Is the alignment fault fixup in effect?  Where it is required, or where
+ * the operator asked for it.  The fixup that is only asked for can be
+ * turned off again; the required one cannot.
+ */
+static __inline int
+platform_align_fixup_active_in(int setting, unsigned int flags,
+    int mappings_active)
+{
+
+	if (platform_align_fixup_required_in(flags, mappings_active))
+		return (1);
+	return (setting == PQ_VALUE_ON);
+}
+
+/*
+ * Decide once.  The word that guards a decision is NEW (nobody has
+ * started), BUSY (one caller is deciding) or DONE (the decision is
+ * published), and may carry EARLY.  The caller that finds it NEW makes
+ * the decision, which writes all of it (the flags, the name, the
+ * reference and the reason), and only then publishes DONE with a release
+ * store; every other caller waits for DONE, so that nobody can see part
+ * of the decision.  A reader that sees DONE with an acquire load sees
+ * all of it.  The decision must not ask for the decision itself, or it
+ * would wait for itself.
+ *
+ * EARLY is set, with the same word, by a fix that had to be told the
+ * provisional answer because the decision could not be made yet.  Setting
+ * EARLY and starting the decision are both compare-and-swaps of this one
+ * word, so either the decision starts after EARLY was set and sees it, or
+ * it started first and the fix waits for the published decision instead
+ * of taking the provisional answer.
+ */
+#define	PQ_BOOT_NEW		0
+#define	PQ_BOOT_BUSY		1
+#define	PQ_BOOT_DONE		2
+#define	PQ_BOOT_EARLY		4
+
+#ifdef	_KERNEL
+#include <machine/cpu.h>
+#define	PQ_SPINWAIT()	cpu_spinwait()
+#else
+#include <sched.h>
+#define	PQ_SPINWAIT()	sched_yield()
+#endif
 
 /*
  * What the arm64 nexus has said about the ACPI tables, and what follows
@@ -770,6 +1150,9 @@ struct platform_quirks {
 	const char	*name;		/* the name of the platform, or NULL */
 	const char	*reference;	/* the reference of the platform */
 	const char	*near_name;	/* a row of its vendor, or NULL */
+	/* The device windows of the platform, or NULL: all but RAM. */
+	const struct platform_window	*windows;
+	size_t		nwindows;
 };
 
 static __inline u_int
@@ -854,6 +1237,13 @@ platform_quirks_decide(struct platform_quirks *pq)
 	pq->name = result.name;
 	pq->reference = result.reference;
 	pq->near_name = result.near_name;
+	/*
+	 * The windows are those of the row that matched.  A platform that
+	 * was not told apart has none: every range that is not RAM.
+	 */
+	pq->windows = (lookup == PQ_LOOKUP_FOUND && result.matched) ?
+	    result.windows : NULL;
+	pq->nwindows = pq->windows != NULL ? result.nwindows : 0;
 }
 
 /*
@@ -929,6 +1319,24 @@ platform_quirks_peek_flags(const struct platform_quirks *pq)
 }
 
 /*
+ * The device windows of the platform, without deciding and without
+ * waiting: the windows of the row that matched, or NULL, which stands for
+ * every range that is not RAM.  Before the decision nothing is known, so
+ * the answer is the safe one.
+ */
+static __inline const struct platform_window *
+platform_quirks_peek_windows(const struct platform_quirks *pq, size_t *count)
+{
+
+	if (platform_quirks_is_decided(pq) && pq->windows != NULL) {
+		*count = pq->nwindows;
+		return (pq->windows);
+	}
+	*count = 0;
+	return (NULL);
+}
+
+/*
  * A fix that cannot yet be told the decision takes the provisional
  * answer and is remembered, in the word that guards the decision:
  * returns 1 then.  If the decision has been started or published in the
@@ -970,6 +1378,33 @@ platform_quirks_get_flags(struct platform_quirks *pq)
 	return (platform_quirks_peek_flags(pq));
 }
 
+/*
+ * Are the forced device mappings of a platform in effect?  The state of
+ * the registry, deciding it first if nobody has: the decision is made
+ * before any device attaches, and a mapping that asks before the platform
+ * is known takes the provisional answer, which is remembered, so that the
+ * state does not change under a driver that has already mapped.
+ */
+static __inline int
+platform_pcie_mappings_active_of(struct platform_quirks *pq, int setting)
+{
+
+	return (platform_pcie_mappings_active_in(setting,
+	    platform_quirks_get_flags(pq)));
+}
+
+/*
+ * The same question without deciding: for the fault path, which must not
+ * wait, and for the state before the decision is made.
+ */
+static __inline int
+platform_pcie_mappings_peek_of(struct platform_quirks *pq, int setting)
+{
+
+	return (platform_pcie_mappings_active_in(setting,
+	    platform_quirks_peek_flags(pq)));
+}
+
 #ifdef	_KERNEL
 /*
  * Is the quirk in effect?  platform_quirk_enabled() decides the quirks
@@ -989,6 +1424,7 @@ unsigned int platform_quirk_flags(void);
 const char *platform_quirk_platform_name(void);
 const char *platform_quirk_reference(void);
 const char *platform_quirk_reason(void);
+const struct platform_window *platform_quirk_device_windows(size_t *count);
 #else
 /*
  * An architecture without a registry has no quirk in effect: the shared
@@ -1035,7 +1471,80 @@ platform_quirk_reason(void)
 
 	return (platform_reason_word(PQ_REASON_NOT_MATCHED));
 }
+
+static __inline const struct platform_window *
+platform_quirk_device_windows(size_t *count)
+{
+
+	*count = 0;
+	return (NULL);
+}
 #endif
+
+/*
+ * The quirks that have been decided, without deciding: before the
+ * decision there are none.
+ */
+unsigned int platform_quirk_decided_flags(void);
+
+/*
+ * The value table of a knob: one table per knob, so that a knob that
+ * takes other words than another knob does not change what that other
+ * knob takes.  The loader tunable, the sysctl and the tests read the
+ * same table, so that they cannot disagree about what a value is called.
+ */
+extern const struct platform_value platform_pcie_mappings_values[];
+extern const struct platform_value platform_align_fixup_values[];
+
+/*
+ * A knob: what it is called, and the words it takes.
+ */
+struct platform_knob {
+	const char	*name;		/* the name of the knob */
+	const char	*values_name;	/* the name of its _values knob */
+	const struct platform_value *values;	/* the words it takes */
+};
+
+/*
+ * The words of one request: the word that was asked for, and the message
+ * that says what was wrong with it.  They belong to the caller, so that
+ * two requests cannot mix them up.
+ */
+struct platform_knob_words {
+	char	word[PLATFORM_KNOB_WORD_SIZE];	/* the word that was asked for */
+	/* The message for a word that is not one. */
+	char	msg[PLATFORM_KNOB_MSG_SIZE];
+};
+
+/*
+ * Are the device mappings of the platform forced?  The knob of the
+ * forced mappings is "auto", "on" or "off"; the platform wins, so that
+ * "off" is refused where the platform needs them.
+ */
+int	platform_pcie_mappings_active(void);
+
+/*
+ * The forced device mappings as the decided flags make them: before the
+ * decision there are none, and a decision that matched no row leaves
+ * them off.  The name says which flags are read, not whether a decision
+ * was made: platform_quirks_decided_flags() says that, and the state of
+ * the registry says whether the decision has been made.
+ */
+int	platform_pcie_mappings_active_from_decided_flags(void);
+
+/*
+ * The forced device mappings without deciding: for the fault path, which
+ * must not wait.
+ */
+int	platform_pcie_mappings_peek(void);
+
+/*
+ * The word of a knob, from a request: the value of the word, and the word
+ * itself in "word".  A word that is not in the table is said on the
+ * console, with the words that are accepted, and EINVAL is returned.
+ */
+int	platform_knob_word(SYSCTL_HANDLER_ARGS, const struct platform_knob *k,
+	    struct platform_knob_words *w, int *value);
 
 /*
  * The arm64 nexus calls this once the ACPI tables are usable (or known

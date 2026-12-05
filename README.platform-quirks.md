@@ -60,6 +60,15 @@ quirks are what they are: `matched`, `not matched`,
 decision is made the reason is `not yet decided`, and the name and the
 quirks are `undecided`.
 
+`hw.platform.pcie_mappings` is the knob of the forced device mappings, and
+`machdep.align_fixup` the knob of the alignment fault fixup.  Both take a
+word, `auto`, `on` or `off`, never a number; where the platform needs the
+quirk, `off` is refused, the value is then `auto`, because the platform
+decides, and the refusal is said on the console.  Each knob has a
+`_values` knob that lists the words it takes, and an `_active` knob that
+says, as `on` or `off`, whether the fix is in effect.  The knobs are described in
+`README.ampere-pcie-mappings.md` and in `platform_quirks(4)`.
+
 The kernel prints one line at boot when a platform was recognised:
 
 ```
@@ -101,4 +110,5 @@ it is made once, that everybody waits for it, and that it fails safe).
 
 ## See also
 
-`share/man/man4/man4.aarch64/platform_quirks.4`.
+`share/man/man4/man4.aarch64/platform_quirks.4`,
+`README.ampere-ecam.md` and `README.ampere-pcie-mappings.md`.
