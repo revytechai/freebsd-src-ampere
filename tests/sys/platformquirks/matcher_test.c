@@ -52,6 +52,8 @@ ATF_TC_BODY(altra_matches, tc)
 	/* The quirks of the row are the quirks of the platform. */
 	ATF_CHECK_EQ(r.flags, PQ_ALTRA_32BIT_READS | PQ_ALTRA_MAPPINGS |
 	    PQ_ALTRA_ALIGN_FIXUP);
+	/* The platform needs its configuration space read in 32 bits. */
+	ATF_CHECK((r.flags & PQ_PCIE_ECAM_32BIT_READS) != 0);
 }
 
 /*

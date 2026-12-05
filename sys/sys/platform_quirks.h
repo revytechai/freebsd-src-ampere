@@ -387,7 +387,7 @@ struct platform_quirk_entry {
  */
 
 /* The 32-bit ECAM configuration reads. */
-#define	PQ_ALTRA_32BIT_READS	0
+#define	PQ_ALTRA_32BIT_READS	PQ_PCIE_ECAM_32BIT_READS
 
 /* The forced device mappings. */
 #define	PQ_ALTRA_MAPPINGS	0

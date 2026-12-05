@@ -38,6 +38,7 @@
 #include <sys/systm.h>
 #include <sys/malloc.h>
 #include <sys/kernel.h>
+#include <sys/platform_quirks.h>
 #include <sys/rman.h>
 #include <sys/module.h>
 #include <sys/bus.h>
@@ -87,19 +88,12 @@
 #define	PROPS_CELL_SIZE		1
 #define	PCI_ADDR_CELL_SIZE	2
 
-static struct {
-	char		oem_id[ACPI_OEM_ID_SIZE + 1];
-	char		oem_table_id[ACPI_OEM_TABLE_ID_SIZE + 1];
-	uint32_t	quirks;
-} pci_acpi_quirks[] = {
-	{ "MRVL  ", "CN9130  ", PCIE_ECAM_DESIGNWARE_QUIRK },
-	{ "MRVL  ", "CN913X  ", PCIE_ECAM_DESIGNWARE_QUIRK },
-	{ "MVEBU ", "ARMADA7K", PCIE_ECAM_DESIGNWARE_QUIRK },
-	{ "MVEBU ", "ARMADA8K", PCIE_ECAM_DESIGNWARE_QUIRK },
-	{ "MVEBU ", "CN9130  ", PCIE_ECAM_DESIGNWARE_QUIRK },
-	{ "MVEBU ", "CN9131  ", PCIE_ECAM_DESIGNWARE_QUIRK },
-	{ "MVEBU ", "CN9132  ", PCIE_ECAM_DESIGNWARE_QUIRK },
-};
+CTASSERT(ACPI_OEM_ID_SIZE == PCI_ACPI_OEM_ID_SIZE);
+CTASSERT(ACPI_OEM_TABLE_ID_SIZE == PCI_ACPI_OEM_TABLE_ID_SIZE);
+/* The quirk of the registry is one bit, and it is one of ours. */
+CTASSERT(PQ_PCIE_ECAM_32BIT_READS != 0);
+CTASSERT((PQ_PCIE_ECAM_32BIT_READS &
+    (PQ_PCIE_ECAM_32BIT_READS - 1)) == 0);
 
 /* Forward prototypes */
 
@@ -202,17 +196,8 @@ static void
 pci_host_acpi_get_oem_quirks(struct generic_pcie_acpi_softc *sc,
     ACPI_TABLE_HEADER *hdr)
 {
-	size_t i;
 
-	for (i = 0; i < nitems(pci_acpi_quirks); i++) {
-		if (memcmp(hdr->OemId, pci_acpi_quirks[i].oem_id,
-		    ACPI_OEM_ID_SIZE) != 0)
-			continue;
-		if (memcmp(hdr->OemTableId, pci_acpi_quirks[i].oem_table_id,
-		    ACPI_OEM_TABLE_ID_SIZE) != 0)
-			continue;
-		sc->base.quirks |= pci_acpi_quirks[i].quirks;
-	}
+	sc->base.quirks |= pci_acpi_oem_quirks(hdr->OemId, hdr->OemTableId);
 }
 
 static int
@@ -264,7 +249,6 @@ pci_host_acpi_get_ecam_resource(device_t dev)
 		else
 			return (ENXIO);
 	}
-
 	/* add as MEM rid 0 */
 	ad = device_get_ivars(dev);
 	rl = &ad->ad_rl;
