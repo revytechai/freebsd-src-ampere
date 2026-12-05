@@ -32,6 +32,7 @@ TESTS_SUBDIRS+=		netlink
 TESTS_SUBDIRS+=		netmap
 TESTS_SUBDIRS+=		netpfil
 TESTS_SUBDIRS+=		opencrypto
+TESTS_SUBDIRS+=		${_platformquirks}
 TESTS_SUBDIRS+=		${_pmc}
 TESTS_SUBDIRS+=		posixshm
 TESTS_SUBDIRS+=		ses
@@ -56,6 +57,10 @@ _cpuctl=	cpuctl
 .if ${MK_NETGRAPH} != "no"
 _netgraph= netgraph
 .endif
+
+# The platform quirk registry: user-space tests of the matcher, of the
+# decision and of the words a knob takes.
+_platformquirks=	platformquirks
 
 .if ${MK_PMC} != "no"
 _pmc=	pmc

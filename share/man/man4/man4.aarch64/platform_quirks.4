@@ -1,0 +1,255 @@
+.\" SPDX-License-Identifier: BSD-2-Clause
+.\"
+.\" Copyright (c) 2026 REVYTECH, Inc.
+.\" Copyright (c) 2026 Mark LaPointe
+.\"
+.Dd December 5, 2026
+.Dt PLATFORM_QUIRKS 4 aarch64
+.Os
+.Sh NAME
+.Nm platform_quirks
+.Nd the quirks of the platform the kernel is running on
+.Sh SYNOPSIS
+.In sys/platform_quirks.h
+.Ft int
+.Fn platform_quirk_enabled "unsigned int quirk"
+.Ft int
+.Fn platform_quirk_peek_enabled "unsigned int quirk"
+.Ft unsigned int
+.Fn platform_quirk_flags
+.Ft const char *
+.Fn platform_quirk_platform_name
+.Ft const char *
+.Fn platform_quirk_reference
+.Ft const char *
+.Fn platform_quirk_reason
+.Sh DESCRIPTION
+A platform can need the kernel to do something other than what it does
+everywhere else: read the PCIe configuration space in another width, map
+the device windows with another memory attribute, emulate the alignment
+faults that its memory takes.
+Such a platform is a row of the platform quirk registry:
+how it is recognised, what it is called, the quirks it needs, and the
+reference that says so.
+.Pp
+The registry is generic.
+A fix asks for a quirk by its bit, with
+.Fn platform_quirk_enabled ,
+and never for a platform, so that a correction on another system is one
+more row and no change to the fix.
+.Pp
+The registry, the matcher and the rules live in
+.Pa sys/sys/platform_quirks.h ,
+which is included as
+.In sys/platform_quirks.h .
+The arm64 kernel decides which quirks are in effect in
+.Pa sys/arm64/arm64/platform_quirks.c .
+.Sh THE DECISION
+The quirks of the platform are decided once, before any device below the
+root bus attaches:
+.Bl -bullet -offset indent -compact
+.It
+On an ACPI boot, when the arm64 nexus reports that the ACPI tables are
+usable.
+That happens when the root bus is configured, before the devices below
+it, and it is where the identity of the platform is read.
+.It
+On a boot without ACPI, that is a device tree boot, by a system
+initialization that runs before the root bus is configured.
+No ACPI code is called on such a boot.
+.El
+.Pp
+The first caller that needs the answer decides it; every other caller
+waits for it, so that two CPUs cannot decide twice, or see half of a
+decision.
+A fix that asks for a quirk with
+.Fn platform_quirk_enabled
+waits for that decision, and must not ask from a fault or an interrupt
+context: there is a second question,
+.Fn platform_quirk_peek_enabled ,
+which does not wait and does not decide, for those contexts.
+.Pp
+There is one exception, and it is deliberate.
+A caller on an ACPI boot, before the nexus has reported that the tables
+are usable, does not wait: it is told that the safety quirks are in
+effect, which is the answer that a missed quirk cannot panic or corrupt
+with, and that answer is remembered, so that the decision keeps the
+safety quirks in effect whatever the machine turns out to be.
+.Pp
+A platform that cannot be told apart is not a platform that needs
+nothing.
+When the tables exist but cannot be read, or an ACPI boot has no identity
+table, the decision fails safe: every safety quirk is in effect, and
+.Va hw.platform.reason
+says so.
+The safety quirks are
+.Ql pcie_device_mappings
+and
+.Ql align_fixup .
+They keep a fault from happening; the 32-bit configuration reads do not,
+and are not among them.
+.Pp
+When the reason is
+.Dq "tables unreadable (fail safe)"
+or
+.Dq "identity table absent (fail safe)"
+the platform could not be identified: the safety quirks are in effect, so
+that the system is safe to run, and the firmware is what to check.
+.Sh THE FUNCTIONS
+.Bl -tag -width "platform_quirk_peek_enabled" -compact
+.It Fn platform_quirk_enabled quirk
+Whether the quirk is in effect.
+It decides the quirks of the platform first if nobody has, and waits for
+the decision if somebody else is making it, so it may block: it must not
+be called from a fault or an interrupt context.
+.It Fn platform_quirk_peek_enabled quirk
+The same question, without deciding and without waiting, for the contexts
+that must not block.
+Before the decision an ACPI boot reads as the safety quirks in effect
+and a boot without ACPI as none.
+.It Fn platform_quirk_flags
+The quirks in effect, as a bit mask, without deciding.
+.It Fn platform_quirk_platform_name
+The name of the platform, or NULL when there is none.
+.It Fn platform_quirk_reference
+The reference of the platform, or NULL when there is none.
+.It Fn platform_quirk_reason
+The reason of the decision, as a word.
+.El
+.Sh THE MATCHER
+A row of the registry recognises its platform in one of three ways.
+.Bl -tag -width "device tree" -compact
+.It ACPI tables
+The OEM fields of an ACPI table, the MCFG table first:
+the signature, the OEM id, the OEM table id and the OEM revision.
+.It SMBIOS
+The manufacturer and the product name of the system information.
+.It Device tree
+The
+.Qq compatible
+property of the root node.
+.El
+.Pp
+The arm64 lookup fills in the identity of the platform from the MCFG
+table on an ACPI boot, and from the root node of the device tree on a
+boot without ACPI.
+The SMBIOS matcher, and the ACPI tables other than the MCFG one, are
+there for a lookup that reads them.
+.Pp
+The fields are compared over their full width.
+There is no prefix matching: a variant of a platform is not matched until
+it has been verified on hardware and added to the registry.
+.Sh THE QUIRKS
+.Bl -tag -width "pcie_device_mappings" -compact
+.It Ql pcie_ecam_32bit_reads
+The PCIe configuration space is read as aligned 32-bit reads of the ECAM
+window, and the bytes that are wanted are taken out of the dword by hand.
+A platform whose narrow reads return wrong data needs this.
+A device behind a PCIe switch then reads as device 0, class 0, and is
+never attached.
+.It Ql pcie_device_mappings
+The device mappings of the platform are forced: an uncacheable or
+write-combining kernel mapping of a PCIe window is Device-nGnRE.
+A write with discontiguous byte enables to a Normal mapping can go to
+the wrong address on such a platform.
+.It Ql align_fixup
+The kernel emulates the alignment faults that the platform takes on
+Device memory: an unaligned access to Device memory faults on every
+implementation, and the fixup splits the access into naturally aligned
+pieces.
+.El
+.Sh SYSCTL VARIABLES
+.Bl -tag -width "hw.platform.reason" -compact
+.It Va hw.platform.name
+The name of the platform the kernel is running on.
+It is
+.Dq undecided
+before the decision is made, and empty when no row of the registry
+matched.
+.It Va hw.platform.quirks
+The names of the quirks that are in effect, separated by spaces.
+It is
+.Dq undecided
+before the decision is made, and
+.Dq none
+when the decision is made and no quirk is in effect.
+.It Va hw.platform.reason
+Why the quirks of the platform are what they are.
+One of
+.Dq matched ,
+.Dq not matched ,
+.Dq "tables unreadable (fail safe)" ,
+.Dq "identity table absent (fail safe)"
+or
+.Dq "no ACPI (device tree)" .
+When a fix asked before the platform was known, and was given the
+provisional answer, the words
+.Dq matched
+and
+.Dq "not matched"
+are followed by
+.Dq "(provisional answer kept)" :
+the safety quirks stay in effect, and the reason says why.
+Before the decision is made the reason is
+.Dq "not yet decided" .
+.El
+.Sh THE BOOT LINE
+The kernel prints one line at boot when a platform was recognised:
+.Pp
+.Dl platform: <the platform>: <the quirks in effect> (<the reference>)
+.Pp
+A platform whose row carries no quirk yet is recognised, and the line
+says that no quirk is in effect and that the fix the reference names is
+not in this kernel, so that a reader can tell a platform that needs
+nothing from a platform whose fix is missing.
+Nothing is printed on a machine that was read and matched no row, unless
+it is of the same vendor as a row of the registry (the same ACPI OEM id,
+SMBIOS manufacturer or device tree vendor prefix): the line then says that
+its firmware is not in the registry and that no quirk is in effect, so that
+a near miss is not silent.
+A platform that could not be told apart is not a platform that needs
+nothing: the line says that the quirks are in effect, to be safe, and
+what to check.
+When a fix asked before the platform was known, the line also says that
+the safety quirks were kept in effect, whether or not a row matched.
+.Pp
+A near miss is not matched, and gets no quirk.
+A firmware that changes its MCFG OEM id, OEM table id or OEM revision is
+not the platform that was verified, and is not matched until a row is added
+for it; the boot line names the row it is a near miss of, and
+.Va hw.platform.reason
+says
+.Dq "not matched" .
+The registry never guesses which quirks a variant needs: a row is added
+after the variant has been verified on hardware.
+.Sh HOW TO ADD A PLATFORM
+A platform is added in four steps.
+.Bl -enum -offset indent -compact
+.It
+Add a row to the registry in
+.Pa sys/sys/platform_quirks.h ,
+with the way the platform is recognised, its name, the quirks it needs
+and the reference that says so.
+.It
+Give the quirks the platform needs to the fix that acts on them.
+A fix asks for a quirk by its bit, with
+.Fn platform_quirk_enabled ,
+and never for a platform.
+.It
+Spell every field of the row at its full width, as the table has it: the
+signature is four characters, the OEM id six and the OEM table id eight,
+padded with spaces.
+A shorter field never matches the padded header of the table, and nothing
+else says so; the test of the registry checks the widths.
+.It
+Add a test to
+.Pa tests/sys/platformquirks ,
+with the identity of the platform, with an identity that is close to it
+but is not it, and with the quirks that are expected.
+.El
+.Pp
+A row whose fix has not been written yet carries no quirk flags: the
+platform is still recognised, and the line at boot says that no quirk is
+in effect and that the fix is not in this kernel.
+.Sh SEE ALSO
+.Xr sysctl 8
