@@ -32,6 +32,8 @@ TESTS_SUBDIRS+=		netlink
 TESTS_SUBDIRS+=		netmap
 TESTS_SUBDIRS+=		netpfil
 TESTS_SUBDIRS+=		opencrypto
+TESTS_SUBDIRS+=		${_alignfixup}
+TESTS_SUBDIRS+=		${_linuxkpi}
 TESTS_SUBDIRS+=		${_platformquirks}
 TESTS_SUBDIRS+=		${_pmc}
 TESTS_SUBDIRS+=		posixshm
@@ -56,6 +58,13 @@ _cpuctl=	cpuctl
 
 .if ${MK_NETGRAPH} != "no"
 _netgraph= netgraph
+.endif
+
+# The forced device mappings and the alignment fault fixup (arm64 only):
+# the tests assert arm64 behaviour.
+.if ${MACHINE_CPUARCH} == "aarch64"
+_alignfixup=	alignfixup
+_linuxkpi=	linuxkpi
 .endif
 
 # The platform quirk registry: user-space tests of the matcher, of the

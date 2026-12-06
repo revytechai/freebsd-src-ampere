@@ -117,6 +117,9 @@ struct platform_quirks {
 	const char	*near_name;	/* a platform of its vendor, or NULL */
 	/* The text that "reference" points to. */
 	char		reference_text[PLATFORM_REFERENCE_SIZE];
+	/* The device windows of the platform, or NULL: all but RAM. */
+	const struct platform_window	*windows;
+	size_t		nwindows;
 };
 
 static __inline u_int
@@ -207,6 +210,13 @@ platform_quirks_decide(struct platform_quirks *pq)
 		pq->reference = NULL;
 	}
 	pq->near_name = result.near_name;
+	/*
+	 * The windows are those of the row that matched.  A platform that
+	 * was not told apart has none: every range that is not RAM.
+	 */
+	pq->windows = (lookup == PQ_LOOKUP_FOUND && result.matched) ?
+	    result.windows : NULL;
+	pq->nwindows = pq->windows != NULL ? result.nwindows : 0;
 }
 
 /*
@@ -282,6 +292,24 @@ platform_quirks_peek_flags(const struct platform_quirks *pq)
 }
 
 /*
+ * The device windows of the platform, without deciding and without
+ * waiting: the windows of the row that matched, or NULL, which stands for
+ * every range that is not RAM.  Before the decision nothing is known, so
+ * the answer is the safe one.
+ */
+static __inline const struct platform_window *
+platform_quirks_peek_windows(const struct platform_quirks *pq, size_t *count)
+{
+
+	if (platform_quirks_is_decided(pq) && pq->windows != NULL) {
+		*count = pq->nwindows;
+		return (pq->windows);
+	}
+	*count = 0;
+	return (NULL);
+}
+
+/*
  * A fix that cannot yet be told the decision takes the provisional
  * answer and is remembered, in the word that guards the decision:
  * returns 1 then.  If the decision has been started or published in the
@@ -330,6 +358,9 @@ platform_quirks_get_flags(struct platform_quirks *pq)
  * identity read it from the tables.  Each provider returns PQ_LOOKUP_*.
  */
 int	platform_quirks_md_bus_is_acpi(void);
+
+/* The state of the decision of the kernel: the domains read it. */
+extern struct platform_quirks platform_quirks_state;
 int	platform_identity_acpi(struct platform_identity *id);
 int	platform_identity_fdt(struct platform_identity *id);
 

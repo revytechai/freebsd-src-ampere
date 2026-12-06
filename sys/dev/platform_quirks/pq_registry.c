@@ -54,7 +54,7 @@ static const struct platform_quirks_ops platform_quirks_ops = {
 	.announce = platform_op_announce,
 	.published = platform_op_published,
 };
-static struct platform_quirks platform_quirks_state = {
+struct platform_quirks platform_quirks_state = {
 	.ops = &platform_quirks_ops,
 };
 
@@ -135,6 +135,14 @@ platform_quirk_flags(void)
 {
 
 	return (platform_quirks_peek_flags(&platform_quirks_state));
+}
+
+/* The quirks that have been decided, without deciding. */
+unsigned int
+platform_quirk_decided_flags(void)
+{
+
+	return (platform_quirks_decided_flags(&platform_quirks_state));
 }
 
 /* The name of the platform, or NULL when there is none. */

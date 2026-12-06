@@ -3,6 +3,8 @@
 #
 # identity
 arm64/ampere/altra/altra_platform.c		standard
+# domain: memory
+arm64/ampere/altra/altra_memory.c		standard
 
 # The files of the domains that have a quirk for this platform follow, one
 # section for each domain, in the order of their names.

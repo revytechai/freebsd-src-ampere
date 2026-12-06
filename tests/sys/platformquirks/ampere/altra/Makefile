@@ -12,10 +12,16 @@ TESTSDIR=	${TESTSBASE}/sys/platformquirks/ampere/altra
 # identity
 ALTRA_FILES=	altra_platform.c
 
+# memory
+ALTRA_FILES+=	altra_memory.c
+
 # The files of the domains, in the order of their names.
 
 ATF_TESTS_C=	altra_platform_test \
 		altra_weird_test
+
+# memory
+ATF_TESTS_C+=	altra_memory_test
 
 # The tests of the domains, in the order of their names.
 

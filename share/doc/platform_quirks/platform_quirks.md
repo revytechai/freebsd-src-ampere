@@ -96,6 +96,17 @@ silent.  A platform whose
 tables could not be read says that the quirks are in effect, to be safe,
 and what to check: the firmware tables.
 
+`hw.platform.pcie_mappings` is the knob of the forced device mappings, and
+`machdep.align_fixup` the knob of the alignment fault fixup.  Both take a
+word, `auto`, `on` or `off`, never a number; where the platform needs the
+quirk, `off` is refused, the value is then `auto`, because the platform
+decides, and the refusal is said on the console.  Each knob has a
+`_values` knob that lists the words it takes, and an `_active` knob that
+says, as `on` or `off`, whether the fix is in effect.  The knobs are
+described in `pcie-device-mappings.md` and in `platform_quirks(4)`.  They
+belong to the memory domain, in `sys/dev/platform_quirks/domain_memory.c`
+and `sys/arm64/arm64/align_fixup_sysctl.c`.
+
 ## How to add a platform
 
 1. Make `sys/arm64/<vendor>/<processor>/`.
@@ -109,7 +120,10 @@ and what to check: the firmware tables.
    has been verified on hardware.
 3. For each kind of quirk the platform needs, write a row in a file of its
    own, `<processor>_<domain>.c`, with `PLATFORM_QUIRK_ENTRY()`: the identity
-   it is for, the quirk bits and the reference.
+   it is for, the quirk bits and the reference.  A row of the memory domain
+   also gives the device windows of the platform, if it needs the forced
+   device mappings; a row without windows has every range that is not RAM
+   taken for a window.
 4. Write `files.<processor>` and add one line to `sys/conf/files.arm64`:
    `include "arm64/<vendor>/<processor>/files.<processor>"`.
 5. Give the quirks the platform needs to the fix that acts on them.  A fix
@@ -136,4 +150,5 @@ platform from the kernel tree.
 
 ## See also
 
-`share/man/man4/man4.aarch64/platform_quirks.4`.
+`share/man/man4/man4.aarch64/platform_quirks.4`, `pcie-ecam-32bit-reads.md`
+and `pcie-device-mappings.md`.

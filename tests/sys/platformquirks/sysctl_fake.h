@@ -187,4 +187,32 @@ read_with(handler_t h, size_t oldlen, struct fake_req *f)
 	return (h(NULL, NULL, 0, &f->req));
 }
 
+/* The reference: a word is the whole write, any case, one trailing NUL ok. */
+static __inline int
+reference_known(const char *bytes, size_t len, int *value)
+{
+	static const struct {
+		const char	*name;
+		int		value;
+	} words[] = { { "auto", PQ_VALUE_AUTO }, { "off", PQ_VALUE_OFF },
+	    { "on", PQ_VALUE_ON } };
+	size_t i, j, n;
+
+	n = len;
+	if (n > 0 && bytes[n - 1] == '\0')
+		n--;
+	for (i = 0; i < nitems(words); i++) {
+		if (strlen(words[i].name) != n)
+			continue;
+		for (j = 0; j < n; j++)
+			if ((bytes[j] | CASE_BIT) != words[i].name[j])
+				break;
+		if (j == n) {
+			*value = words[i].value;
+			return (1);
+		}
+	}
+	return (0);
+}
+
 #endif	/* _SYSCTL_FAKE_H_ */

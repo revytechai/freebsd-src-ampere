@@ -16,6 +16,9 @@ ATF_TESTS_C=	boot_message_test \
 		knob_word_test \
 		lookup_test \
 		matcher_test \
+		memory_knob_test \
+		memory_rules_test \
+		memory_weird_test \
 		registration_test \
 		value_test \
 		weird_acpi_matcher_test \
@@ -69,5 +72,40 @@ lookup_extract.inc: ${.CURDIR}/extract_kernel.sh \
 	    fn:platform_op_bus_is_acpi fn:platform_op_lookup; } > ${.TARGET}
 CFLAGS.lookup_test.c+=	-I${.OBJDIR}
 CLEANFILES+=	lookup_extract.inc
+
+# The handlers of the knobs of the memory domain are tested as the kernel has
+# them: their code is taken out of the kernel sources, whole, by name.
+memory_knob_test.o memory_knob_test.pieo: memory_extract.inc
+memory_extract.inc: ${.CURDIR}/extract_kernel.sh \
+    ${SRCTOP}/sys/dev/platform_quirks/pq_knob.c \
+    ${SRCTOP}/sys/dev/platform_quirks/domain_memory.c \
+    ${SRCTOP}/sys/arm64/arm64/align_fixup_sysctl.c
+	{ sh ${.CURDIR}/extract_kernel.sh \
+	    ${SRCTOP}/sys/dev/platform_quirks/pq_knob.c \
+	    fn:platform_string_sysctl fn:platform_knob_word; \
+	  sh ${.CURDIR}/extract_kernel.sh \
+	    ${SRCTOP}/sys/dev/platform_quirks/domain_memory.c \
+	    'blk:^const struct platform_value platform_pcie_mappings_values' \
+	    'blk:^static int platform_pcie_mappings_setting' \
+	    fn:platform_pcie_mappings_active_from_decided_flags \
+	    fn:platform_pcie_mappings_check \
+	    'blk:^static struct platform_knob platform_pcie_mappings_knob' \
+	    fn:platform_pcie_mappings_sysctl \
+	    fn:platform_pcie_mappings_values_sysctl \
+	    fn:platform_pcie_mappings_active_sysctl; \
+	  sh ${.CURDIR}/extract_kernel.sh \
+	    ${SRCTOP}/sys/arm64/arm64/align_fixup_sysctl.c \
+	    'blk:^const struct platform_value platform_align_fixup_values' \
+	    'blk:^static int arm64_align_fixup_setting' \
+	    fn:arm64_align_fixup_active fn:arm64_align_fixup_required \
+	    fn:arm64_align_fixup_required_reason \
+	    fn:arm64_align_fixup_setting_name \
+	    'blk:^static struct platform_knob platform_align_fixup_knob' \
+	    fn:arm64_align_fixup_write fn:arm64_align_fixup_sysctl \
+	    fn:arm64_align_fixup_values_sysctl \
+	    fn:arm64_align_fixup_active_sysctl \
+	    fn:arm64_align_fixup_check; } > ${.TARGET}
+CFLAGS.memory_knob_test.c+=	-I${.OBJDIR}
+CLEANFILES+=	memory_extract.inc
 
 .include <bsd.test.mk>

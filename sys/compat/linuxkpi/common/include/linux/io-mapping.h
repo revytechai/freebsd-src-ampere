@@ -54,7 +54,16 @@ io_mapping_init_wc(struct io_mapping *mapping, resource_size_t base,
 
 	mapping->base = base;
 	mapping->size = size;
-#ifdef VM_MEMATTR_WRITE_COMBINING
+#if defined(__aarch64__)
+	/*
+	 * Record the attribute the mapping is made with.  The mode is read
+	 * once, by lkpi_arm64_ioremap_wc_attr(), and the mapping is made
+	 * with exactly the attribute that was recorded, without a second
+	 * read of the mode.
+	 */
+	mapping->attr = lkpi_arm64_ioremap_wc_attr(base, size);
+	mapping->mem = lkpi_arm64_ioremap_final(base, size, mapping->attr);
+#elif defined(VM_MEMATTR_WRITE_COMBINING)
 	mapping->mem = ioremap_wc(base, size);
 	mapping->attr = VM_MEMATTR_WRITE_COMBINING;
 #else

@@ -26,6 +26,8 @@ arm64/acpica/acpi_machdep.c			optional acpi
 arm64/acpica/OsdEnvironment.c			optional acpi
 arm64/acpica/acpi_wakeup.c			optional acpi
 arm64/acpica/pci_cfgreg.c			optional acpi pci
+arm64/arm64/align_fixup.c			standard
+arm64/arm64/align_fixup_sysctl.c		standard
 arm64/arm64/autoconf.c				standard
 arm64/spe/arm_spe_backend.c			optional hwt spe
 arm64/spe/arm_spe_dev.c				optional hwt spe
@@ -124,6 +126,7 @@ arm64/coresight/coresight_tmc_acpi.c		optional acpi
 arm64/coresight/coresight_tmc_fdt.c		optional fdt
 
 # The platform quirk registry: the framework, then the files of each platform.
+dev/platform_quirks/domain_memory.c		standard
 dev/platform_quirks/pq_identity_acpi.c		standard
 dev/platform_quirks/pq_identity_fdt.c		standard
 dev/platform_quirks/pq_knob.c			standard
