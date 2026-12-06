@@ -79,6 +79,7 @@ arm64/arm64/mp_machdep.c			optional smp
 arm64/arm64/nexus.c				standard
 arm64/arm64/ofw_machdep.c			optional fdt
 arm64/arm64/pl031_rtc.c				optional fdt pl031
+arm64/arm64/platform_quirks_machdep.c		standard
 arm64/arm64/ptrauth.c				standard \
 	compile-with	"${NORMAL_C:N-mbranch-protection*} -mbranch-protection=bti"
 arm64/arm64/mte.c				standard
@@ -122,6 +123,12 @@ arm64/coresight/coresight_tmc.c			standard
 arm64/coresight/coresight_tmc_acpi.c		optional acpi
 arm64/coresight/coresight_tmc_fdt.c		optional fdt
 
+# The platform quirk registry: the framework, then the files of each platform.
+dev/platform_quirks/pq_identity_acpi.c		standard
+dev/platform_quirks/pq_identity_fdt.c		standard
+dev/platform_quirks/pq_knob.c			standard
+dev/platform_quirks/pq_registry.c		standard
+include						"arm64/ampere/altra/files.altra"
 dev/smbios/smbios_subr.c			standard
 
 arm64/iommu/iommu.c				optional iommu

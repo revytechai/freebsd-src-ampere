@@ -1,0 +1,8 @@
+# The Ampere Altra: the files of the platform, one for each domain that has a
+# quirk.  See share/doc/platform_quirks/platform_quirks.md.
+#
+# identity
+arm64/ampere/altra/altra_platform.c		standard
+
+# The files of the domains that have a quirk for this platform follow, one
+# section for each domain, in the order of their names.
