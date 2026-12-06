@@ -4,6 +4,7 @@ MAN=	\
 	armv8crypto.4 \
 	enetc.4 \
 	felix.4 \
+	platform_quirks.4 \
 	rk_gpio.4 \
 	rk_grf.4 \
 	rk_grf_gpio.4 \

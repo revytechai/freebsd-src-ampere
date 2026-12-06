@@ -47,6 +47,7 @@
 #include <sys/kernel.h>
 #include <sys/malloc.h>
 #include <sys/module.h>
+#include <sys/platform_quirks.h>
 #include <sys/rman.h>
 #include <sys/sysctl.h>
 
@@ -629,8 +630,26 @@ EARLY_DRIVER_MODULE(nexus_acpi, root, nexus_acpi_driver, 0, 0,
 static int
 nexus_acpi_probe(device_t dev)
 {
+	int error;
 
-	if (arm64_bus_method != ARM64_BUS_ACPI || acpi_identify() != 0)
+	if (arm64_bus_method != ARM64_BUS_ACPI)
+		return (ENXIO);
+	error = acpi_identify();
+	if (error != 0)
+		printf("platform: the ACPI tables could not be used "
+		    "(acpi_identify: error %d)\n", error);
+	/*
+	 * The ACPI tables are usable here (or not: then an ACPI boot cannot be
+	 * identified and fails safe), and no device below the nexus has
+	 * attached yet: the quirks of the platform are decided now.
+	 *
+	 * The probe of the root nexus runs once, before the children of the
+	 * nexus attach, so this is the only place where the decision can be
+	 * made before a device below it maps anything.  The probe of the
+	 * nexus is not called again.
+	 */
+	platform_quirks_acpi_tables(error == 0);
+	if (error != 0)
 		return (ENXIO);
 
 	device_quiet(dev);
