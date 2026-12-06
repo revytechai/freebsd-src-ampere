@@ -33,6 +33,7 @@ TESTS_SUBDIRS+=		netmap
 TESTS_SUBDIRS+=		netpfil
 TESTS_SUBDIRS+=		opencrypto
 TESTS_SUBDIRS+=		${_platformquirks}
+TESTS_SUBDIRS+=		pci
 TESTS_SUBDIRS+=		${_pmc}
 TESTS_SUBDIRS+=		posixshm
 TESTS_SUBDIRS+=		ses

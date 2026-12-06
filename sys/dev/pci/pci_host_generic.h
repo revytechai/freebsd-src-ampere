@@ -33,6 +33,7 @@
 #define	__PCI_HOST_GENERIC_H_
 
 #include "pci_if.h"
+#include <dev/pci/pci_host_generic_quirks.h>
 
 /* Assembling ECAM Configuration Address */
 #define	PCIE_BUS_SHIFT		20
@@ -84,11 +85,6 @@ struct generic_pcie_core_softc {
 	bus_dma_tag_t		dmat;
 	uint32_t		quirks;
 };
-
-/* Quirks */
-#define PCIE_ECAM_DESIGNWARE_QUIRK	(1 << 0)
-/* Child will map resources to access config registers */
-#define PCIE_CUSTOM_CONFIG_SPACE_QUIRK	(1 << 1)
 
 DECLARE_CLASS(generic_pcie_core_driver);
 

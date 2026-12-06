@@ -6,3 +6,6 @@ arm64/ampere/altra/altra_platform.c		standard
 
 # The files of the domains that have a quirk for this platform follow, one
 # section for each domain, in the order of their names.
+
+# domain: pcie_host
+arm64/ampere/altra/altra_pcie_host.c		standard
