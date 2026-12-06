@@ -14,10 +14,16 @@ ALTRA_FILES=	altra_platform.c
 
 # The files of the domains, in the order of their names.
 
+# pcie_host
+ALTRA_FILES+=	altra_pcie_host.c
+
 ATF_TESTS_C=	altra_platform_test \
 		altra_weird_test
 
 # The tests of the domains, in the order of their names.
+
+# pcie_host
+ATF_TESTS_C+=	altra_pcie_host_test
 
 .for t in ${ATF_TESTS_C}
 SRCS.${t}=	${t}.c ${ALTRA_FILES}

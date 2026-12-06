@@ -37,6 +37,7 @@
 #include <sys/systm.h>
 #include <sys/malloc.h>
 #include <sys/kernel.h>
+#include <sys/platform_quirks.h>
 #include <sys/rman.h>
 #include <sys/module.h>
 #include <sys/bus.h>
@@ -76,6 +77,25 @@ static int generic_pcie_maxslots(device_t dev);
 static int generic_pcie_write_ivar(device_t dev, device_t child, int index,
     uintptr_t value);
 
+/*
+ * The platforms whose configuration space answers only aligned 32-bit
+ * reads: the registry knows them, by the quirk bit, and the decision about
+ * the platform precedes every attach.  Asked here so that every generic
+ * ECAM host bridge, ACPI or device tree, asks.
+ */
+static void
+pci_host_generic_platform_quirks(struct generic_pcie_core_softc *sc)
+{
+
+	if (platform_quirk_enabled(PQ_PCIE_ECAM_32BIT_READS)) {
+		sc->quirks |= PCIE_ECAM_32BIT_READ_QUIRK;
+		if (bootverbose)
+			device_printf(sc->dev, "narrow PCIe configuration "
+			    "reads are done as aligned 32-bit reads "
+			    "(platform quirk)\n");
+	}
+}
+
 int
 pci_host_generic_core_attach(device_t dev)
 {
@@ -95,6 +115,8 @@ pci_host_generic_core_attach(device_t dev)
 
 	sc = device_get_softc(dev);
 	sc->dev = dev;
+
+	pci_host_generic_platform_quirks(sc);
 
 	/* Create the parent DMA tag to pass down the coherent flag */
 	error = bus_dma_tag_create(bus_get_dma_tag(dev), /* parent */
@@ -300,13 +322,32 @@ pci_host_generic_core_free(device_t dev)
 	return (0);
 }
 
+/* Read the ECAM window at "offset", in host byte order. */
+static uint32_t
+generic_pcie_ecam_rd(void *arg, uint64_t offset, int width)
+{
+	struct resource *res = arg;
+
+	switch (width) {
+	case PCIE_ECAM_WIDTH_BYTE:
+		return (bus_read_1(res, offset));
+	case PCIE_ECAM_WIDTH_WORD:
+		return (le16toh(bus_read_2(res, offset)));
+	case PCIE_ECAM_WIDTH_DWORD:
+		/* A dword is the widest access there is. */
+		return (le32toh(bus_read_4(res, offset)));
+	default:
+		/* Not a width a configuration register is read with. */
+		return (PCIE_ECAM_READ_FAILED);
+	}
+}
+
 static uint32_t
 generic_pcie_read_config(device_t dev, u_int bus, u_int slot,
     u_int func, u_int reg, int bytes)
 {
 	struct generic_pcie_core_softc *sc;
 	uint64_t offset;
-	uint32_t data;
 
 	sc = device_get_softc(dev);
 	if ((bus < sc->bus_start) || (bus > sc->bus_end))
@@ -319,21 +360,8 @@ generic_pcie_read_config(device_t dev, u_int bus, u_int slot,
 
 	offset = PCIE_ADDR_OFFSET(bus - sc->bus_start, slot, func, reg);
 
-	switch (bytes) {
-	case 1:
-		data = bus_read_1(sc->res, offset);
-		break;
-	case 2:
-		data = le16toh(bus_read_2(sc->res, offset));
-		break;
-	case 4:
-		data = le32toh(bus_read_4(sc->res, offset));
-		break;
-	default:
-		return (~0U);
-	}
-
-	return (data);
+	return (pcie_ecam_read(sc->quirks, generic_pcie_ecam_rd, sc->res,
+	    offset, bytes));
 }
 
 static void
