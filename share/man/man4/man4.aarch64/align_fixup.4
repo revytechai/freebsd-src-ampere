@@ -1,0 +1,137 @@
+.\"-
+.\" SPDX-License-Identifier: BSD-2-Clause
+.\"
+.\" Copyright (c) 2026 REVYTECH, Inc.
+.\" Copyright (c) 2026 Mark LaPointe
+.\"
+.Dd December 5, 2026
+.Dt ALIGN_FIXUP 4 aarch64
+.Os
+.Sh NAME
+.Nm align_fixup
+.Nd arm64 kernel alignment-fault fixup for Device memory
+.Sh DESCRIPTION
+On some platforms a PCIe BAR that a driver maps uncacheable or
+write-combining is mapped as Device-nGnRE memory instead, see
+.Xr linuxkpi 4 .
+On Device memory every unaligned access, and every
+.Ql DC ZVA ,
+takes an alignment fault.
+The
+.Nm
+code emulates the faulting kernel-mode instruction as naturally aligned
+accesses and resumes after it.
+.Pp
+The following are emulated: general-purpose register
+.Ql LDR
+and
+.Ql STR
+(unsigned immediate, unscaled, pre-index, post-index and register offset),
+including the sign-extending forms,
+.Ql LDP ,
+.Ql STP ,
+.Ql LDNP ,
+.Ql STNP ,
+.Ql LDPSW
+(each word is sign-extended to 64 bits),
+and
+.Ql DC ZVA .
+.Ql PRFM
+and
+.Ql PRFUM
+are skipped without an access, after the same checks as every other access:
+the address is the fault address and it is Device memory.
+The pre-index and post-index forms of
+.Ql PRFM
+are unallocated and are not handled.
+Any other faulting instruction is handled as before, which panics the kernel.
+So is an access that the fault address register does not lie within, and an
+access that is not wholly Device memory: the fixup checks that the fault
+address register lies within the range the instruction addresses, and asks
+the MMU for the memory type of the first byte, the last byte, the faulting
+address and every page boundary of the access, before it touches anything.
+.Ql DC ZVA
+is emulated only when the zeroing block size is a power of two of at least
+eight bytes: the block is zeroed in eight-byte pieces, and the address of
+the block is aligned down to it.
+.Pp
+The fixup applies where the quirk
+.Ql align_fixup
+is in effect, and where the forced device mappings are in effect, because a
+Device mapping faults without it.
+The quirks of the platform are decided once, as soon as the ACPI tables are
+usable and before any device attaches, see
+.Xr platform_quirks 4 .
+On every other arm64 system the default leaves the kernel's stock behaviour
+unchanged.
+.Sh SYSCTL VARIABLES
+.Bl -tag -width indent
+.It Va machdep.align_fixup
+Loader tunable and sysctl.
+The value is a word, not a number:
+.Bl -tag -width "auto" -compact
+.It Dq auto
+The default: on where the platform needs it, and where the forced device
+mappings are in effect, off elsewhere.
+.It Dq off
+Off.
+Refused with
+.Er EBUSY
+while the fixup is required, that is, where the platform needs it or where
+the forced device mappings are in effect: an unaligned access to Device
+memory would panic the kernel.
+.It Dq on
+On, whatever the platform needs.
+.El
+.Pp
+A word that is not one of these is rejected with
+.Er EINVAL ,
+and the message says which word was asked for and which words are accepted.
+.It Va machdep.align_fixup_values
+The accepted values of
+.Va machdep.align_fixup .
+.It Va machdep.align_fixup_active
+.Dq on
+while the fixup is on,
+.Dq off
+while it is off.
+.It Va machdep.align_fixup_count
+Read-only count of the kernel instructions the fixup handled.
+One instruction is counted once, whatever the number of memory accesses it
+made: a pair load that was emulated in two pieces counts once.
+.El
+.Pp
+The error text of a refused write is only
+.Dq Device busy ;
+the reason is printed on the console, where it says what requires the fixup
+and what to do about it.
+A word that is not one of the values is rejected with
+.Er EINVAL ,
+and the message says which word was asked for and which words are accepted;
+a word that is too long to be a word is refused the same way, and the
+message says that the value is too long.
+Writing
+.Dq auto
+or
+.Dq on
+is accepted, and leaves the fixup on where the platform needs it.
+A loader tunable of
+.Dq off
+is accepted before the platform is known, and is overridden at boot by the
+same rule; the override is said on the console, and the value of
+.Va machdep.align_fixup
+is then
+.Dq auto ,
+because the platform decides then.
+A fixup that is only asked for, and that nothing requires, can be turned
+off again.
+.Sh SEE ALSO
+.Xr linuxkpi 4 ,
+.Xr platform_quirks 4
+.Sh BUGS
+Vector and unprivileged load and store forms, atomics and exclusives
+are not emulated: an alignment fault from one of them on Device memory,
+for example a NEON access to a BAR, still panics the kernel.
+Only kernel-mode accesses are handled.
+The Device check asks the MMU about the first byte, the last byte, the
+faulting address and every page boundary of the access.

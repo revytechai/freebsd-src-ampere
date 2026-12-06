@@ -56,6 +56,12 @@
 #include <vm/uma.h>
 #include <vm/uma_int.h>
 
+#if defined(__aarch64__)
+#include <sys/physmem.h>
+#include <sys/platform_quirks.h>
+#include <linux/pcie_mappings.h>
+#endif
+
 #include <linux/gfp.h>
 #include <linux/mm.h>
 #include <linux/preempt.h>
@@ -386,9 +392,115 @@ vmmap_remove(void *addr)
 	return (vmmap);
 }
 
+#if defined(__aarch64__)
+/*
+ * The forced device mappings: the root complex of a platform that needs
+ * them can generate wrong addresses for CPU writes with a discontiguous
+ * set of byte enables, which Normal (write-combining) mappings produce.
+ * Hand out Device-nGnRE instead of Normal-NC for the PCIe windows of
+ * such a platform (never for RAM).
+ *
+ * Everything here applies only where the quirk pcie_device_mappings is in
+ * effect.  The platform is identified once, by the platform quirk
+ * registry (<sys/platform_quirks.h>), and that decision is made before
+ * the first mapping can be: on an ACPI boot when the nexus reports usable
+ * tables, before any device attaches, and otherwise on the first call.  A
+ * mapping path asks for the decided state; it does not look at ACPI
+ * itself.
+ *
+ * The knob of the forced mappings is hw.platform.pcie_mappings, in the
+ * memory domain of the registry (sys/dev/platform_quirks/domain_memory.c):
+ * the loader tunable of the same name is read once, at boot, before any
+ * device attaches, and the state in effect is decided there.  The mode is
+ * sampled when a mapping is created, and existing mappings keep the
+ * attribute they have.
+ */
+/*
+ * The RAM map, start/end pairs as physmem_all() returns them, taken once
+ * before any driver can map a BAR.  Read-only afterwards.
+ */
+static vm_paddr_t lkpi_pcie_mappings_ram[PHYS_AVAIL_ENTRIES];
+static u_int lkpi_pcie_mappings_nram;
+
+static void
+lkpi_pcie_mappings_ram_init(void *arg __unused)
+{
+
+	lkpi_pcie_mappings_nram = physmem_all(lkpi_pcie_mappings_ram,
+	    nitems(lkpi_pcie_mappings_ram));
+}
+SYSINIT(lkpi_pcie_mappings_ram, SI_SUB_VM_CONF, SI_ORDER_ANY,
+    lkpi_pcie_mappings_ram_init, NULL);
+
+/*
+ * The attributes of the policy, with the device windows of the platform:
+ * the windows are those of the registry row of the platform that is
+ * running, and are asked for without deciding or waiting, so that this is
+ * safe on the fault path.
+ */
+static void
+lkpi_pcie_mappings_attrs_now(struct lkpi_pcie_mappings_attrs *at)
+{
+
+	at->uc = VM_MEMATTR_UNCACHEABLE;
+	at->wc = VM_MEMATTR_WRITE_COMBINING;
+	at->dev = VM_MEMATTR_DEVICE;
+	at->windows = platform_quirk_device_windows(&at->nwindows);
+}
+
+/*
+ * The attribute for a mapping of pa..pa+size that was asked for with
+ * "attr".  The state in effect is read once, inside the shared policy
+ * function, so that the decision is made from one value.  The scope says
+ * whose mapping it is: the kernel's own, or a program's.
+ */
+static vm_memattr_t
+lkpi_arm64_pcie_memattr(vm_paddr_t pa, vm_size_t size, vm_memattr_t attr,
+    int scope)
+{
+	struct lkpi_pcie_mappings_attrs at;
+
+	lkpi_pcie_mappings_attrs_now(&at);
+	return (lkpi_pcie_mappings_memattr_get(platform_pcie_mappings_active,
+	    pa, size, attr, scope, &at, lkpi_pcie_mappings_ram,
+	    lkpi_pcie_mappings_nram));
+}
+
+/*
+ * The attribute of a user mapping; never Device while the mode is 1.  Made
+ * on the fault path with the object lock held: the state is read without
+ * deciding or waiting.
+ */
+static vm_memattr_t
+lkpi_arm64_pcie_user_memattr(vm_paddr_t pa, vm_size_t size, vm_memattr_t attr)
+{
+	struct lkpi_pcie_mappings_attrs at;
+
+	lkpi_pcie_mappings_attrs_now(&at);
+	return (lkpi_pcie_mappings_user_memattr_get(platform_pcie_mappings_peek,
+	    pa, size, attr, &at, lkpi_pcie_mappings_ram,
+	    lkpi_pcie_mappings_nram));
+}
+
+/*
+ * The attribute ioremap_wc() really gets for pa..pa+size; io_mapping_init_wc()
+ * records and maps with it.  One read of the state.
+ */
+vm_memattr_t
+lkpi_arm64_ioremap_wc_attr(vm_paddr_t pa, vm_size_t size)
+{
+	struct lkpi_pcie_mappings_attrs at;
+
+	lkpi_pcie_mappings_attrs_now(&at);
+	return (lkpi_pcie_mappings_ioremap_wc_attr_get(
+	    platform_pcie_mappings_active, pa, size, &at,
+	    lkpi_pcie_mappings_ram, lkpi_pcie_mappings_nram));
+}
+#endif
+
 #if defined(__amd64__) || defined(__powerpc__) || defined(__aarch64__) || defined(__riscv)
-void *
-_ioremap_attr(vm_paddr_t phys_addr, unsigned long size, int attr)
+static void *
+lkpi_ioremap_map(vm_paddr_t phys_addr, unsigned long size, int attr)
 {
 	void *addr;
 
@@ -398,6 +510,33 @@ _ioremap_attr(vm_paddr_t phys_addr, unsigned long size, int attr)
 	vmmap_add(addr, size);
 
 	return (addr);
+}
+
+#if defined(__aarch64__)
+void *
+lkpi_arm64_ioremap_final(vm_paddr_t phys_addr, unsigned long size,
+    vm_memattr_t attr)
+{
+
+	return (lkpi_ioremap_map(phys_addr, size, attr));
+}
+#endif
+
+void *
+_ioremap_attr(vm_paddr_t phys_addr, unsigned long size, int attr)
+{
+
+#if defined(__aarch64__)
+	/*
+	 * Every mapping of the PCIe windows goes through here, or
+	 * through ioremap_wc() and io_mapping_init_wc(), which choose the
+	 * attribute themselves from one read of the state and map with
+	 * lkpi_arm64_ioremap_final().  The state is read once per call.
+	 */
+	attr = lkpi_arm64_pcie_memattr(phys_addr, size, attr,
+	    LKMAP_SCOPE_KERNEL);
+#endif
+	return (lkpi_ioremap_map(phys_addr, size, attr));
 }
 #endif
 
@@ -469,7 +608,7 @@ linuxkpi_vmap_pfn(unsigned long *pfns, unsigned int count, int prot)
 	void *off;
 	char *coff;
 	vm_paddr_t pa;
-	vm_memattr_t attr;
+	vm_memattr_t attr, pattr;
 	size_t size;
 	unsigned int i, c, chunk;
 
@@ -487,15 +626,24 @@ linuxkpi_vmap_pfn(unsigned long *pfns, unsigned int count, int prot)
 	coff = off;
 	for (i = 0; i < count; i++) {
 		pa = IDX_TO_OFF(pfns[i]);
+		pattr = attr;
+#if defined(__aarch64__)
+		/*
+		 * The pages of vmap_pfn(): the Device that was asked for is
+		 * kept, and a write-combining request is uncacheable.
+		 */
+		pattr = lkpi_arm64_pcie_memattr(pa, PAGE_SIZE, attr,
+		    LKMAP_SCOPE_VMAP);
+#endif
 		m = PHYS_TO_VM_PAGE(pa);
 		if (m == NULL) {
 			if (fma == NULL)
 				fma = malloc(chunk * sizeof(struct vm_page),
 				    M_TEMP, M_WAITOK | M_ZERO);
 			m = fma + c;
-			vm_page_initfake(m, pa, attr);
+			vm_page_initfake(m, pa, pattr);
 		} else {
-			pmap_page_set_memattr(m, attr);
+			pmap_page_set_memattr(m, pattr);
 		}
 		ma[c] = m;
 		c++;
@@ -592,7 +740,12 @@ retry:
 		}
 		vm_page_valid(page);
 	}
+#if defined(__aarch64__)
+	pmap_page_set_memattr(page, lkpi_arm64_pcie_user_memattr(
+	    IDX_TO_OFF(pfn), PAGE_SIZE, pgprot2cachemode(prot)));
+#else
 	pmap_page_set_memattr(page, pgprot2cachemode(prot));
+#endif
 	vma->vm_pfn_count++;
 
 	return (VM_FAULT_NOPAGE);
@@ -649,6 +802,13 @@ lkpi_io_mapping_map_user(struct io_mapping *iomap,
 	pgprot_t prot;
 	int ret;
 
+	/*
+	 * iomap->attr is the attribute of the kernel mapping, which is
+	 * Device inside a PCIe window.  A user mapping is never
+	 * Device while the workaround is in effect: the page is inserted
+	 * through lkpi_arm64_pcie_user_memattr(), which maps it Normal
+	 * non-cacheable instead.
+	 */
 	prot = cachemode2protval(iomap->attr);
 	ret = lkpi_remap_pfn_range(vma, addr, pfn, size, prot);
 

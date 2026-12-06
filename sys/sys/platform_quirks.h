@@ -51,6 +51,7 @@
 #include <dev/platform_quirks/pq_message.h>
 #include <dev/platform_quirks/pq_decide.h>
 #include <dev/platform_quirks/pq_words.h>
+#include <dev/platform_quirks/domain_memory.h>
 
 #ifdef	_KERNEL
 /*
@@ -71,6 +72,7 @@ unsigned int platform_quirk_flags(void);
 const char *platform_quirk_platform_name(void);
 const char *platform_quirk_reference(void);
 const char *platform_quirk_reason(void);
+unsigned int platform_quirk_decided_flags(void);
 #else
 /*
  * An architecture without a registry has no quirk in effect: the shared

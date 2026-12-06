@@ -94,34 +94,6 @@ setting_word(int setting)
 	return (name != NULL ? name : "?");
 }
 
-/* The reference: a word is the whole write, any case, one trailing NUL ok. */
-static int
-reference_known(const char *bytes, size_t len, int *value)
-{
-	static const struct {
-		const char	*name;
-		int		value;
-	} words[] = { { "auto", PQ_VALUE_AUTO }, { "off", PQ_VALUE_OFF },
-	    { "on", PQ_VALUE_ON } };
-	size_t i, j, n;
-
-	n = len;
-	if (n > 0 && bytes[n - 1] == '\0')
-		n--;
-	for (i = 0; i < nitems(words); i++) {
-		if (strlen(words[i].name) != n)
-			continue;
-		for (j = 0; j < n; j++)
-			if ((bytes[j] | CASE_BIT) != words[i].name[j])
-				break;
-		if (j == n) {
-			*value = words[i].value;
-			return (1);
-		}
-	}
-	return (0);
-}
-
 /*
  * The write of a word, at every length from nothing to past the size of
  * a word: nothing is read past what was written; the word of the limit is

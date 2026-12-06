@@ -33,6 +33,25 @@
 #include <dev/platform_quirks/pq_match.h>
 
 /*
+ * The device windows of a platform: the ranges of physical addresses where
+ * its PCIe devices are, [start, end).  The forced device mappings are for
+ * these ranges only, and a range that overlaps RAM is never in a window,
+ * see lkpi_pcie_mappings_in_ram().  The windows belong to the row of the
+ * platform: a correction on another system is one more row, with its own
+ * windows, and no change to the fix.
+ *
+ * A platform whose windows are not known (it could not be told apart, or
+ * its row carries none) has no windows, and every range that is not RAM
+ * is taken for one: the safe answer, because a mapping that is forced
+ * where it need not be costs speed, and one that is not forced where it
+ * must be corrupts a write.
+ */
+struct platform_window {
+	uint64_t	start;		/* the first address of the window */
+	uint64_t	end;		/* the first address after it */
+};
+
+/*
  * The identity of a platform: how it is recognised, what it is called, and
  * optionally the reference that says why it needs quirks, which the boot
  * line gives even when no fix for it is in the kernel.
@@ -53,6 +72,9 @@ struct platform_quirk_entry {
 	const struct platform_entry	*platform;
 	unsigned int			flags;
 	const char			*reference;	/* or NULL */
+	/* The device windows of the platform: NULL when not known. */
+	const struct platform_window	*windows;
+	size_t				nwindows;
 };
 
 SET_DECLARE(platform_entry_set, const struct platform_entry);
@@ -86,6 +108,12 @@ struct platform_quirk_result {
 	const char	*near_name;
 	/* The text that "reference" points to. */
 	char		reference_text[PLATFORM_REFERENCE_SIZE];
+	/*
+	 * The device windows of the first matching row that has any, or
+	 * NULL: then every range that is not RAM is taken for one.
+	 */
+	const struct platform_window	*windows;
+	size_t		nwindows;
 };
 
 /*
@@ -148,6 +176,8 @@ platform_quirk_lookup_in(const struct platform_entry *const *ids, size_t nids,
 	result->reference = NULL;
 	result->near_name = NULL;
 	result->reference_text[0] = '\0';
+	result->windows = NULL;
+	result->nwindows = 0;
 	platform = NULL;
 	for (i = 0; i < nids; i++) {
 		if (!platform_identity_matches(&ids[i]->match, id))
@@ -161,6 +191,11 @@ platform_quirk_lookup_in(const struct platform_entry *const *ids, size_t nids,
 		if (rows[i]->platform == NULL ||
 		    !platform_identity_matches(&rows[i]->platform->match, id))
 			continue;
+		if (result->windows == NULL && rows[i]->windows != NULL &&
+		    rows[i]->nwindows != 0) {
+			result->windows = rows[i]->windows;
+			result->nwindows = rows[i]->nwindows;
+		}
 		if (!result->matched) {
 			result->matched = 1;
 			result->name = rows[i]->platform->name;

@@ -159,11 +159,15 @@ The device mappings of the platform are forced: an uncacheable or
 write-combining kernel mapping of a PCIe window is Device-nGnRE.
 A write with discontiguous byte enables to a Normal mapping can go to
 the wrong address on such a platform.
+See
+.Xr linuxkpi 4 .
 .It Ql align_fixup
 The kernel emulates the alignment faults that the platform takes on
 Device memory: an unaligned access to Device memory faults on every
 implementation, and the fixup splits the access into naturally aligned
 pieces.
+See
+.Xr align_fixup 4 .
 .El
 .Sh SYSCTL VARIABLES
 .Bl -tag -width "hw.platform.reason" -compact
@@ -199,6 +203,46 @@ are followed by
 the safety quirks stay in effect, and the reason says why.
 Before the decision is made the reason is
 .Dq "not yet decided" .
+.It Va hw.platform.pcie_mappings
+Loader tunable and sysctl, arm64 only.
+Whether the device mappings of the platform are forced.
+The value is a word, not a number:
+.Bl -tag -width "auto" -compact
+.It Dq auto
+The default: on where the platform needs the forced device mappings, off
+elsewhere.
+.It Dq off
+Off.
+Refused where the platform needs the forced device mappings: the value is
+then
+.Dq auto ,
+because the platform decides, and the refusal is said on the console.
+.It Dq on
+On, whatever the platform needs.
+.El
+.Pp
+The loader tunable of the same name is read once, at boot, before any
+device attaches.
+It is set in
+.Pa /boot/loader.conf
+as
+.Dq Li hw.platform.pcie_mappings="auto" ,
+and changing it needs a reboot: the mappings that were made keep the
+attribute they have.
+The sysctl is read-only at run time.
+A word that is not one of the values above is rejected with
+.Er EINVAL ,
+and the message says which word was asked for and which words are accepted.
+A word that is too long to be a word is refused with the same error, and
+the message says that the value is too long.
+.It Va hw.platform.pcie_mappings_values
+The accepted values of
+.Va hw.platform.pcie_mappings .
+.It Va hw.platform.pcie_mappings_active
+.Dq on
+while the device mappings of the platform are forced,
+.Dq off
+while they are not.
 .El
 .Sh THE BOOT LINE
 The kernel prints one line at boot when a platform was recognised:
@@ -261,6 +305,10 @@ its own,
 the identity it is for, the quirk bits and the reference that says so,
 with
 .Fn PLATFORM_QUIRK_ENTRY .
+A row of the memory domain also gives the device windows of the platform
+(<processor>_memory.c), if it needs the forced device mappings: the ranges
+of physical addresses where its PCIe devices are.
+A row without windows has every range that is not RAM taken for a window.
 .It
 Write
 .Pa files.<processor> ,
@@ -302,4 +350,6 @@ the tests of the framework, with a made-up platform
 the documentation
 .El
 .Sh SEE ALSO
+.Xr align_fixup 4 ,
+.Xr linuxkpi 4 ,
 .Xr sysctl 8

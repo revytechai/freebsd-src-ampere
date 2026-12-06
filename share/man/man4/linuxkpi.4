@@ -6,7 +6,7 @@
 .\" This documentation was written by Bj\xc3\xb6rn Zeeb under sponsorship from
 .\" the FreeBSD Foundation.
 .\"
-.Dd June 13, 2025
+.Dd December 4, 2026
 .Dt LINUXKPI 4
 .Os
 .Sh NAME
@@ -38,5 +38,153 @@ is not to be confused with
 which provides limited Linux ABI (application binary interface) compatibility
 to allow running Linux application binaries unmodified on
 .Fx .
+.Sh SYSCTL VARIABLES
+.Bl -tag -width indent
+.It Va hw.platform.pcie_mappings
+Loader tunable and sysctl, arm64 only.
+On some platforms the PCIe root complex can generate wrong addresses for
+CPU writes with a discontiguous set of byte enables, which Normal
+(write-combining) mappings produce.
+Where the quirk
+.Ql pcie_device_mappings
+is in effect,
+every uncacheable or write-combining kernel mapping of a PCIe window
+is Device-nGnRE: that is
+.Fn ioremap_wc ,
+.Fn io_mapping_init_wc ,
+any other
+.Fn ioremap
+variant that asks for an uncacheable attribute, and any other kernel mapping
+made with one.
+On arm64 a write-combining request is a write-through request: the two
+are the same attribute there, and the policy cannot tell them apart.
+A request for write-combining is therefore Normal non-cacheable wherever
+the workaround is in effect, because the address of the mapping is not
+known where the request is made.
+Inside a device window the kernel mapping is Device-nGnRE.
+What each call gets, inside and outside a device window:
+.Bl -tag -width "io_mapping_map_user()" -compact
+.It Fn pgprot_writecombine
+Normal non-cacheable, inside and outside: the address is not known where
+the request is made.
+.It Fn ioremap_wc
+Device-nGnRE inside a device window, Normal non-cacheable outside.
+.It Fn io_mapping_init_wc
+The same as
+.Fn ioremap_wc ,
+and the attribute it records is the one the mapping is made with.
+.It Fn io_mapping_map_user
+Normal non-cacheable inside a device window, where a program's mapping is
+never Device; outside it, the attribute that was asked for.
+.It Fn vmap_pfn
+The attribute that was asked for, and Normal non-cacheable for a
+write-combining request.
+.El
+.Pp
+User mappings are not converted to Device, so that a program does not get a
+.Dv SIGBUS
+it would not get without the workaround.
+That includes a user mapping made with
+.Fn io_mapping_map_user
+of a mapping from
+.Fn io_mapping_init_wc ,
+which is Device in the kernel and Normal non-cacheable in the program.
+The pages of
+.Fn vmap_pfn
+are not converted to Device either: a write-combining request is Normal
+non-cacheable, and any other attribute is left as it was asked for.
+The erratum is not worked around for those mappings: a program, or a
+.Fn vmap_pfn
+of BAR pages, that writes with discontiguous byte enables is exposed to it.
+.Fn ioremap
+already maps Device-nGnRE on arm64 and is unchanged.
+A Device mapping needs naturally aligned accesses: a load or store that
+is not aligned to its size faults, and so does any atomic or exclusive
+access.
+In the kernel the alignment fault of a general-purpose
+.Ql LDR ,
+.Ql STR ,
+.Ql LDP ,
+.Ql STP ,
+.Ql LDPSW
+or
+.Ql DC ZVA
+is emulated, see
+.Xr align_fixup 4
+on arm64;
+an unaligned vector access, or an atomic or exclusive access, to such a BAR
+panics the kernel.
+.Fn memcpy_toio ,
+.Fn memcpy_fromio
+and
+.Fn memset_io
+use naturally aligned accesses where the workaround is in effect.
+On every other arm64 system, unless the workaround is forced on, all of
+these keep their stock behaviour.
+The device windows are a property of the row of the platform in the
+registry: for the Ampere Altra they are the first 2 GiB of the physical
+address space and the windows at 0x200000000000 and 0x600000000000.
+RAM is never converted.
+A platform whose device windows are elsewhere is one more row with its own
+windows, and no change to the mappings.
+A platform that could not be told apart, or whose row has no windows, has
+every range that is not RAM taken for a window.
+.Pp
+The state in effect is decided once, before the first mapping can be made,
+and every mapping sees that same state: existing mappings keep their
+attribute.
+The quirks of the platform are decided by the platform quirk registry, see
+.Xr platform_quirks 4 :
+on an ACPI boot it is decided as soon as the ACPI tables are usable, before
+any device attaches, so that a driver loaded by the loader, with
+.Dq Li amdgpu_load="YES"
+for example, maps its BARs with the workaround already decided.
+On a boot without ACPI (a device tree boot) there is no ACPI table, and no
+ACPI code is called.
+.Pp
+The value is a boot-time setting, and a word, not a number:
+.Bl -tag -width "auto" -compact
+.It Dq auto
+The default: on where the platform needs the forced device mappings, off
+elsewhere.
+.It Dq off
+Off.
+Refused where the platform needs the forced device mappings: the value is
+then
+.Dq auto ,
+because the platform decides, and the refusal is said on the console.
+.It Dq on
+On, whatever the platform needs.
+.El
+.Pp
+The loader tunable of the same name, set in
+.Pa /boot/loader.conf
+as
+.Dq Li hw.platform.pcie_mappings="auto" ,
+is read once, by the kernel, at boot and before any device attaches.
+Changing it needs a reboot: the mappings that were made keep the attribute
+they have.
+A write to the sysctl at run time fails with
+.Dq Operation not permitted ,
+which does not mean a missing privilege: the sysctl is read-only at run
+time.
+A word that is not one of the values above is rejected with
+.Er EINVAL ,
+and the message says which word was asked for and which words are accepted.
+.It Va hw.platform.pcie_mappings_values
+The accepted values of
+.Va hw.platform.pcie_mappings .
+.It Va hw.platform.pcie_mappings_active
+.Dq on
+while the device mappings of the platform are forced,
+.Dq off
+while they are not.
+.El
 .Sh SEE ALSO
 .Xr linuxkpi_wlan 4
+.Pp
+The registry of the quirks of the platform is described in
+.Xr platform_quirks 4 ,
+and the alignment fault fixup in
+.Xr align_fixup 4 ;
+both are on arm64.

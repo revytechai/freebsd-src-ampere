@@ -432,7 +432,31 @@ devm_ioremap(struct device *dev, resource_size_t offset, resource_size_t size)
 #define	ioremap(addr, size)						\
     _ioremap_attr((addr), (size), VM_MEMATTR_UNCACHEABLE)
 #endif
-#ifdef VM_MEMATTR_WRITE_COMBINING
+#if defined(__aarch64__)
+#include <linux/pcie_mappings.h>
+/* The attribute ioremap_wc() really gets for this range; one read of the
+ * state. */
+vm_memattr_t lkpi_arm64_ioremap_wc_attr(vm_paddr_t, vm_size_t);
+/*
+ * Map with exactly this attribute: the policy has already been applied to
+ * it.
+ */
+void *lkpi_arm64_ioremap_final(vm_paddr_t, unsigned long, vm_memattr_t);
+/*
+ * arm64 VM_MEMATTR_WRITE_COMBINING is Normal write-through *cacheable*.
+ * Only where the forced device mappings are in effect does ioremap_wc()
+ * change: the attribute is chosen once, from one read of the state, and
+ * is Device-nGnRE inside the PCIe windows and Normal non-cacheable
+ * elsewhere.  Everywhere else it is the stock attribute.
+ */
+static inline void *
+ioremap_wc(vm_paddr_t addr, unsigned long size)
+{
+
+	return (lkpi_arm64_ioremap_final(addr, size,
+	    lkpi_arm64_ioremap_wc_attr(addr, size)));
+}
+#elif defined(VM_MEMATTR_WRITE_COMBINING)
 #define	ioremap_wc(addr, size)						\
     _ioremap_attr((addr), (size), VM_MEMATTR_WRITE_COMBINING)
 #else
@@ -442,9 +466,107 @@ devm_ioremap(struct device *dev, resource_size_t offset, resource_size_t size)
     _ioremap_attr((addr), (size), VM_MEMATTR_WRITE_BACK)
 void iounmap(void *addr);
 
+#if defined(__aarch64__)
+/*
+ * Where the forced device mappings are in effect the arm64
+ * memcpy()/memset() use unaligned LDP/STP and DC ZVA, which take an
+ * alignment fault on Device memory (and DC ZVA must never target MMIO).
+ * There, use naturally aligned accesses only: byte head until the I/O
+ * side is 8-byte aligned, 8-byte body, byte tail.  Everywhere else these
+ * are exactly the stock memcpy()/memset().
+ *
+ * The state is read without deciding or waiting: these run in interrupt
+ * handlers; before the decision an ACPI boot reads as the forced
+ * mappings, which is safe on every memory type.
+ */
+static inline void
+memcpy_fromio(void *to, const volatile void *from, size_t count)
+{
+	const volatile uint8_t *f = from;
+	uint8_t *t = to;
+
+	if (!platform_pcie_mappings_peek()) {
+		memcpy(to, (const void *)(uintptr_t)from, count);
+		return;
+	}
+	while (count > 0 && ((uintptr_t)f & 7) != 0) {
+		*t++ = *(const volatile uint8_t *)f++;
+		count--;
+	}
+	while (count >= 8) {
+		uint64_t v = *(const volatile uint64_t *)f;
+		__builtin_memcpy(t, &v, 8);
+		t += 8; f += 8; count -= 8;
+	}
+	while (count > 0) {
+		*t++ = *(const volatile uint8_t *)f++;
+		count--;
+	}
+	__io_ar();
+}
+
+static inline void
+memcpy_toio(volatile void *to, const void *from, size_t count)
+{
+	volatile uint8_t *t = to;
+	const uint8_t *f = from;
+
+	if (!platform_pcie_mappings_peek()) {
+		memcpy(__DEVOLATILE(void *, to), from, count);
+		return;
+	}
+	__io_bw();
+	while (count > 0 && ((uintptr_t)t & 7) != 0) {
+		*(volatile uint8_t *)t++ = *f++;
+		count--;
+	}
+	while (count >= 8) {
+		uint64_t v;
+
+		__builtin_memcpy(&v, f, 8);
+		*(volatile uint64_t *)t = v;
+		t += 8; f += 8; count -= 8;
+	}
+	while (count > 0) {
+		*(volatile uint8_t *)t++ = *f++;
+		count--;
+	}
+	__io_aw();
+}
+
+static inline void
+memset_io(volatile void *to, int c, size_t count)
+{
+	volatile uint8_t *t = to;
+	uint64_t v = (uint8_t)c;
+
+	if (!platform_pcie_mappings_peek()) {
+		memset(__DEVOLATILE(void *, to), c, count);
+		return;
+	}
+	v |= v << 8;
+	v |= v << 16;
+	v |= v << 32;
+	__io_bw();
+	while (count > 0 && ((uintptr_t)t & 7) != 0) {
+		*(volatile uint8_t *)t++ = (uint8_t)c;
+		count--;
+	}
+	while (count >= 8) {
+		*(volatile uint64_t *)t = v;
+		t += 8; count -= 8;
+	}
+	while (count > 0) {
+		*(volatile uint8_t *)t++ = (uint8_t)c;
+		count--;
+	}
+	__io_aw();
+}
+#else
 #define	memset_io(a, b, c)	memset((a), (b), (c))
 #define	memcpy_fromio(a, b, c)	memcpy((a), (b), (c))
 #define	memcpy_toio(a, b, c)	memcpy((a), (b), (c))
+#endif
 
 static inline void
 __iowrite32_copy(void *to, const void *from, size_t count)
