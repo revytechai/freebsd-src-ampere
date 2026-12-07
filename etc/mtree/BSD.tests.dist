@@ -842,6 +842,8 @@
             ..
             fusefs
             ..
+            msdosfs
+            ..
             pjdfstest
             ..
             tarfs
@@ -1314,6 +1316,8 @@
     ..
     usr.sbin
         bhyve
+        ..
+        bsdconfig
         ..
         certctl
         ..

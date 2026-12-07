@@ -45,6 +45,8 @@
 #include <vm/vm_param.h>
 #include <vm/pmap.h>
 
+#include <cddl/dev/dtrace/dtrace_cddl.h>
+
 #include "regset.h"
 
 /* Offset to the LR Save word (ppc32) */
@@ -153,7 +155,12 @@ dtrace_getpcstack(pc_t *pcstack, int pcstack_limit, int aframes,
 
 	aframes++;
 
-	sp = (uintptr_t)__builtin_frame_address(0);
+	/*
+	 * A function saves its return address in its caller's frame, so the
+	 * one into dtrace_probe() is looked for there.  Nothing is saved in
+	 * the frame of this function.
+	 */
+	sp = *(uintptr_t *)__builtin_frame_address(0);
 
 	while (depth < pcstack_limit) {
 		if (sp <= osp)
@@ -422,6 +429,7 @@ zero:
 uint64_t
 dtrace_getarg(int arg, int aframes)
 {
+	struct trapframe *tf;
 	uintptr_t val;
 	uintptr_t *fp = (uintptr_t *)__builtin_frame_address(0);
 	uintptr_t *stack;
@@ -432,6 +440,26 @@ dtrace_getarg(int arg, int aframes)
 	 * index of 7 or lower is therefore in a register.
 	 */
 	int inreg = 7;
+
+	/*
+	 * Invop providers (fbt) and the ERROR probe leave the registers the
+	 * arguments came in here.  Further arguments are in the caller's
+	 * parameter save area.
+	 */
+	tf = curthread->t_dtrace_trapframe;
+	if (tf != NULL) {
+		if (arg <= inreg)
+			return (tf->fixreg[3 + arg]);
+#if defined(_CALL_ELF) && _CALL_ELF == 2
+		stack = (uintptr_t *)(tf->fixreg[1] + 32);
+#elif defined(__powerpc64__)
+		stack = (uintptr_t *)(tf->fixreg[1] + 48);
+#else
+		stack = (uintptr_t *)(tf->fixreg[1] + 8);
+		arg -= inreg + 1;
+#endif
+		goto load;
+	}
 
 	for (i = 1; i <= aframes; i++) {
 		fp = (uintptr_t *)*fp;
@@ -510,8 +538,11 @@ dtrace_getstackdepth(int aframes)
 	uintptr_t osp, sp;
 	vm_offset_t callpc;
 
+	aframes++;
+
 	osp = PAGE_SIZE;
-	sp = (uintptr_t)__builtin_frame_address(0);
+	/* See dtrace_getpcstack(). */
+	sp = *(uintptr_t *)__builtin_frame_address(0);
 	for(;;) {
 		if (sp <= osp)
 			break;
