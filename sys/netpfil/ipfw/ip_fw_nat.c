@@ -189,6 +189,10 @@ del_redir_spool_cfg(struct cfg_nat *n, struct redir_chain *head)
 	}
 }
 
+/*
+ * The redirs and spool entries in buf must have been validated with
+ * nat44_check_cfg().
+ */
 static int
 add_redir_spool_cfg(char *buf, struct cfg_nat *ptr)
 {
@@ -216,8 +220,9 @@ add_redir_spool_cfg(char *buf, struct cfg_nat *ptr)
 		//memcpy(r, ser_r, SOF_REDIR);
 		LIST_INIT(&r->spool_chain);
 		off += sizeof(struct nat44_cfg_redir);
-		r->alink = malloc(sizeof(struct alias_link *) * r->pport_cnt,
-		    M_IPFW, M_WAITOK | M_ZERO);
+		/* An address or protocol redirect has one link, no ports. */
+		r->alink = malloc(sizeof(struct alias_link *) *
+		    max(r->pport_cnt, 1), M_IPFW, M_WAITOK | M_ZERO);
 		switch (r->mode) {
 		case NAT44_REDIR_ADDR:
 			r->alink[0] = LibAliasRedirectAddr(ptr->lib, r->laddr,
@@ -234,6 +239,9 @@ add_redir_spool_cfg(char *buf, struct cfg_nat *ptr)
 				    htons(remotePortCopy), r->paddr,
 				    htons(r->pport + i), r->proto);
 				if (r->alink[i] == NULL) {
+					while (i-- > 0)
+						LibAliasRedirectDelete(ptr->lib,
+						    r->alink[i]);
 					r->alink[0] = NULL;
 					break;
 				}
@@ -251,6 +259,7 @@ add_redir_spool_cfg(char *buf, struct cfg_nat *ptr)
 			printf("LibAliasRedirect* returned NULL\n");
 			free(r->alink, M_IPFW);
 			free(r, M_IPFW);
+			ptr->redir_cnt = cnt;	/* the ones in redir_chain */
 			return (EINVAL);
 		}
 		/* LSNAT handling. */
@@ -490,11 +499,11 @@ lookup_nat_name(struct nat_list *l, char *name)
 
 /* IP_FW3 configuration routines */
 
-static void
+static int
 nat44_config(struct ip_fw_chain *chain, struct nat44_cfg_nat *ucfg)
 {
 	struct cfg_nat *ptr, *tcfg;
-	int gencnt;
+	int error, gencnt;
 
 	/*
 	 * Find/create nat rule.
@@ -540,7 +549,7 @@ nat44_config(struct ip_fw_chain *chain, struct nat44_cfg_nat *ucfg)
 	/* Delete old cfgs. */
 	del_redir_spool_cfg(ptr, &ptr->redir_chain);
 	/* Add new entries. */
-	add_redir_spool_cfg((char *)(ucfg + 1), ptr);
+	error = add_redir_spool_cfg((char *)(ucfg + 1), ptr);
 
 	/* Extra check to avoid race with another ipfw_nat_cfg() */
 	tcfg = NULL;
@@ -557,6 +566,36 @@ nat44_config(struct ip_fw_chain *chain, struct nat44_cfg_nat *ucfg)
 
 	if (tcfg != NULL)
 		free_nat_instance(ptr);
+
+	return (error);
+}
+
+/*
+ * Redirs and their spool entries are interleaved.  Check that all the
+ * redirs and the spool entries each of them claims fit into the
+ * request, so that add_redir_spool_cfg() cannot read past its end.
+ */
+static int
+nat44_check_cfg(const char *buf, size_t len, uint32_t redir_cnt)
+{
+	const struct nat44_cfg_redir *r;
+	size_t size;
+	uint32_t i;
+
+	for (i = 0; i < redir_cnt; i++) {
+		if (len < sizeof(*r))
+			return (EINVAL);
+		r = (const struct nat44_cfg_redir *)buf;
+		buf += sizeof(*r);
+		len -= sizeof(*r);
+		if (r->spool_cnt > len / sizeof(struct nat44_cfg_spool))
+			return (EINVAL);
+		size = r->spool_cnt * sizeof(struct nat44_cfg_spool);
+		buf += size;
+		len -= size;
+	}
+
+	return (0);
 }
 
 /*
@@ -596,12 +635,12 @@ nat44_cfg(struct ip_fw_chain *chain, ip_fw3_opheader *op3,
 		return (EINVAL);
 
 	read = sizeof(*oh) + sizeof(*ucfg);
-	/* Check number of redirs */
-	if (sd->valsize < read + ucfg->redir_cnt*sizeof(struct nat44_cfg_redir))
+	/* Check that all redirs and their spool entries were passed in */
+	if (nat44_check_cfg((const char *)(ucfg + 1), sd->valsize - read,
+	    ucfg->redir_cnt) != 0)
 		return (EINVAL);
 
-	nat44_config(chain, ucfg);
-	return (0);
+	return (nat44_config(chain, ucfg));
 }
 
 /*
@@ -964,7 +1003,8 @@ ipfw_nat_cfg(struct sockopt *sopt)
 	ucfg->mode = cfg->mode;
 	ucfg->redir_cnt = cfg->redir_cnt;
 
-	if (len < sizeof(*cfg) + cfg->redir_cnt * sizeof(*rdir)) {
+	if (cfg->redir_cnt < 0 ||
+	    (len - sizeof(*cfg)) / sizeof(*rdir) < (size_t)cfg->redir_cnt) {
 		error = EINVAL;
 		goto out;
 	}
@@ -988,7 +1028,17 @@ ipfw_nat_cfg(struct sockopt *sopt)
 		rdir++;
 	}
 
-	nat44_config(&V_layer3_chain, ucfg);
+	/*
+	 * Spool entries are not converted, so any spool_cnt has to fit
+	 * into the zeroed tail of the conversion buffer.
+	 */
+	if (nat44_check_cfg((const char *)(ucfg + 1),
+	    len2 - sizeof(*ucfg), ucfg->redir_cnt) != 0) {
+		error = EINVAL;
+		goto out;
+	}
+
+	error = nat44_config(&V_layer3_chain, ucfg);
 
 out:
 	free(buf, M_TEMP);

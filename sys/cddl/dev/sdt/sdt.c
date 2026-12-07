@@ -196,6 +196,13 @@ sdt_create_probe(struct sdt_probe *probe)
 		return;
 
 	aframes = 1; /* unwind past sdt_probe() */
+#ifdef __powerpc__
+	/*
+	 * sdt_dtrace_probe() has a frame of its own there: the call to
+	 * dtrace_probe() at its end is not a tail call.
+	 */
+	aframes++;
+#endif
 	if (strcmp(prov->name, "lockstat") == 0) {
 		/*
 		 * Locking primitives instrumented by lockstat automatically

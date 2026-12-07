@@ -77,6 +77,8 @@
 MODULE_VERSION(linux64elf, 1);
 
 #define	LINUX_VDSOPAGE_SIZE	PAGE_SIZE * 2
+/* Room for the AT_PLATFORM string, see linux_locore.asm. */
+#define	LINUX_PLATFORM_LEN	16
 #define	LINUX_VDSOPAGE (VM_MAXUSER_ADDRESS - \
 				    LINUX_VDSOPAGE_SIZE)
 #define	LINUX_SHAREDPAGE	(LINUX_VDSOPAGE - PAGE_SIZE)
@@ -506,6 +508,11 @@ linux_rt_sendsig(sig_t catcher, ksiginfo_t *ksi, sigset_t *mask)
 	}
 	free(frame, M_LINUX);
 
+#ifdef AIM
+	/* Don't single step the handler, the saved context keeps MSR[SE]. */
+	tf->srr1 &= ~PSL_SE;
+#endif
+
 	/*
 	 * Enter the handler through the vDSO trampoline, which calls it
 	 * with bctrl and issues rt_sigreturn() once it returns.  ELFv2
@@ -657,6 +664,49 @@ SYSINIT(elf_linux_exec_sysvec_init, SI_SUB_EXEC + 1, SI_ORDER_ANY,
 SYSINIT(elf_linux_exec_sysvec_init_v2, SI_SUB_EXEC + 1, SI_ORDER_ANY,
     linux_exec_sysvec_init, &elf64_linux_sysvec_v2);
 
+/*
+ * Linux hands out the CPU family as AT_PLATFORM.  The C library derives
+ * what __builtin_cpu_is() reports from it.  The names are the ones in
+ * Linux's CPU table.
+ */
+static const struct {
+	uint16_t	version;
+	const char	*platform;
+} linux_cpu_platforms[] = {
+	{ IBM970,		"ppc970" },
+	{ IBM970FX,		"ppc970" },
+	{ IBM970MP,		"ppc970" },
+	{ IBM970GX,		"ppc970" },
+	{ IBMPOWER5,		"power5" },
+	{ IBMPOWER5PLUS,	"power5+" },
+	{ IBMPOWER6,		"power6" },
+	{ IBMPOWER7,		"power7" },
+	{ IBMPOWER7PLUS,	"power7+" },
+	{ IBMPOWER8E,		"power8" },
+	{ IBMPOWER8NVL,		"power8" },
+	{ IBMPOWER8,		"power8" },
+	{ IBMPOWER9,		"power9" },
+	{ IBMPOWER10,		"power10" },
+	{ IBMPOWER11,		"power11" },
+	{ IBMCELLBE,		"ppc-cell-be" },
+	{ FSL_E5500,		"ppce5500" },
+	{ FSL_E6500,		"ppce6500" },
+};
+
+static const char *
+linux_cpu_platform(void)
+{
+	uint16_t vers;
+	u_int i;
+
+	vers = mfpvr() >> 16;
+	for (i = 0; i < nitems(linux_cpu_platforms); i++) {
+		if (linux_cpu_platforms[i].version == vers)
+			return (linux_cpu_platforms[i].platform);
+	}
+	return ("power4");
+}
+
 static void
 linux_vdso_install(const void *param)
 {
@@ -673,6 +723,9 @@ linux_vdso_install(const void *param)
 	linux_vdso_obj = __elfN(linux_shared_page_init)
 	    (&linux_vdso_mapping, LINUX_VDSOPAGE_SIZE);
 	bcopy(vdso_start, linux_vdso_mapping, linux_szsigcode);
+	strlcpy(linux_vdso_mapping +
+	    ((uintptr_t)linux_platform - linux_vdso_base),
+	    linux_cpu_platform(), LINUX_PLATFORM_LEN);
 
 	linux_vdso_reloc(linux_vdso_mapping, linux_vdso_base);
 }

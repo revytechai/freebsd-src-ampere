@@ -33,6 +33,7 @@
 
 #include <sys/cdefs.h>
 #include "opt_platform.h"
+#include "opt_acpi.h"
 
 #include <sys/param.h>
 #include <sys/systm.h>
@@ -45,9 +46,6 @@
 #include <sys/endian.h>
 #include <sys/cpuset.h>
 #include <sys/rwlock.h>
-
-#include <contrib/dev/acpica/include/acpi.h>
-#include <contrib/dev/acpica/include/accommon.h>
 
 #include <dev/acpica/acpivar.h>
 #include <dev/acpica/acpi_pcibvar.h>
@@ -63,7 +61,6 @@
 #include <machine/intr.h>
 
 #include "pcib_if.h"
-#include "acpi_bus_if.h"
 
 /* Assembling ECAM Configuration Address */
 #define	PCIE_BUS_SHIFT		20

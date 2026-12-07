@@ -37,6 +37,7 @@
 #include <sys/pcpu.h>
 #include <sys/proc.h>
 #include <sys/queue.h>
+#include <sys/rmlock.h>
 #include <sys/rwlock.h>
 #include <sys/sched.h>
 #include <sys/smp.h>
@@ -261,10 +262,8 @@ vmm_modcleanup(void)
 }
 
 static void
-vm_init(struct vm *vm, bool create)
+vm_init(struct vm *vm)
 {
-	int i;
-
 	vm->cookie = vmmops_init(vm, vmspace_pmap(vm_vmspace(vm)));
 	MPASS(vm->cookie != NULL);
 
@@ -276,13 +275,6 @@ vm_init(struct vm *vm, bool create)
 
 	memset(vm->mmio_region, 0, sizeof(vm->mmio_region));
 	memset(vm->special_reg, 0, sizeof(vm->special_reg));
-
-	if (!create) {
-		for (i = 0; i < vm->maxcpus; i++) {
-			if (vm->vcpu[i] != NULL)
-				vcpu_init(vm->vcpu[i]);
-		}
-	}
 }
 
 struct vcpu *
@@ -336,6 +328,7 @@ vm_create(const char *name, struct vm **retvm)
 	strcpy(vm->name, name);
 	mtx_init(&vm->rendezvous_mtx, "vm rendezvous lock", 0, MTX_DEF);
 	sx_init(&vm->vcpus_init_lock, "vm vcpus");
+	rms_init(&vm->vm_reinit_lock, "vm reinit");
 
 	vm->sockets = 1;
 	vm->cores = 1;			/* XXX backwards compatibility */
@@ -345,7 +338,7 @@ vm_create(const char *name, struct vm **retvm)
 	vm->vcpu = malloc(sizeof(*vm->vcpu) * vm->maxcpus, M_VMM,
 	    M_WAITOK | M_ZERO);
 
-	vm_init(vm, true);
+	vm_init(vm);
 
 	*retvm = vm;
 	return (0);
@@ -385,6 +378,7 @@ vm_cleanup(struct vm *vm, bool destroy)
 
 		free(vm->vcpu, M_VMM);
 		sx_destroy(&vm->vcpus_init_lock);
+		rms_destroy(&vm->vm_reinit_lock);
 	}
 }
 
@@ -399,7 +393,11 @@ void
 vm_reset(struct vm *vm)
 {
 	vm_cleanup(vm, false);
-	vm_init(vm, false);
+	vm_init(vm);
+	for (int i = 0; i < vm->maxcpus; i++) {
+		if (vm->vcpu[i] != NULL)
+			vcpu_init(vm->vcpu[i]);
+	}
 }
 
 int

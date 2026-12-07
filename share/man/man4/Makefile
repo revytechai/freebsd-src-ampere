@@ -59,6 +59,7 @@ MAN=	aac.4 \
 	${_bxe.4} \
 	${_aout.4} \
 	${_apic.4} \
+	apex.4 \
 	${_apm.4} \
 	aq.4 \
 	arcmsr.4 \
@@ -194,6 +195,7 @@ MAN=	aac.4 \
 	fwip.4 \
 	fwohci.4 \
 	fxp.4 \
+	gasket.4 \
 	gdb.4 \
 	gem.4 \
 	genet.4 \
@@ -1006,6 +1008,13 @@ _linux.4=	linux.4
 _ossl.4=	ossl.4
 _pvscsi.4=	pvscsi.4
 _vmx.4=		vmx.4
+.endif
+
+.if ${MACHINE_ARCH:Mpowerpc64*}
+_ipmi.4=	ipmi.4
+_linux.4=	linux.4
+_nda.4=		nda.4
+_ossl.4=	ossl.4
 .endif
 
 .if ${MACHINE_CPUARCH} == "arm" || ${MACHINE_CPUARCH} == "aarch64" || \
