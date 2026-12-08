@@ -26,6 +26,7 @@ arm64/acpica/acpi_machdep.c			optional acpi
 arm64/acpica/OsdEnvironment.c			optional acpi
 arm64/acpica/acpi_wakeup.c			optional acpi
 arm64/acpica/pci_cfgreg.c			optional acpi pci
+arm64/ampere/altra/altra_mcfg.c		standard
 arm64/arm64/align_fixup.c			standard
 arm64/arm64/autoconf.c				standard
 arm64/spe/arm_spe_backend.c			optional hwt spe
