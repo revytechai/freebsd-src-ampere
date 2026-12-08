@@ -34,6 +34,8 @@
 
 #include "pci_if.h"
 
+#include <dev/pci/pci_host_generic_ecam.h>
+
 /* Assembling ECAM Configuration Address */
 #define	PCIE_BUS_SHIFT		20
 #define	PCIE_SLOT_SHIFT		15
@@ -89,6 +91,17 @@ struct generic_pcie_core_softc {
 #define PCIE_ECAM_DESIGNWARE_QUIRK	(1 << 0)
 /* Child will map resources to access config registers */
 #define PCIE_CUSTOM_CONFIG_SPACE_QUIRK	(1 << 1)
+/* Configuration space reads narrower than 32 bits return wrong data */
+#define PCIE_ECAM_32BIT_READ_QUIRK	(1 << 2)
+
+/* The read mode of a host bridge; see ampere_altra(4) section 2. */
+static __inline enum pcie_ecam_mode
+pcie_ecam_read_mode(uint32_t quirks)
+{
+
+	return ((quirks & PCIE_ECAM_32BIT_READ_QUIRK) != 0 ?
+	    PCIE_ECAM_MODE_ALIGNED_DWORD : PCIE_ECAM_MODE_AS_ASKED);
+}
 
 DECLARE_CLASS(generic_pcie_core_driver);
 

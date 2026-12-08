@@ -1,0 +1,74 @@
+.\"-
+.\" SPDX-License-Identifier: BSD-2-Clause
+.\"
+.\" Copyright (c) 2026 REVYTECH, Inc.
+.\" Copyright (c) 2026 Mark LaPointe
+.\"
+.Dd December 8, 2026
+.Dt AMPERE_ALTRA 4 aarch64
+.Os
+.Sh NAME
+.Nm ampere_altra
+.Nd PCIe workarounds for the Ampere Altra
+.Sh DESCRIPTION
+The Ampere Altra needs the workarounds described here for its PCIe root
+complexes.
+The sections are:
+.Bl -enum -compact
+.It
+The platform and how it is recognised.
+.It
+Configuration space reads.
+.El
+.Ss 1. The platform and how it is recognised
+The Altra is recognised from the ACPI
+.Ql MCFG
+table, which every segment of the PCIe configuration space is described by.
+The OEM ID of the table is
+.Ql Ampere
+and the OEM table ID is
+.Ql Altra
+followed by three spaces, which is the full eight bytes of the field.
+The OEM revision of the table is not looked at, because the firmware
+sets it per table and a new firmware may change it.
+The table of host bridges in
+.Va pci_acpi_quirks
+in
+.Pa sys/dev/pci/pci_host_generic_acpi.c
+spells the two identifiers.
+.Pp
+.Dl acpidump -dt
+shows the identifiers of a machine in its
+.Ql MCFG
+entry.
+The Altra Max is not matched, because its identifiers have not been
+verified on hardware: no workaround is applied to it.
+If the table ID of a machine is not the one above and the machine shows the
+symptom of section 2, the table ID is what to report.
+The kernel reads the table of the running machine at boot: nothing about
+the machine is assumed.
+.Ss 2. Configuration space reads
+On the Altra a configuration space read that is narrower than 32 bits
+returns wrong data from some devices: three of the 37 devices of a
+machine, a VGA controller and two bridges behind a switch, read as
+device 0 of class 0, and a machine shows 34 devices instead of 37.
+.Dl pciconf -l | wc -l
+counts them.
+.Pp
+A lane is the position, 0 to 3, of a byte inside an aligned 32-bit word.
+For every generic ECAM host bridge that the list matches,
+a read of one or two bytes reads the aligned 32-bit word of the
+ECAM window that holds the register, and takes the bytes of its lane
+out of it.
+A 16-bit read at a register in lane 3 needs a byte of the next word,
+and a 32-bit read at a register that is not in lane 0 is not a
+configuration register read: both return all ones to the caller.
+Writes are not changed.
+.Pp
+With
+.Va bootverbose
+set, each host bridge that reads this way prints one line when it attaches.
+.Sh SEE ALSO
+.Xr pci 4 ,
+.Xr pcib 4 ,
+.Xr acpidump 8
