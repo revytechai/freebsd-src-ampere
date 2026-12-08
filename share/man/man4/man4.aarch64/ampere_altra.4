@@ -19,6 +19,8 @@ The sections are:
 The platform and how it is recognised.
 .It
 Configuration space reads.
+.It
+Alignment fault emulation.
 .El
 .Ss 1. The platform and how it is recognised
 The Altra is recognised from the ACPI
@@ -70,6 +72,55 @@ Writes are not changed.
 With
 .Va bootverbose
 set, each host bridge that reads this way prints one line when it attaches.
+.Ss 3. Alignment fault emulation
+On Device memory every unaligned access, and every
+.Ql DC ZVA ,
+takes an alignment fault.
+The kernel emulates the faulting kernel-mode instruction as naturally
+aligned accesses and resumes after it, where
+.Va machdep.pcie_device_mappings.enable
+is 1.
+The default, \-1 (auto), leaves the emulation off.
+The knob is a loader tunable, set in
+.Pa /boot/loader.conf
+and read at boot.
+.Va machdep.pcie_device_mappings.active
+shows the state in effect, and
+.Va machdep.pcie_device_mappings.align_fixups
+counts the emulated instructions.
+.Pp
+Emulated: the general-purpose register
+.Ql LDR
+and
+.Ql STR
+(unsigned immediate, unscaled, pre-index, post-index and register offset),
+including the sign-extending forms,
+.Ql LDP ,
+.Ql STP ,
+.Ql LDNP ,
+.Ql STNP ,
+.Ql LDPSW
+(each word is sign-extended to 64 bits), and
+.Ql DC ZVA .
+.Ql PRFM
+and
+.Ql PRFUM
+are skipped without an access, after the same checks as every other access.
+.Pp
+Not emulated, and so the kernel panics with the usual alignment fault
+report: a vector, atomic or exclusive
+access, a load that changes one of x18 to x28 (the exception return does
+not reload them), an access that crosses a page whose memory type differs, an access
+that the fault address register does not lie within, and an access that is
+not wholly Device memory.
+The memory type is asked of the MMU for the first byte, the last byte, the
+faulting address and every page boundary of the access, before anything is
+touched.
+The attribute test reads the upper nibble of the attribute byte: 0000 is
+Device memory of any kind, anything else is Normal.
+.Ql DC ZVA
+is emulated only when the zeroing block size is a power of two of at least
+eight bytes.
 .Sh SEE ALSO
 .Xr pci 4 ,
 .Xr pcib 4 ,
