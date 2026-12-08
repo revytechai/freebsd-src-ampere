@@ -432,7 +432,20 @@ devm_ioremap(struct device *dev, resource_size_t offset, resource_size_t size)
 #define	ioremap(addr, size)						\
     _ioremap_attr((addr), (size), VM_MEMATTR_UNCACHEABLE)
 #endif
-#ifdef VM_MEMATTR_WRITE_COMBINING
+#if defined(__aarch64__)
+#include <machine/md_var.h>
+/* The attribute ioremap_wc() gets for the range; see ampere_altra(4). */
+vm_memattr_t lkpi_arm64_ioremap_wc_attr(vm_paddr_t, vm_size_t);
+/* Maps with exactly this attribute: the policy has been applied to it. */
+void *lkpi_arm64_ioremap_final(vm_paddr_t, unsigned long, vm_memattr_t);
+static inline void *
+ioremap_wc(vm_paddr_t addr, unsigned long size)
+{
+
+	return (lkpi_arm64_ioremap_final(addr, size,
+	    lkpi_arm64_ioremap_wc_attr(addr, size)));
+}
+#elif defined(VM_MEMATTR_WRITE_COMBINING)
 #define	ioremap_wc(addr, size)						\
     _ioremap_attr((addr), (size), VM_MEMATTR_WRITE_COMBINING)
 #else
@@ -442,9 +455,94 @@ devm_ioremap(struct device *dev, resource_size_t offset, resource_size_t size)
     _ioremap_attr((addr), (size), VM_MEMATTR_WRITE_BACK)
 void iounmap(void *addr);
 
+#if defined(__aarch64__)
+/* Aligned accesses only where the Device mappings are; see ampere_altra(4). */
+static inline void
+memcpy_fromio(void *to, const volatile void *from, size_t count)
+{
+	const volatile uint8_t *f = from;
+	uint8_t *t = to;
+
+	if (!arm64_pcie_device_mappings_active()) {
+		memcpy(to, (const void *)(uintptr_t)from, count);
+		return;
+	}
+	while (count > 0 && ((uintptr_t)f & (sizeof(uint64_t) - 1)) != 0) {
+		*t++ = *(const volatile uint8_t *)f++;
+		count--;
+	}
+	while (count >= sizeof(uint64_t)) {
+		uint64_t v = *(const volatile uint64_t *)f;
+		__builtin_memcpy(t, &v, sizeof(v));
+		t += sizeof(v); f += sizeof(v); count -= sizeof(v);
+	}
+	while (count > 0) {
+		*t++ = *(const volatile uint8_t *)f++;
+		count--;
+	}
+	__io_ar();
+}
+
+static inline void
+memcpy_toio(volatile void *to, const void *from, size_t count)
+{
+	volatile uint8_t *t = to;
+	const uint8_t *f = from;
+
+	if (!arm64_pcie_device_mappings_active()) {
+		memcpy(__DEVOLATILE(void *, to), from, count);
+		return;
+	}
+	__io_bw();
+	while (count > 0 && ((uintptr_t)t & (sizeof(uint64_t) - 1)) != 0) {
+		*(volatile uint8_t *)t++ = *f++;
+		count--;
+	}
+	while (count >= sizeof(uint64_t)) {
+		uint64_t v;
+
+		__builtin_memcpy(&v, f, sizeof(v));
+		*(volatile uint64_t *)t = v;
+		t += sizeof(v); f += sizeof(v); count -= sizeof(v);
+	}
+	while (count > 0) {
+		*(volatile uint8_t *)t++ = *f++;
+		count--;
+	}
+	__io_aw();
+}
+
+static inline void
+memset_io(volatile void *to, int c, size_t count)
+{
+	volatile uint8_t *t = to;
+	/* The byte in every lane of a 64-bit word. */
+	uint64_t v = (uint8_t)c * UINT64_C(0x0101010101010101);
+
+	if (!arm64_pcie_device_mappings_active()) {
+		memset(__DEVOLATILE(void *, to), c, count);
+		return;
+	}
+	__io_bw();
+	while (count > 0 && ((uintptr_t)t & (sizeof(uint64_t) - 1)) != 0) {
+		*(volatile uint8_t *)t++ = (uint8_t)c;
+		count--;
+	}
+	while (count >= sizeof(uint64_t)) {
+		*(volatile uint64_t *)t = v;
+		t += sizeof(v); count -= sizeof(v);
+	}
+	while (count > 0) {
+		*(volatile uint8_t *)t++ = (uint8_t)c;
+		count--;
+	}
+	__io_aw();
+}
+#else
 #define	memset_io(a, b, c)	memset((a), (b), (c))
 #define	memcpy_fromio(a, b, c)	memcpy((a), (b), (c))
 #define	memcpy_toio(a, b, c)	memcpy((a), (b), (c))
+#endif
 
 static inline void
 __iowrite32_copy(void *to, const void *from, size_t count)
