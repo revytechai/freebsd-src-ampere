@@ -17,6 +17,8 @@ label=${1:?usage: perf-run.sh LABEL TAG}
 tag=${2:?usage: perf-run.sh LABEL TAG}
 here=$(cd "$(dirname "$0")" && pwd)
 home=${PERF_HOME:-$here}
+# The host files of the network inventory, for the peers of a link.
+inventory=${PERF_INVENTORY:-$HOME/git/network-inventory/hosts}
 word_ok() {
 	case "$1" in
 	*[!A-Za-z0-9._-]*|.|..|*..*|'') return 1 ;;
@@ -29,4 +31,5 @@ kmod=$home/kmods/$tag/pciebench_kmod.ko
 [ -f "$kmod" ] || { echo "perf-run.sh: no module for $tag at $kmod" >&2; exit 2; }
 export PATH=/usr/bin:/bin:/usr/sbin:/sbin:/usr/local/bin
 exec python3 "$here/run_perf.py" "$home/results/$label" \
-    --label "$label" --pciebench "$home/bin/pciebench" --kmod "$kmod"
+    --label "$label" --pciebench "$home/bin/pciebench" --kmod "$kmod" \
+    --devperf "$here/devperf.py" --inventory "$inventory"

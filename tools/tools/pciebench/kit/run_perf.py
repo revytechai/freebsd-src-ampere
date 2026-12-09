@@ -4,7 +4,8 @@
 #
 #   run_perf.py RESULTS-DIR [--label L] [--pciebench PATH] [--kmod PATH]
 #               [--runs N] [--kmod-runs N] [--span BYTES] [--no-kmod]
-#               [--no-unaligned]
+#               [--no-unaligned] [--devperf PATH] [--devperf-runs N]
+#               [--inventory DIR]
 #
 # It never writes to a device: pciebench reads, and the kernel probe reads; the
 # only sysctls it writes are the inputs of the probe, debug.pciebench.*.  Every
@@ -31,10 +32,15 @@ SYSCTL_PREFIX = "debug.pciebench"
 SERIES_SYSCTLS = "machdep.pcie_device_mappings"
 DEFAULT_RUNS = 7
 DEFAULT_KMOD_RUNS = 5
+DEFAULT_DEVPERF_RUNS = 5
+# Passes over each device's configuration space, so that one device takes long
+# enough to time on its own.
+CFG_PASSES = 64
 DEFAULT_SPAN = 4 * 1024 * 1024
 DEFAULT_MAP_LOOPS = 2000
 DEFAULT_UNALIGNED_LOADS = 20000
-RESULT_FILES = ("pciebench.json", "kmod.json", "meta.json", "devices.json")
+RESULT_FILES = ("pciebench.json", "kmod.json", "meta.json", "devices.json",
+                "devperf.json")
 PHASE_ALIGNED = "aligned"
 PHASE_UNALIGNED = "unaligned"
 STATUS_OK = "ok"
@@ -62,11 +68,15 @@ def write_json(directory, name, doc):
 def parse_options(argv):
     opts = {"label": None, "pciebench": "pciebench", "kmod": None,
             "runs": DEFAULT_RUNS, "kmod_runs": DEFAULT_KMOD_RUNS,
+            "devperf": None, "devperf_runs": DEFAULT_DEVPERF_RUNS,
+            "inventory": None,
             "span": DEFAULT_SPAN, "no_kmod": False, "no_unaligned": False,
             "dir": None}
     flags = {"--no-kmod": "no_kmod", "--no-unaligned": "no_unaligned"}
     values = {"--label": ("label", str), "--pciebench": ("pciebench", str),
-              "--kmod": ("kmod", str), "--runs": ("runs", int),
+              "--kmod": ("kmod", str), "--devperf": ("devperf", str),
+              "--devperf-runs": ("devperf_runs", int),
+              "--inventory": ("inventory", str), "--runs": ("runs", int),
               "--kmod-runs": ("kmod_runs", int), "--span": ("span", int)}
     it = iter(argv)
     for a in it:
@@ -213,10 +223,22 @@ class Run:
 
     def do_bench(self):
         rc, text = self.execute([self.opts["pciebench"], "--runs",
-                                 str(self.opts["runs"]), "--json"])
+                                 str(self.opts["runs"]), "--cfg-passes",
+                                 str(CFG_PASSES), "--json"])
         if rc != 0:
             return rc, text.strip()
         write_json(self.dir, "pciebench.json", json.loads(text))
+        return 0, ""
+
+    def do_devperf(self):
+        cmd = ["python3", self.opts["devperf"], "--run", "--json", "--runs",
+               str(self.opts["devperf_runs"]), "--install-missing"]
+        if self.opts["inventory"]:
+            cmd += ["--inventory", self.opts["inventory"]]
+        rc, text = self.execute(cmd)
+        if rc != 0:
+            return rc, text.strip() or "devperf exited %d with no output" % rc
+        write_json(self.dir, "devperf.json", json.loads(text))
         return 0, ""
 
     def do_kmod(self):
@@ -233,6 +255,8 @@ class Run:
         self.step("meta", self.do_meta)
         self.step("devices", self.do_list)
         self.step("pciebench", self.do_bench)
+        if self.opts["devperf"]:
+            self.step("devperf", self.do_devperf)
         if not self.opts["no_kmod"]:
             self.step("kmod", self.do_kmod)
         self.step("summary", self.do_summary)

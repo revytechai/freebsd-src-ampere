@@ -17,6 +17,7 @@ import sys
 RESULT_VERSION = "1.2.0"
 LIST_VERSION = "1.1.0"
 COMPARE_VERSION = "1.0.0"
+DEVPERF_VERSION = "1.0.0"
 
 # The words that a schema repeats.
 TYPE_INTEGER = "integer"
@@ -28,6 +29,9 @@ KEY_AVAILABLE = "available"
 KEY_STRING = "string"
 
 TYPE_NUMBER = "number"
+KEY_SCHEMA = "$schema"
+KEY_DEFS = "$defs"
+SCHEMA_DIALECT = "https://json-schema.org/draft/2020-12/schema"
 DIR_HIGHER = "higher_is_better"
 DIR_LOWER = "lower_is_better"
 DIR_NEUTRAL = "neutral"
@@ -116,7 +120,7 @@ def head(name):
 
 def document(name, version, description, properties, extra_defs):
     props = {**head(name), **properties}
-    doc = {"$schema": "https://json-schema.org/draft/2020-12/schema",
+    doc = {KEY_SCHEMA: SCHEMA_DIALECT,
            "$id": "%s/%s" % (name, version),
            "title": "%s %s" % (name, version),
            "description": description + "  Additive changes bump the minor "
@@ -124,7 +128,7 @@ def document(name, version, description, properties, extra_defs):
            "type": "object", "additionalProperties": False,
            "required": [k for k in props if k not in OPTIONAL_TOP],
            "properties": props,
-           "$defs": {**COMMON_DEFS, **extra_defs}}
+           KEY_DEFS: {**COMMON_DEFS, **extra_defs}}
     return doc
 
 
@@ -178,7 +182,7 @@ COMPARED_DEVICE = obj({
                          VERDICT_LOST, "not compared"]},
     "measures": array(ref("compared"))})
 COMPARE = {
-    "$schema": "https://json-schema.org/draft/2020-12/schema",
+    KEY_SCHEMA: SCHEMA_DIALECT,
     "$id": "pciebench.compare.devices/" + COMPARE_VERSION,
     "title": "pciebench.compare.devices " + COMPARE_VERSION,
     "description": "The comparison of two kernels device by device that "
@@ -193,9 +197,46 @@ COMPARE = {
         "boots": obj({"base": UINT, "series": UINT}),
         "devices": array(ref("compared_device")),
         "controls": array(ref("compared"))},
-    "$defs": {KEY_VERSION: {"oneOf": [VERSION_OK, VERSION_BAD]},
+    KEY_DEFS: {KEY_VERSION: {"oneOf": [VERSION_OK, VERSION_BAD]},
               "side": SIDE, "compared": COMPARED,
               "compared_device": COMPARED_DEVICE}}
+
+
+DEVPERF_YES = obj({**MEASURE_HEAD, KEY_AVAILABLE: const(True), "unit": STR,
+                   "direction": DIRECTIONS, "median": NUMBER, "min": NUMBER,
+                   "max": NUMBER, "spread": NUMBER,
+                   "values": array(NUMBER, minItems=1)})
+DEVPERF_NO = obj({**MEASURE_HEAD, KEY_AVAILABLE: const(False),
+                  "reason_code": {"enum": ["not measured", "error"]},
+                  "reason": STR})
+DEVPERF_DEVICE = obj({
+    "selector": ref("selector"), "vendor": UINT, KEY_DEVICE: UINT,
+    "class": UINT, "subclass": UINT,
+    "kind": {"enum": ["nvme", "network", "usb", "gpu", "other"]},
+    "driver": STR, "unit": UINT, "vfs_configured": UINT,
+    "vfs_supported": UINT, "workloads": array(STR),
+    "facts": {"type": "object"}, "notes": array(STR),
+    "measures": array(ref("measure")), "raw": {"type": "object"}})
+DEVPERF = {
+    KEY_SCHEMA: SCHEMA_DIALECT,
+    "$id": "pciebench.devperf/" + DEVPERF_VERSION,
+    "title": "pciebench.devperf " + DEVPERF_VERSION,
+    "description": "The plan or the result of devperf --json: read-only "
+    "workloads for the storage, network and USB devices.  Additive changes "
+    "bump the minor version; any other change is a new major version.",
+    "type": "object", "additionalProperties": False,
+    "required": ["schema", "tool", "mode", "started", "iperf3", "devices",
+                 "pairs"],
+    "properties": {
+        "schema": obj({"name": const("pciebench.devperf"),
+                       KEY_VERSION: ref(KEY_VERSION)}),
+        "tool": obj({"name": const("devperf"), KEY_VERSION: ref(KEY_VERSION)}),
+        "mode": {"enum": ["plan", "run"]}, "started": STR, "iperf3": STR,
+        "devices": array(ref(KEY_DEVICE)),
+        "pairs": array(obj({"ports": array(STR, minItems=2)}))},
+    KEY_DEFS: {KEY_VERSION: {"oneOf": [VERSION_OK, VERSION_BAD]},
+              "selector": SELECTOR, KEY_DEVICE: DEVPERF_DEVICE,
+              "measure": {"oneOf": [DEVPERF_YES, DEVPERF_NO]}}}
 
 
 def main():
@@ -204,7 +245,8 @@ def main():
         return 2
     os.makedirs(sys.argv[1], exist_ok=True)
     for name, doc in (("pciebench.result", RESULT), ("pciebench.list", LIST),
-                      ("pciebench.compare.devices", COMPARE)):
+                      ("pciebench.compare.devices", COMPARE),
+                      ("pciebench.devperf", DEVPERF)):
         with open(os.path.join(sys.argv[1], name + ".schema.json"), "w") as f:
             json.dump(doc, f, indent=2)
             f.write("\n")

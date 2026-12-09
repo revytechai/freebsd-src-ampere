@@ -1,0 +1,382 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "pciebench.devperf/1.0.0",
+  "title": "pciebench.devperf 1.0.0",
+  "description": "The plan or the result of devperf --json: read-only workloads for the storage, network and USB devices.  Additive changes bump the minor version; any other change is a new major version.",
+  "type": "object",
+  "additionalProperties": false,
+  "required": [
+    "schema",
+    "tool",
+    "mode",
+    "started",
+    "iperf3",
+    "devices",
+    "pairs"
+  ],
+  "properties": {
+    "schema": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "name",
+        "version"
+      ],
+      "properties": {
+        "name": {
+          "const": "pciebench.devperf"
+        },
+        "version": {
+          "$ref": "#/$defs/version"
+        }
+      }
+    },
+    "tool": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "name",
+        "version"
+      ],
+      "properties": {
+        "name": {
+          "const": "devperf"
+        },
+        "version": {
+          "$ref": "#/$defs/version"
+        }
+      }
+    },
+    "mode": {
+      "enum": [
+        "plan",
+        "run"
+      ]
+    },
+    "started": {
+      "type": "string"
+    },
+    "iperf3": {
+      "type": "string"
+    },
+    "devices": {
+      "type": "array",
+      "items": {
+        "$ref": "#/$defs/device"
+      }
+    },
+    "pairs": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "ports"
+        ],
+        "properties": {
+          "ports": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            },
+            "minItems": 2
+          }
+        }
+      }
+    }
+  },
+  "$defs": {
+    "version": {
+      "oneOf": [
+        {
+          "type": "object",
+          "additionalProperties": false,
+          "required": [
+            "string",
+            "major",
+            "minor",
+            "patch"
+          ],
+          "properties": {
+            "string": {
+              "type": "string"
+            },
+            "major": {
+              "type": "integer",
+              "minimum": 0
+            },
+            "minor": {
+              "type": "integer",
+              "minimum": 0
+            },
+            "patch": {
+              "type": "integer",
+              "minimum": 0
+            },
+            "suffix": {
+              "type": "string"
+            }
+          }
+        },
+        {
+          "type": "object",
+          "additionalProperties": false,
+          "required": [
+            "string",
+            "available",
+            "reason"
+          ],
+          "properties": {
+            "string": {
+              "type": "string"
+            },
+            "available": {
+              "const": false
+            },
+            "reason": {
+              "type": "string"
+            }
+          }
+        }
+      ]
+    },
+    "selector": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "domain",
+        "bus",
+        "slot",
+        "function"
+      ],
+      "properties": {
+        "domain": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "bus": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "slot": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "function": {
+          "type": "integer",
+          "minimum": 0
+        }
+      }
+    },
+    "device": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "selector",
+        "vendor",
+        "device",
+        "class",
+        "subclass",
+        "kind",
+        "driver",
+        "unit",
+        "vfs_configured",
+        "vfs_supported",
+        "workloads",
+        "facts",
+        "notes",
+        "measures",
+        "raw"
+      ],
+      "properties": {
+        "selector": {
+          "$ref": "#/$defs/selector"
+        },
+        "vendor": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "device": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "class": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "subclass": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "kind": {
+          "enum": [
+            "nvme",
+            "network",
+            "usb",
+            "gpu",
+            "other"
+          ]
+        },
+        "driver": {
+          "type": "string"
+        },
+        "unit": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "vfs_configured": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "vfs_supported": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "workloads": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          }
+        },
+        "facts": {
+          "type": "object"
+        },
+        "notes": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          }
+        },
+        "measures": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/measure"
+          }
+        },
+        "raw": {
+          "type": "object"
+        }
+      }
+    },
+    "measure": {
+      "oneOf": [
+        {
+          "type": "object",
+          "additionalProperties": false,
+          "required": [
+            "id",
+            "title",
+            "role",
+            "available",
+            "unit",
+            "direction",
+            "median",
+            "min",
+            "max",
+            "spread",
+            "values"
+          ],
+          "properties": {
+            "id": {
+              "type": "string"
+            },
+            "title": {
+              "type": "string"
+            },
+            "role": {
+              "enum": [
+                "probe",
+                "control"
+              ]
+            },
+            "available": {
+              "const": true
+            },
+            "unit": {
+              "type": "string"
+            },
+            "direction": {
+              "enum": [
+                "higher_is_better",
+                "lower_is_better",
+                "neutral"
+              ]
+            },
+            "median": {
+              "type": [
+                "number",
+                "null"
+              ]
+            },
+            "min": {
+              "type": [
+                "number",
+                "null"
+              ]
+            },
+            "max": {
+              "type": [
+                "number",
+                "null"
+              ]
+            },
+            "spread": {
+              "type": [
+                "number",
+                "null"
+              ]
+            },
+            "values": {
+              "type": "array",
+              "items": {
+                "type": [
+                  "number",
+                  "null"
+                ]
+              },
+              "minItems": 1
+            }
+          }
+        },
+        {
+          "type": "object",
+          "additionalProperties": false,
+          "required": [
+            "id",
+            "title",
+            "role",
+            "available",
+            "reason_code",
+            "reason"
+          ],
+          "properties": {
+            "id": {
+              "type": "string"
+            },
+            "title": {
+              "type": "string"
+            },
+            "role": {
+              "enum": [
+                "probe",
+                "control"
+              ]
+            },
+            "available": {
+              "const": false
+            },
+            "reason_code": {
+              "enum": [
+                "not measured",
+                "error"
+              ]
+            },
+            "reason": {
+              "type": "string"
+            }
+          }
+        }
+      ]
+    }
+  }
+}

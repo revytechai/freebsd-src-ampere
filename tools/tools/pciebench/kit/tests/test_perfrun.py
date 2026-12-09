@@ -26,6 +26,12 @@ class PerfRunTest(unittest.TestCase):
             self.assertEqual(rc, EXIT_USAGE, bad)
             self.assertIn("TAG", text)
 
+    def test_each_option_is_passed_once(self):
+        with open(SCRIPT) as f:
+            text = f.read()
+        for option in ("--devperf", "--inventory", "--kmod", "--pciebench"):
+            self.assertEqual(text.count(option + " "), 1, option)
+
     def test_a_tag_without_a_module_is_refused(self):
         with tempfile.TemporaryDirectory() as home:
             rc, text = self.run_sh("A-1", "A", home=home)

@@ -1,0 +1,108 @@
+.\"-
+.\" SPDX-License-Identifier: BSD-2-Clause
+.\"
+.\" Copyright (c) 2026 REVYTECH, Inc.
+.\" Copyright (c) 2026 Mark LaPointe
+.\"
+.Dd December 9, 2026
+.Dt PCIEBENCH-DEVPERF 8
+.Os
+.Sh NAME
+.Nm devperf.py
+.Nd read-only workloads for the storage, network and USB devices of a machine
+.Sh SYNOPSIS
+.Nm
+.Fl -plan
+.Op Fl -json
+.Op Fl -inventory Ar dir
+.Nm
+.Fl -run
+.Op Fl -json
+.Op Fl -runs Ar N
+.Op Fl -inventory Ar dir
+.Op Fl -install-missing
+.Sh DESCRIPTION
+.Nm
+finds the devices of the machine at run time, from
+.Xr pciconf 8
+and what hangs under each device, and measures every instance of each class it
+knows.
+Nothing is written down in it: a device that appears (a second network card, a
+host controller, the virtual functions of an SR-IOV card) is planned and
+measured without a change to the tool.
+.Fl -plan
+only enumerates and prints what
+.Fl -run
+would do; it runs no workload.
+.Pp
+No workload writes to a disk or a device: the disk workloads read, the
+network workloads send traffic, the USB workload lists.
+The one change the tool makes to the system is the cabled-pair test of the
+network class, described there, which sets and removes a test address and a
+FIB on the two ports.
+.Bl -tag -width indent
+.It NVMe
+For each namespace behind each controller (found with
+.Xr camcontrol 8 ,
+which needs root):
+.Xr diskinfo 8
+.Fl t ,
+.Fl i
+and
+.Fl c ,
+and
+.Xr dd 1
+of 2048 MiB from the raw device to
+.Pa /dev/null .
+.It Network
+For each interface behind each network function: link state, media and
+addresses, and TCP throughput in both directions with
+.Xr iperf3 1
+against a peer.
+A peer is a host of the inventory
+.Pq Pa ~/git/network-inventory/hosts
+that has an address in the network of the interface and that can be reached
+over
+.Xr ssh 1
+without a password and has iperf3; the tool starts a one-shot server on it.
+With no such peer the measure says
+.Dq not measured
+and why; a loopback number is never reported.
+.Pp
+Two ports of one card that both have link, no address and no peer are taken
+to be cabled to each other.
+They get test addresses and one FIB each, a server is run in one with
+.Xr setfib 1
+and a client in the other, and the addresses and FIBs are removed afterwards.
+This needs
+.Va net.fibs
+of 3 or more.
+The tool does not configure SR-IOV; the virtual functions that exist are
+listed and measured like any other function.
+.It USB
+For each bus under each host controller: the time of
+.Xr usbconfig 8
+.Cm list
+and the number of devices.
+.It Display devices
+Listed; their BAR and configuration reads are measured by
+.Xr pciebench 8 .
+.El
+.Pp
+.Fl -runs
+sets how often each workload runs; each measure reports the median and the range.
+.Fl -install-missing
+installs
+.Pa iperf3
+with
+.Xr pkg 8
+when a network workload needs it and it is absent.
+.Fl -json
+writes one document of schema
+.Dq pciebench.devperf
+.Pq Pa schema/pciebench.devperf.schema.json ;
+every version in it is an object of a string and integer major, minor and patch.
+.Sh EXIT STATUS
+0 on success, 2 for a wrong option.
+.Sh SEE ALSO
+.Xr pciebench 8

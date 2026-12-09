@@ -43,6 +43,8 @@ class Fake:
             if "--list" in cmd:
                 return 0, json.dumps(LIST_DOC)
             return 0, json.dumps(RESULT_DOC)
+        if name == "python3" and "devperf.py" in cmd[1]:
+            return 0, json.dumps({"mode": "run", "devices": []})
         if name == "kldload":
             self.loaded = True
             return 0, ""
@@ -95,6 +97,36 @@ class RunnerTest(unittest.TestCase):
                      "kmod.json", "summary.txt", "status.json", "done"):
             self.assertTrue(os.path.exists(os.path.join(self.out, name)), name)
         self.assertEqual(open(os.path.join(self.out, "done")).read().strip(), "ok")
+
+    def test_the_devices_are_measured_before_the_probe_and_after_the_tool(self):
+        fake = Fake()
+        self.run_it(fake, ["--devperf", "/x/devperf.py", "--devperf-runs", "2"])
+        doc = json.load(open(os.path.join(self.out, "devperf.json")))
+        self.assertEqual(doc["mode"], "run")
+        steps = [s["name"] for s in json.load(
+            open(os.path.join(self.out, "status.json")))["steps"]]
+        self.assertEqual(steps, ["meta", "devices", "pciebench", "devperf",
+                                 "kmod", "summary"])
+        cmd = [c for c in fake.calls if c[0] == "python3"][0]
+        self.assertIn("--install-missing", cmd)
+        self.assertEqual(cmd[cmd.index("--runs") + 1], "2")
+
+    def test_the_tool_gets_enough_passes_to_time_each_device(self):
+        fake = Fake()
+        self.run_it(fake)
+        cmd = [c for c in fake.calls if c[-1] == "--json" and
+               "--list" not in c and c[0].endswith("pciebench")][0]
+        self.assertEqual(cmd[cmd.index("--cfg-passes") + 1], "64")
+
+    def test_the_inventory_is_handed_to_the_device_tool(self):
+        fake = Fake()
+        self.run_it(fake, ["--devperf", "/x/devperf.py", "--inventory", "/inv"])
+        cmd = [c for c in fake.calls if c[0] == "python3"][0]
+        self.assertEqual(cmd[cmd.index("--inventory") + 1], "/inv")
+
+    def test_no_devperf_by_default_so_the_older_kits_still_run(self):
+        self.run_it(Fake())
+        self.assertFalse(os.path.exists(os.path.join(self.out, "devperf.json")))
 
     def test_only_display_prefetchable_enabled_bars_are_probed(self):
         fake = Fake()
