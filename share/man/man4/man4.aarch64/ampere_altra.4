@@ -1,0 +1,125 @@
+.\"-
+.\" SPDX-License-Identifier: BSD-2-Clause
+.\"
+.\" Copyright (c) 2026 REVYTECH, Inc.
+.\" Copyright (c) 2026 Mark LaPointe
+.\"
+.Dd December 9, 2026
+.Dt AMPERE_ALTRA 4 aarch64
+.Os
+.Sh NAME
+.Nm ampere_altra
+.Nd PCIe properties of the Ampere Altra
+.Sh DESCRIPTION
+The Ampere Altra needs the two properties described here for its PCI Express
+(PCIe) host bridges, the parts of the machine that connect the processors to
+the PCIe devices.
+It declares them to the framework of
+.Xr pcie_device_mappings 4 ,
+which describes what each one does and how it is controlled.
+.Pp
+The symptom of a machine that needs the first property is that it shows fewer
+PCIe devices than it has: one Altra server shows 34 of its 37.
+The output of
+.Ic pciconf Fl l
+has one line for each device that the kernel found.
+.Ss 1. The platform and how it is recognised
+The Altra is recognised from the ACPI
+.Ql MCFG
+table, which describes every segment of the PCIe configuration space.
+The OEM ID of the table is
+.Ql Ampere
+and the OEM table ID is
+.Ql Altra
+followed by three spaces, which is the full eight bytes of the field.
+The OEM revision of the table is not looked at, because the firmware
+sets it per table and a new firmware may change it.
+The kernel reads the table of the running machine at boot: nothing about
+the machine is assumed.
+The identifiers of a machine are in the
+.Ql MCFG
+entry of the output of
+.Ic acpidump Fl dt .
+.Pp
+The identity is that of the table, so it covers every host bridge that the
+table describes, in every segment and bus range, of any number of sockets and
+of any number of allocations in the table: each host bridge asks on its own,
+and each is the Altra's.
+A machine whose table carries other identifiers gets nothing, even if it
+shows the symptom: such a machine needs a platform file of its own, and
+until it has one the loader tunable
+.Va machdep.pcie_device_mappings.enable
+set to
+.Li on
+forces the Device mappings of section 6 of
+.Xr pcie_device_mappings 4 ,
+though not the aligned read of its configuration space.
+.Pp
+The Altra Max is not matched by name, because its identifiers have not been
+verified on hardware: a machine whose table carries the identifiers above is
+the Altra's, whichever model it is.
+.Ss 2. What the Altra declares
+For every host bridge it claims the Altra declares
+.Va ecam_read
+.Li aligned_dword
+and
+.Va windows
+.Li device ,
+and as a machine it asks for the Device mappings, so that
+.Va machdep.pcie_device_mappings.active
+is 1 on it; setting the tunable
+.Va machdep.pcie_device_mappings.enable
+to
+.Li off
+is refused.
+.Bl -tag -width "windows device" -compact
+.It Va ecam_read No aligned_dword
+A read of a configuration register that is narrower than 32 bits returns wrong
+data from some devices of the machine: three devices of the server above, a
+VGA controller and two bridges behind a switch, read as device 0 of class 0
+and were never attached.
+The read is made as an aligned 32-bit read, section 2 of
+.Xr pcie_device_mappings 4 .
+.It Va windows No device
+The root complex can send a CPU write with discontiguous byte enables to the
+wrong address, and a Normal (write-combining) mapping of a PCIe window
+produces such writes.
+The windows are mapped as Device mappings, sections 3 to 5 of
+.Xr pcie_device_mappings 4 .
+.El
+.Pp
+If the firmware lists the MCFG table and it cannot be mapped, the machine is
+neither the Altra nor known not to be, and the console says so, in the words
+\(lqcannot read the MCFG table that the firmware lists, or the tables that
+lead to it; check the firmware's ACPI tables\(rq,
+without naming a platform.
+.Ss 3. Files
+The Altra is one file of its own and one line of
+.Pa sys/conf/files.arm64 :
+.Pa sys/arm64/ampere/altra/altra_mcfg.c
+registers the platform with
+.Fn ARM64_PCIE_PLATFORM ,
+and
+.Pa sys/arm64/ampere/altra/altra_mcfg.h
+holds the identity, the properties and the recognition of the machine.
+The table is looked up with
+.Fn acpi_lookup_table
+in
+.Pa sys/arm64/acpica/acpi_machdep.c ,
+which answers that the table is absent, that it is listed and cannot be read,
+or that it is found.
+Nothing of the framework names the Altra.
+.Ss 4. Tests
+The tests are in
+.Pa tests/sys/arm64/ampere/altra
+and run on every architecture:
+the identity at full width and at each of its bytes, every host bridge of the
+table in several segments and bus ranges, the properties through the
+registration, and the recognition of the machine against a made-up firmware
+for a machine with no table, a table that cannot be looked up, a table that
+cannot be mapped, and a table that was read and was unmapped once.
+.Sh SEE ALSO
+.Xr pci 4 ,
+.Xr pcib 4 ,
+.Xr pcie_device_mappings 4 ,
+.Xr acpidump 8

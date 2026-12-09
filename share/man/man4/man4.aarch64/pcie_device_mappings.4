@@ -134,8 +134,7 @@ entry.
 The kernel emulates the faulting kernel-mode instruction as naturally aligned
 accesses and resumes after it, when its target is wholly such a mapping, where
 .Va machdep.pcie_device_mappings.enable
-is on, as section 6 says, and the machine is one that section 4 maps so:
-it runs when
+is on or a platform claims the machine (section 6): the emulation runs when
 .Va machdep.pcie_device_mappings.active
 is 1.
 A strict register mapping, which is every Device mapping that is not of this
@@ -263,7 +262,8 @@ a program goes through, and nowhere else, so the paths that make a mapping are
 not listed one by one:
 .Fn pmap_kenter ,
 which every kernel mapping of a physical range ends in
-.Pq Fn pmap_mapdev_attr , Fn bus_space , Fn ioremap , the console of the firmware ,
+.Pq Fn pmap_mapdev_attr , Fn bus_space , Fn ioremap ,
+and the framebuffer that the firmware leaves for the console,
 and
 .Fn pmap_page_set_memattr
 for the pages that are not memory, which every pager that maps a window ends

@@ -57,6 +57,18 @@ static u_int pcie_say;
 static struct arm64_pcie_machine pcie_machine;
 static char pcie_bad_word[ARM64_PCIE_ENABLE_WORD_MAX];
 
+/* The five attributes that the rule tells apart are five, not fewer. */
+CTASSERT(VM_MEMATTR_UNCACHEABLE != VM_MEMATTR_WRITE_COMBINING);
+CTASSERT(VM_MEMATTR_UNCACHEABLE != VM_MEMATTR_WRITE_BACK);
+CTASSERT(VM_MEMATTR_UNCACHEABLE != VM_MEMATTR_DEVICE);
+CTASSERT(VM_MEMATTR_UNCACHEABLE != VM_MEMATTR_DEVICE_BULK);
+CTASSERT(VM_MEMATTR_WRITE_COMBINING != VM_MEMATTR_WRITE_BACK);
+CTASSERT(VM_MEMATTR_WRITE_COMBINING != VM_MEMATTR_DEVICE);
+CTASSERT(VM_MEMATTR_WRITE_COMBINING != VM_MEMATTR_DEVICE_BULK);
+CTASSERT(VM_MEMATTR_WRITE_BACK != VM_MEMATTR_DEVICE);
+CTASSERT(VM_MEMATTR_WRITE_BACK != VM_MEMATTR_DEVICE_BULK);
+CTASSERT(VM_MEMATTR_DEVICE != VM_MEMATTR_DEVICE_BULK);
+
 static const struct arm64_pcie_attrs pcie_attrs = {
 	.uncacheable = VM_MEMATTR_UNCACHEABLE,
 	.write_combining = VM_MEMATTR_WRITE_COMBINING,
@@ -139,9 +151,8 @@ pcie_device_mappings_say(void *arg __unused)
 	if (pcie_say & ARM64_PCIE_SAY_CANNOT_TELL)
 		printf(ARM64_PCIE_UNKNOWN_FMT, pcie_machine.cannot_tell);
 	if (pcie_say & ARM64_PCIE_SAY_UNKNOWN_VALUE)
-		printf(ARM64_PCIE_ENABLE_TUNABLE "=\"%s\" is not one of "
-		    "\"%s\": it is taken for " ARM64_PCIE_ENABLE_WORD_AUTO "\n",
-		    pcie_bad_word, ARM64_PCIE_ENABLE_VALUES);
+		printf(ARM64_PCIE_UNKNOWN_WORD_FMT, pcie_bad_word,
+		    ARM64_PCIE_ENABLE_VALUES);
 	if (pcie_say & ARM64_PCIE_SAY_REFUSED)
 		printf(ARM64_PCIE_REFUSED_FMT, pcie_machine.first_claim);
 	if (pcie_say & ARM64_PCIE_SAY_FORCED_ON)
