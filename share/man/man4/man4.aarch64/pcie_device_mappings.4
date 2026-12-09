@@ -27,8 +27,9 @@ A platform registers with
 .Fn ARM64_PCIE_PLATFORM
 in
 .Pa sys/arm64/arm64/pcie_platform.h
-a name, a function that says whether a host bridge is one of its own, and the
-properties of the bridges it claims.
+a name, a function that says whether a host bridge is one of its own, a
+function that says whether the machine is its own, and the properties of the
+bridges it claims.
 The function is given what the firmware says about the bridge: the OEM ID and
 the OEM table ID of the
 .Ql MCFG
@@ -48,10 +49,25 @@ A platform with no
 .Va .claims_bridge
 claims no host bridge.
 .Pp
+A platform declares two properties of the host bridges it claims:
+.Va ecam_read
+(section 2) and
+.Va windows
+(section 4), which is
+.Li as_asked
+or
+.Li device ,
+listed by
+.Va windows_values .
 Where more than one platform claims a host bridge, each is counted, and where
 they declare different properties the stricter one wins: the aligned dword
-read of section 2 over the read as asked, because a platform asks for it only
-to get correct data.
+read of section 2 over the read as asked, and the Device windows of section 4
+over the windows as asked, because a platform asks for either only to get
+correct data.
+The machine is asked of every registered platform, however many there are: it
+needs the Device mappings if any one says yes and declares
+.Li device
+windows, and a platform that says yes and declares none claims nothing.
 A host bridge that no platform claims keeps the behaviour that it always had.
 .Ss 2. Configuration space reads
 Every PCIe device has a configuration space, which the generic host bridge
@@ -80,23 +96,27 @@ register read: both return all ones to the caller.
 Writes are not changed.
 .El
 .Pp
-Each host bridge that an MCFG table describes shows its value in words,
+Each host bridge that an MCFG table describes shows its values in words,
 read only, as the sysctls
 .Va dev.pcib.N.ecam_read
 and
-.Va dev.pcib.N.ecam_read_values ,
+.Va dev.pcib.N.windows
+(how the windows are mapped now: the one rule of the machine, section 4),
+with their
+.Va _values ,
 and a host bridge that a platform claims prints one line when it attaches,
 with its segment, its buses, the number of platforms that claim it, the first
-of them, and the value, if the machine is booted verbose
+of them, and the two values, if the machine is booted verbose
 .Pq Ql boot -v , or Va boot_verbose="YES" No in Pa /boot/loader.conf .
 A bridge that no platform claims prints nothing.
 A bridge of a machine with no MCFG table, which takes its configuration space
 from the firmware's
 .Ql _CBA
-method instead, has no OEM identifiers to claim, so it shows neither
-.Va ecam_read
-nor
-.Va ecam_read_values
+method instead, has no OEM identifiers to claim, so it shows none of
+.Va ecam_read ,
+.Va windows
+and their
+.Va _values ,
 and its configuration reads stay as the caller asked.
 .Pp
 The arithmetic of the read is in
@@ -128,18 +148,19 @@ entry.
 The kernel emulates the faulting kernel-mode instruction as naturally aligned
 accesses and resumes after it, when its target is wholly such a mapping, where
 .Va machdep.pcie_device_mappings.enable
+is on, as section 6 says, and the machine is one that section 4 maps so:
+it runs when
+.Va machdep.pcie_device_mappings.active
 is 1.
-The default, \-1 (auto), leaves the emulation off.
 A strict register mapping, which is every Device mapping that is not of this
 attribute, is never emulated: an unaligned access to a register is a driver
 bug, and it panics as it always did.
 .Pp
 The knob is a loader tunable, read once at boot:
-.Dl machdep.pcie_device_mappings.enable="1"
+.Dl machdep.pcie_device_mappings.enable="on"
 in
 .Pa /boot/loader.conf
-turns the emulation on; it cannot be changed after the boot, because a mapping
-that was made keeps the attribute it has.
+turns the emulation on.
 .Va machdep.pcie_device_mappings.active
 shows the state in effect, and
 .Va machdep.pcie_device_mappings.align_fixups
@@ -249,7 +270,222 @@ reads the entry.
 The emulation checks the entries before it touches the memory, and a
 window that another CPU tears down while an access is being emulated races
 with it, as it would with any access: that is the caller's bug.
-.Ss 4. Tests
+.Ss 4. Windows
+A bulk window is a Device-nGnRE mapping that the kernel emulates, as section 3
+says; the byte-enable fault is a root complex sending a CPU write with
+discontiguous byte enables to the wrong address, which a Normal
+(write-combining) mapping of a window produces, and a Device mapping does not.
+Where the Device mappings are in effect, every mapping of a range that is not
+RAM is made from the attribute that was asked for by one rule.
+The window of a device is not looked up: every range that is not RAM is a
+device window, and the RAM is read from the machine at boot.
+The rule is applied at the two places that every mapping of the kernel and of
+a program goes through, and nowhere else, so the paths that make a mapping are
+not listed one by one:
+.Fn pmap_kenter ,
+which every kernel mapping of a physical range ends in
+.Po
+.Fn pmap_mapdev_attr ,
+.Fn bus_space ,
+.Fn ioremap ,
+the console of the firmware
+.Pc ,
+and
+.Fn pmap_page_set_memattr
+for the pages that are not memory, which every pager that maps a window ends
+in
+.Po
+.Fn vmap_pfn ,
+.Fn vmf_insert_pfn_prot ,
+.Fn io_mapping_map_user ,
+.No the device pager ,
+.Pa /dev/pci ,
+.Pa /dev/mem
+.Pc .
+.Bl -column "write-combining" "Device-nGnRE, bulk" "page of a window" -compact
+.It Sy Asked Ta Sy Gets Ta Sy Where
+.It uncacheable Ta Device-nGnRE Ta everywhere
+.It write-combining Ta Device-nGnRE, bulk Ta everywhere
+.It Device Ta Device-nGnRE Ta everywhere
+.It write-back Ta Device-nGnRE Ta a page of a window
+.It write-back Ta write-back Ta a mapping of the kernel
+.It any other Ta as asked Ta everywhere
+.El
+.Pp
+A mapping of RAM is never changed.
+Write-back stays write-back for a mapping of the kernel because the firmware
+tables, which are not RAM, are mapped so; it is Device for a page of a window,
+which is what a mapping of a BAR through
+.Pa /dev/mem
+asks for.
+The bulk attribute is the one that section 3 emulates; a register mapping
+(uncacheable or Device) is strict Device and is never emulated.
+.Pp
+The mapping of
+.Pa /dev/pci
+.Pq Dv PCIOCBARMMAP
+writes the attribute in effect back to
+.Va pbm_memattr ,
+which the caller reads after the call; the write-back is in
+.Fn pci_bar_mmap
+in
+.Pa sys/dev/pci/pci_user.c .
+A program's unaligned access to a window takes
+.Dv SIGBUS :
+the kernel does not emulate those, so a program should keep its accesses to a
+window naturally aligned, as
+.Fn memcpy_toio
+does.
+.Pp
+The byte-enable fault of the root complexes that need these mappings is
+worked around for every path that makes a mapping, and not for an access that
+a program makes unaligned.
+.Pp
+The rule is in
+.Pa sys/arm64/arm64/pcie_device_mappings.h
+and its two entry points,
+.Fn arm64_pcie_memattr
+and
+.Fn arm64_pcie_page_memattr ,
+in
+.Pa sys/arm64/arm64/pcie_device_mappings.c .
+.Pp
+The rule looks only at the physical range and the attribute that was asked
+for, and keeps no state for a host bridge: it covers the windows of every host
+bridge, segment and socket of the machine alike.
+The RAM map is the one of the machine, of any number of ranges.
+.Pp
+The decision is made for each page of a window that a driver registers, so it
+is cheap.
+Where the mappings are off it is one test and nothing else.
+An attribute that the rule never changes is left as it is with no look at the
+RAM map or the kept ranges.
+The RAM map is sorted once at boot, with its empty ranges dropped and the
+ranges that overlap or touch joined, and is searched by bisection; the kept
+ranges are read only as far as the last slot in use, so that no range kept
+reads no slot.
+.Pp
+A driver that owns a range that is not RAM and is not a window, for example a
+carve-out of the firmware, keeps it cached, or as it asks, with
+.Fn arm64_pcie_keep_range pa size
+and gives it up with
+.Fn arm64_pcie_release_range pa size ;
+both are declared in
+.Pa sys/arm64/include/md_var.h
+and are in
+.Pa sys/arm64/arm64/pcie_device_mappings.c ,
+and the table, which is pure, is in
+.Pa sys/arm64/arm64/pcie_kept_ranges.h .
+The rule leaves a kept range as it leaves RAM: every attribute that is asked
+for is the attribute that the mapping gets, and a mapping that is partly kept
+is kept, as one that is partly RAM is.
+Each call keeps one entry of its own, so any number of drivers can keep any
+number of ranges, and each releases what it kept.
+Ranges may overlap: what is kept is their union, and releasing one entry
+leaves the part that another entry still keeps.
+A second call with the same range is a second entry, released by a second
+call.
+A release names the exact bounds of one entry, and finds the first that has
+them; a range that is not kept, or has other bounds, gives
+.Er ENOENT .
+An empty range, one that wraps and one that ends at the end of the address
+space give
+.Er EINVAL .
+A range is whole pages, because a mapping maps pages: one that does not start
+and end on a page boundary gives
+.Er EINVAL
+too, and is not rounded out, so that the registers beside a firmware region
+in the same page are never kept by accident.
+A driver that owns part of a page keeps nothing of it.
+The table has room for
+.Dv ARM64_PCIE_KEPT_RANGES_MAX
+entries over all drivers, and a call past it gives
+.Er ENOSPC
+and changes nothing; the sysctls
+.Va machdep.pcie_device_mappings.kept_ranges
+and
+.Va machdep.pcie_device_mappings.kept_ranges_max
+show how many are used and how many there are.
+The rule reads the table at every mapping with no lock, as a sequence lock:
+a read that a change overlapped is made again, so that it never sees an
+entry half written, and it may be made in any context, an interrupt among
+them.
+A CPU that a panic or the debugger stopped in the middle of a change leaves
+the table unreadable, and a read that finds it so after the kernel has
+panicked, or while the debugger runs, answers that the range is kept rather
+than wait for ever.
+Changes take a spin mutex, so that a reader never waits for a writer that an
+interrupt preempted; the mutex is set up with the other locks of the kernel,
+so a driver keeps and releases a range after that, never in the earliest
+boot.
+The table is the machine's, and holds nothing of a host bridge.
+A mapping that was made before the range was kept keeps the attribute it has,
+so a driver keeps its range before it maps it.
+.Ss 5. Bulk I/O copies
+Where the Device mappings are in effect,
+.Fn memcpy_toio ,
+.Fn memcpy_fromio
+and
+.Fn memset_io
+use bytes up to an 8-byte boundary of the I/O side, then aligned 8-byte
+accesses, then bytes: an unaligned access to a strict mapping faults, and
+.Ql DC ZVA
+must never target a device.
+Elsewhere they are
+.Fn memcpy
+and
+.Fn memset .
+They are in
+.Pa sys/compat/linuxkpi/common/src/linux_io.c ,
+declared in
+.Pa sys/compat/linuxkpi/common/include/linux/io.h .
+.Ss 6. Knobs
+.Bl -tag -width "machdep.pcie_device_mappings.align_fixups"
+.It Va machdep.pcie_device_mappings.enable
+Loader tunable, read once at boot, a word: auto (the default), off or on.
+Set it as
+.Dl machdep.pcie_device_mappings.enable="on"
+in
+.Pa /boot/loader.conf .
+Auto is on where a registered platform claims the machine (section 1).
+Off is refused on such a machine, with a line on the console, and the
+mappings stay on; the knob then reads on.
+A word that is not one of those listed in
+.Va machdep.pcie_device_mappings.enable_values
+is taken for auto, one line on the console at boot says so, and the knob
+then reads auto: it shows the value in effect.
+The knob cannot be changed after the boot, because a mapping that was made
+keeps the attribute it has.
+.It Va machdep.pcie_device_mappings.enable_values
+The words that
+.Va enable
+accepts.
+.It Va machdep.pcie_device_mappings.active
+1 while the Device mappings and the alignment fault emulation are in
+effect, 0 while they are not.
+.It Va machdep.pcie_device_mappings.align_fixups
+The number of the kernel instructions that were emulated.
+An instruction counts once, whatever the number of accesses it made.
+.El
+.Ss 7. Boot order
+The machine is decided in
+.Fn initarm
+in
+.Pa sys/arm64/arm64/machdep.c ,
+after the bus method and the RAM map are known and before the console and the
+first mapping of a window: the registered platforms are asked, the knob is
+read and the RAM map is taken, so that every mapping, the console of the
+firmware's framebuffer among them, sees the answer.
+The console does not exist yet, so the lines that the boot has to say are kept
+and printed at
+.Dv SI_SUB_TUNABLES .
+If a platform cannot tell whether the machine is its own, for example because
+a table it needs cannot be read, the machine is taken for another.
+Where that leaves the Device mappings off, a line says why on the console, in
+the platform's words and without naming it, and how to force them on; where
+the knob is on the mappings are on, and the console says that they are forced
+on, and not that they stay off.
+.Ss 8. Tests
 The tests are in
 .Pa tests/sys/pci
 and
@@ -263,16 +499,38 @@ They cover:
 the byte lanes and the read path of section 2, with two host bridges that read
 differently;
 .It
+the registration of made-up platforms, found with no edit of the framework:
+several bridges of one claimed table in different segments and bus ranges, a
+bridge of another table, a platform that claims by segment, two platforms that
+disagree, a platform with no function that claims nothing, several platforms
+that claim a machine, and one that says yes and declares no Device mappings;
+.It
 the decoder and the emulator of section 3, the reason that it gives for
 declining an access, the words of the console against this page, and the test
 of a table entry for a bulk window;
 .It
-the registration of made-up platforms, found with no edit of the framework:
-several bridges of one claimed table in different segments and bus ranges, a
-bridge of another table, a platform that claims by segment, two platforms that
-disagree, and a platform with no function that claims nothing.
+the rule of section 4 against its table, with the RAM map of one range, of two
+and of hundreds, at every edge;
+.It
+the decision for each page: the RAM map sorted and searched, against the
+scan of the map as the firmware gave it, over random maps in any order and
+overlap and over a range of a million pages; the attributes that the rule
+cannot change; and the kept ranges read to the last slot in use;
+.It
+the ranges that drivers keep: several drivers and ranges, overlapping and
+repeated entries, release by exact bounds, the capacity and the refusal past
+it, the rule on a kept range, and readers against a writer that adds and
+releases ranges;
+.It
+the aligned copies of section 5, taken out of the source, at every alignment
+and count, with every access of the I/O side aligned;
+.It
+the decision of section 6 for every combination of detection and knob, the
+words of the knob, a word that is not on the list, which the knob then reads
+as auto, and the lines that the console says for each combination.
 .El
 .Sh SEE ALSO
+.Xr linuxkpi 4 ,
 .Xr pci 4 ,
 .Xr pcib 4 ,
 .Xr acpidump 8

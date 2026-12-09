@@ -61,6 +61,8 @@
 #include <machine/intr.h>
 
 #ifdef __aarch64__
+#include <machine/md_var.h>
+
 #include <arm64/arm64/pcie_platform.h>
 #endif
 
@@ -228,6 +230,7 @@ pci_host_acpi_get_bridge_props(device_t dev,
 {
 	struct arm64_pcie_bridge_resolved r;
 	struct arm64_pcie_bridge_id id;
+	enum arm64_pcie_windows windows;
 
 	id.oem_id = hdr->OemId;
 	id.oem_table_id = hdr->OemTableId;
@@ -237,7 +240,23 @@ pci_host_acpi_get_bridge_props(device_t dev,
 	id.bus_end = sc->base.bus_end;
 	r = arm64_pcie_bridge_resolve(&id);
 	sc->base.ecam_read_mode = r.props.ecam_read;
-	/* Each bridge shows its own value, in words. */
+	/*
+	 * The windows are mapped by one rule for the whole machine, which a
+	 * claim or the knob turns on: the bridge shows what is in effect, and
+	 * the line below what its claimants declare.
+	 */
+	windows = arm64_pcie_device_mappings_active() != 0 ?
+	    ARM64_PCIE_WINDOWS_DEVICE : ARM64_PCIE_WINDOWS_AS_ASKED;
+	/* Each bridge shows its own values, in words. */
+	SYSCTL_ADD_CONST_STRING(device_get_sysctl_ctx(dev),
+	    SYSCTL_CHILDREN(device_get_sysctl_tree(dev)), OID_AUTO, "windows",
+	    CTLFLAG_RD, arm64_pcie_windows_word(windows),
+	    "How the memory windows of this host bridge are mapped; the words "
+	    "are in windows_values");
+	SYSCTL_ADD_CONST_STRING(device_get_sysctl_ctx(dev),
+	    SYSCTL_CHILDREN(device_get_sysctl_tree(dev)), OID_AUTO,
+	    "windows_values", CTLFLAG_RD, ARM64_PCIE_WINDOWS_VALUES,
+	    "The words that windows can show");
 	SYSCTL_ADD_CONST_STRING(device_get_sysctl_ctx(dev),
 	    SYSCTL_CHILDREN(device_get_sysctl_tree(dev)), OID_AUTO, "ecam_read",
 	    CTLFLAG_RD, pcie_ecam_mode_word(sc->base.ecam_read_mode),
@@ -249,10 +268,13 @@ pci_host_acpi_get_bridge_props(device_t dev,
 	    "The words that ecam_read can show");
 	if (bootverbose && r.nclaims != 0)
 		device_printf(dev, "segment %u, buses %u-%u: %u platform(s) "
-		    "claim this host bridge (%s): configuration reads are %s; "
-		    "see " ARM64_PCIE_PLATFORM_DOC "\n", id.segment,
-		    id.bus_start, id.bus_end, r.nclaims, r.first_claim,
-		    pcie_ecam_mode_word(r.props.ecam_read));
+		    "claim this host bridge (%s): configuration reads are %s, "
+		    "windows are mapped as %s and declared %s; see "
+		    ARM64_PCIE_PLATFORM_DOC "\n", id.segment, id.bus_start,
+		    id.bus_end, r.nclaims, r.first_claim,
+		    pcie_ecam_mode_word(r.props.ecam_read),
+		    arm64_pcie_windows_word(windows),
+		    arm64_pcie_windows_word(r.props.windows));
 }
 #endif
 
