@@ -1,0 +1,122 @@
+.\"-
+.\" SPDX-License-Identifier: BSD-2-Clause
+.\"
+.\" Copyright (c) 2026 REVYTECH, Inc.
+.\" Copyright (c) 2026 Mark LaPointe
+.\"
+.Dd December 9, 2026
+.Dt PCIE_DEVICE_MAPPINGS 4 aarch64
+.Os
+.Sh NAME
+.Nm pcie_device_mappings
+.Nd properties of the PCIe host bridges that a platform declares
+.Sh DESCRIPTION
+Some arm64 machines need their PCI Express (PCIe) host bridges treated in a
+way that the generic driver does not assume.
+A platform declares what its host bridges need as properties, in a file of its
+own, and the generic host bridge driver asks for them: nothing in the driver
+names a platform.
+.Pp
+A machine has many host bridges, each with a segment and a range of buses, and
+a platform may have more than one machine table; the properties are
+asked for, and kept, for each host bridge alone.
+The workaround of section 2 covers every host bridge that a platform claims,
+in every segment and bus range, and no other.
+.Ss 1. Registration
+A platform registers with
+.Fn ARM64_PCIE_PLATFORM
+in
+.Pa sys/arm64/arm64/pcie_platform.h
+a name, a function that says whether a host bridge is one of its own, and the
+properties of the bridges it claims.
+The function is given what the firmware says about the bridge: the OEM ID and
+the OEM table ID of the
+.Ql MCFG
+table that describes it, its segment, and its first and last bus.
+A platform adds a file of its own and one line to
+.Pa sys/conf/files.arm64 ,
+and edits nothing of the framework.
+The file defines a
+.Vt "const struct arm64_pcie_platform"
+with designated initializers
+.Pq Va .name , Va .claims_bridge , Va .props
+and registers that variable, not its
+.Va .name
+string, with
+.Fn ARM64_PCIE_PLATFORM .
+A platform with no
+.Va .claims_bridge
+claims no host bridge.
+.Pp
+Where more than one platform claims a host bridge, each is counted, and where
+they declare different properties the stricter one wins: the aligned dword
+read of section 2 over the read as asked, because a platform asks for it only
+to get correct data.
+A host bridge that no platform claims keeps the behaviour that it always had.
+.Ss 2. Configuration space reads
+Every PCIe device has a configuration space, which the generic host bridge
+driver reaches through the ECAM (enhanced configuration access mechanism)
+window: one region of memory in which every register of every device has an
+address.
+On some machines a read of that window that is narrower than 32 bits returns
+wrong data from some devices, which are then never attached.
+.Pp
+The property
+.Va ecam_read
+of a host bridge has one of two values, listed by
+.Va ecam_read_values :
+.Bl -tag -width "aligned_dword" -compact
+.It Li as_asked
+The read is made at the width that was asked for.
+This is what a host bridge that no platform claims does.
+.It Li aligned_dword
+A lane is the position, 0 to 3, of a byte inside an aligned 32-bit word.
+A read of one or two bytes reads the aligned 32-bit word of the ECAM window
+that holds the register, and takes the bytes of its lane out of it.
+The other bytes of the word are read too, and are not used.
+A 16-bit read at a register in lane 3 needs a byte of the next word, and a
+32-bit read at a register that is not in lane 0 is not a configuration
+register read: both return all ones to the caller.
+Writes are not changed.
+.El
+.Pp
+Each host bridge that an MCFG table describes shows its value in words,
+read only, as the sysctls
+.Va dev.pcib.N.ecam_read
+and
+.Va dev.pcib.N.ecam_read_values ,
+and a host bridge that a platform claims prints one line when it attaches,
+with its segment, its buses, the number of platforms that claim it, the first
+of them, and the value, if the machine is booted verbose
+.Pq Ql boot -v , or Va boot_verbose="YES" No in Pa /boot/loader.conf .
+A bridge that no platform claims prints nothing.
+.Pp
+The arithmetic of the read is in
+.Pa sys/dev/pci/pci_host_generic_ecam.h
+(the value of the property is a member of the host bridge's softc), the host
+bridge asks the registration in
+.Pa sys/dev/pci/pci_host_generic_acpi.c ,
+and the read path is
+.Fn generic_pcie_read_config
+in
+.Pa sys/dev/pci/pci_host_generic.c .
+.Ss 3. Tests
+The tests are in
+.Pa tests/sys/pci
+and
+.Pa tests/sys/arm64 ,
+and run on every architecture:
+.Bl -bullet -compact
+.It
+the byte lanes and the read path of section 2, with two host bridges that read
+differently;
+.It
+the registration of made-up platforms, found with no edit of the framework:
+several bridges of one claimed table in different segments and bus ranges, a
+bridge of another table, a platform that claims by segment, two platforms that
+disagree, and a platform with no function that claims nothing.
+.El
+.Sh SEE ALSO
+.Xr pci 4 ,
+.Xr pcib 4 ,
+.Xr acpidump 8
