@@ -139,8 +139,7 @@ entry.
 The kernel emulates the faulting kernel-mode instruction as naturally aligned
 accesses and resumes after it, when its target is wholly such a mapping, where
 .Va machdep.pcie_device_mappings.enable
-is on, as section 6 says, and the machine is one that section 4 maps so:
-it runs when
+is on or a platform claims the machine (section 6): the emulation runs when
 .Va machdep.pcie_device_mappings.active
 is 1.
 A strict register mapping, which is every Device mapping that is not of this
@@ -272,12 +271,8 @@ a program goes through, and nowhere else, so the paths that make a mapping are
 not listed one by one:
 .Fn pmap_kenter ,
 which every kernel mapping of a physical range ends in
-.Po
-.Fn pmap_mapdev_attr ,
-.Fn bus_space ,
-.Fn ioremap ,
-the console of the firmware
-.Pc ,
+.Pq Fn pmap_mapdev_attr , Fn bus_space , Fn ioremap ,
+and the framebuffer that the firmware leaves for the console,
 and
 .Fn pmap_page_set_memattr
 for the pages that are not memory, which every pager that maps a window ends
@@ -468,7 +463,11 @@ The console does not exist yet, so the lines that the boot has to say are kept
 and printed at
 .Dv SI_SUB_TUNABLES .
 If a platform cannot tell whether the machine is its own, for example because
-a table it needs cannot be read, the machine is taken for another.
+a table it needs cannot be read, the machine is taken for another;
+.Fn acpi_lookup_table
+in
+.Pa sys/arm64/acpica/acpi_machdep.c
+answers whether such a table is absent, cannot be read, or was found.
 Where that leaves the Device mappings off, a line says why on the console, in
 the platform's words and without naming it, and how to force them on; where
 the knob is on the mappings are on, and the console says that they are forced

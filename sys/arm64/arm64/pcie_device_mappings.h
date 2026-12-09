@@ -100,6 +100,18 @@ arm64_pcie_enable_parse(const char *word, bool *known)
 	"them on; see " ARM64_PCIE_PLATFORM_DOC "\n"
 
 /*
+ * The console line of a word of the knob that is not on the list: the first
+ * argument is the word, the second the list of the words.  It says what
+ * becomes of the word and how to force the mappings on.
+ */
+#define	ARM64_PCIE_UNKNOWN_WORD_FMT	\
+	ARM64_PCIE_ENABLE_TUNABLE "=\"%s\" is not one of \"%s\": it is " \
+	"taken for " ARM64_PCIE_ENABLE_WORD_AUTO ", so the mappings are on " \
+	"only where a platform claims the machine; to force them on set " \
+	ARM64_PCIE_ENABLE_TUNABLE "=\"" ARM64_PCIE_ENABLE_WORD_ON "\" in " \
+	"/boot/loader.conf; see " ARM64_PCIE_PLATFORM_DOC "\n"
+
+/*
  * The console line of an "off" that is refused: the first argument is the
  * platform that claims the machine.
  */
