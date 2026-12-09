@@ -18,6 +18,7 @@ ATF_TESTS_C=	align_fixup_decode_test \
 		pcie_device_mappings_platform_test \
 		pcie_device_mappings_test \
 		pcie_device_mappings_weird_test \
+		pcie_mcfg_detect_test \
 		pcie_platform_test \
 		weird_decoder_test \
 		weird_fixup_glue_test \

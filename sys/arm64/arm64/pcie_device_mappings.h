@@ -88,6 +88,11 @@ arm64_pcie_enable_parse(const char *word, bool *known)
 	return (ARM64_PCIE_ENABLE_AUTO);
 }
 
+/* How a line of the console says to force the Device mappings on. */
+#define	ARM64_PCIE_FORCE_ON_HINT	\
+	ARM64_PCIE_ENABLE_TUNABLE "=\"" ARM64_PCIE_ENABLE_WORD_ON "\" in " \
+	"/boot/loader.conf"
+
 /*
  * The console line of a machine whose platforms could not tell whether it
  * needs the Device mappings: the argument is the reason, in words of the
@@ -95,9 +100,19 @@ arm64_pcie_enable_parse(const char *word, bool *known)
  */
 #define	ARM64_PCIE_UNKNOWN_FMT	\
 	"Device mappings of PCIe windows: cannot tell whether this machine " \
-	"needs them: %s; they stay off, set " ARM64_PCIE_ENABLE_TUNABLE \
-	"=\"" ARM64_PCIE_ENABLE_WORD_ON "\" in /boot/loader.conf to force " \
-	"them on; see " ARM64_PCIE_PLATFORM_DOC "\n"
+	"needs them: %s; they stay off, set " ARM64_PCIE_FORCE_ON_HINT \
+	" to force them on; see " ARM64_PCIE_PLATFORM_DOC "\n"
+
+/*
+ * The console line of a word of the knob that is not on the list: the first
+ * argument is the word, the second the list of the words.  It says what
+ * becomes of the word and how to force the mappings on.
+ */
+#define	ARM64_PCIE_UNKNOWN_WORD_FMT	\
+	ARM64_PCIE_ENABLE_TUNABLE "=\"%s\" is not one of \"%s\": it is " \
+	"taken for " ARM64_PCIE_ENABLE_WORD_AUTO ", so the mappings are on " \
+	"only where a platform claims the machine; to force them on set " \
+	ARM64_PCIE_FORCE_ON_HINT "; see " ARM64_PCIE_PLATFORM_DOC "\n"
 
 /*
  * The console line of an "off" that is refused: the first argument is the

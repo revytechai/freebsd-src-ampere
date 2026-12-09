@@ -34,6 +34,13 @@
 #ifndef __ACPICA_MACHDEP_H__
 #define	__ACPICA_MACHDEP_H__
 
+/* What a look for an ACPI table found: three answers, not two. */
+enum acpi_table_lookup {
+	ACPI_TABLE_LOOKUP_ABSENT = 0,	/* the firmware lists no such table */
+	ACPI_TABLE_LOOKUP_UNREADABLE,	/* it lists one that cannot be read */
+	ACPI_TABLE_LOOKUP_FOUND		/* the table is there, and readable */
+};
+
 #ifdef _KERNEL
 
 #include <machine/_bus.h>
@@ -48,6 +55,7 @@ int	acpi_release_global_lock(volatile uint32_t *);
 void	*acpi_map_table(vm_paddr_t pa, const char *sig);
 void	acpi_unmap_table(void *table);
 vm_paddr_t acpi_find_table(const char *sig);
+enum acpi_table_lookup acpi_lookup_table(const char *sig, vm_paddr_t *pa);
 
 struct acpi_generic_address;
 

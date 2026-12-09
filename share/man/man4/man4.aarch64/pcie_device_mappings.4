@@ -69,6 +69,34 @@ needs the Device mappings if any one says yes and declares
 .Li device
 windows, and a platform that says yes and declares none claims nothing.
 A host bridge that no platform claims keeps the behaviour that it always had.
+.Pp
+A platform that is told from the OEM ID and the OEM table ID of the
+.Ql MCFG
+table does not read the table itself.
+Its detection calls
+.Fn arm64_pcie_mcfg_detect_from
+in
+.Pa sys/arm64/arm64/pcie_mcfg_detect.h
+with a source of the table, which the kernel gives and a test fakes, and with
+its own function that compares the two identifiers, which is all that is its
+own.
+.Bl -bullet -compact
+.It
+If the firmware has no table, the machine is not the platform's.
+.It
+If the firmware lists a table that cannot be read, the machine is left
+untold: the console says so, and that the firmware's tables can be looked at
+with
+.Xr acpidump 8 .
+The Device mappings then stay off, and
+.Va machdep.pcie_device_mappings.enable
+set to
+.Li on
+turns them on (section 6).
+.It
+If the table was read, the platform's function says whether the machine is its
+own.
+.El
 .Ss 2. Configuration space reads
 Every PCIe device has a configuration space, which the generic host bridge
 driver reaches through the ECAM (enhanced configuration access mechanism)
@@ -148,8 +176,7 @@ entry.
 The kernel emulates the faulting kernel-mode instruction as naturally aligned
 accesses and resumes after it, when its target is wholly such a mapping, where
 .Va machdep.pcie_device_mappings.enable
-is on, as section 6 says, and the machine is one that section 4 maps so:
-it runs when
+is on or a platform claims the machine (section 6): the emulation runs when
 .Va machdep.pcie_device_mappings.active
 is 1.
 A strict register mapping, which is every Device mapping that is not of this
@@ -284,12 +311,8 @@ a program goes through, and nowhere else, so the paths that make a mapping are
 not listed one by one:
 .Fn pmap_kenter ,
 which every kernel mapping of a physical range ends in
-.Po
-.Fn pmap_mapdev_attr ,
-.Fn bus_space ,
-.Fn ioremap ,
-the console of the firmware
-.Pc ,
+.Pq Fn pmap_mapdev_attr , Fn bus_space , Fn ioremap ,
+and the framebuffer that the firmware leaves for the console,
 and
 .Fn pmap_page_set_memattr
 for the pages that are not memory, which every pager that maps a window ends
@@ -480,7 +503,11 @@ The console does not exist yet, so the lines that the boot has to say are kept
 and printed at
 .Dv SI_SUB_TUNABLES .
 If a platform cannot tell whether the machine is its own, for example because
-a table it needs cannot be read, the machine is taken for another.
+a table it needs cannot be read, the machine is taken for another;
+.Fn acpi_lookup_table
+in
+.Pa sys/arm64/acpica/acpi_machdep.c
+answers whether such a table is absent, cannot be read, or was found.
 Where that leaves the Device mappings off, a line says why on the console, in
 the platform's words and without naming it, and how to force them on; where
 the knob is on the mappings are on, and the console says that they are forced
@@ -498,6 +525,12 @@ They cover:
 .It
 the byte lanes and the read path of section 2, with two host bridges that read
 differently;
+.It
+the recognition of the machine from the identity of its table, with two
+made-up platforms that each have a compare of their own and a made-up firmware:
+no table, a table that cannot be looked up, one that cannot be mapped, one that
+was read and unmapped once, and an answer of the lookup that is none of the
+three, for each platform alone and as the boot asks the registered platforms;
 .It
 the registration of made-up platforms, found with no edit of the framework:
 several bridges of one claimed table in different segments and bus ranges, a
