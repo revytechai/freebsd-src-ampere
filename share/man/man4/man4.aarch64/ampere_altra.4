@@ -68,6 +68,13 @@ asks each registered platform.
 A platform therefore adds a file of its own and one line to
 .Pa sys/conf/files.arm64 ,
 and edits nothing of the policy.
+The Altra registers in
+.Pa sys/arm64/ampere/altra/altra_mcfg.c ,
+whose identity is in
+.Pa sys/arm64/ampere/altra/altra_mcfg.h :
+it says yes to the identifiers above, and that it cannot tell, in the words
+\(lqcannot map the MCFG table that the firmware lists; check the firmware's ACPI tables\(rq, if the firmware hands over a table that
+cannot be mapped; the console prints those words without naming a platform.
 .Pp
 The Altra Max is not matched, because its identifiers have not been verified
 on hardware: no workaround is applied to it.
@@ -296,13 +303,17 @@ The RAM map is read at
 No mapping of a PCIe window is made before these two.
 .Ss 8. Tests
 The tests are in
-.Pa tests/sys/pci
+.Pa tests/sys/pci ,
+.Pa tests/sys/arm64
 and
-.Pa tests/sys/arm64 ,
+.Pa tests/sys/arm64/ampere/altra ,
 and run on every architecture:
 .Bl -bullet -compact
 .It
 the byte lanes and the read path of section 2;
+.It
+the identity of section 1, its answers for a machine with no table and a table
+that cannot be read, and its agreement with the host bridge table;
 .It
 the decoder and the emulator of section 3, and the reason that it gives for
 declining an access;
