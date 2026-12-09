@@ -73,12 +73,22 @@ int	swapueword8(volatile uint8_t *base, uint8_t *val);
 int	swapueword32(volatile uint32_t *base, uint32_t *val);
 #endif
 
+/* The scope of a mapping of a PCIe window; see ampere_altra(4). */
+enum arm64_pcie_map_scope {
+	ARM64_PCIE_MAP_KERNEL = 0,	/* a mapping of the kernel's own */
+	ARM64_PCIE_MAP_USER = 1,	/* a program's mapping */
+	ARM64_PCIE_MAP_VMAP = 2		/* the pages of vmap_pfn() */
+};
+
 #ifdef _KERNEL
 struct trapframe;
 /* Emulate a misaligned access to Device memory; 1 if it was done. */
 int	arm64_kern_align_fixup(struct trapframe *frame, uint64_t far);
 /* Are the Device mappings of PCIe windows in effect? */
 int	arm64_pcie_device_mappings_active(void);
+/* The attribute of a mapping of a PCIe window, by the scope of the mapping. */
+vm_memattr_t arm64_pcie_memattr(vm_paddr_t pa, vm_size_t size,
+    vm_memattr_t attr, enum arm64_pcie_map_scope scope);
 #endif
 
 #endif /* !_MACHINE_MD_VAR_H_ */

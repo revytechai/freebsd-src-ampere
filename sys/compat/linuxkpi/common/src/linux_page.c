@@ -56,6 +56,10 @@
 #include <vm/uma.h>
 #include <vm/uma_int.h>
 
+#if defined(__aarch64__)
+#include <machine/md_var.h>
+#endif
+
 #include <linux/gfp.h>
 #include <linux/mm.h>
 #include <linux/preempt.h>
@@ -386,9 +390,29 @@ vmmap_remove(void *addr)
 	return (vmmap);
 }
 
+#if defined(__aarch64__)
+/* The attribute ioremap_wc() gets; io_mapping_init_wc() records it. */
+vm_memattr_t
+lkpi_arm64_ioremap_wc_attr(vm_paddr_t pa, vm_size_t size)
+{
+
+	return (arm64_pcie_memattr(pa, size, VM_MEMATTR_WRITE_COMBINING,
+	    ARM64_PCIE_MAP_KERNEL));
+}
+#endif
+
 #if defined(__amd64__) || defined(__powerpc__) || defined(__aarch64__) || defined(__riscv)
+/*
+ * Maps with exactly this attribute.  On arm64 the policy of the Device
+ * mappings has been applied to it already, and the mapping calls of the
+ * header use this directly.
+ */
+#if !defined(__aarch64__)
+static
+#endif
 void *
-_ioremap_attr(vm_paddr_t phys_addr, unsigned long size, int attr)
+lkpi_ioremap_no_policy(vm_paddr_t phys_addr, unsigned long size,
+    vm_memattr_t attr)
 {
 	void *addr;
 
@@ -398,6 +422,16 @@ _ioremap_attr(vm_paddr_t phys_addr, unsigned long size, int attr)
 	vmmap_add(addr, size);
 
 	return (addr);
+}
+
+void *
+_ioremap_attr(vm_paddr_t phys_addr, unsigned long size, int attr)
+{
+
+#if defined(__aarch64__)
+	attr = arm64_pcie_memattr(phys_addr, size, attr, ARM64_PCIE_MAP_KERNEL);
+#endif
+	return (lkpi_ioremap_no_policy(phys_addr, size, attr));
 }
 #endif
 
@@ -469,7 +503,7 @@ linuxkpi_vmap_pfn(unsigned long *pfns, unsigned int count, int prot)
 	void *off;
 	char *coff;
 	vm_paddr_t pa;
-	vm_memattr_t attr;
+	vm_memattr_t attr, pattr;
 	size_t size;
 	unsigned int i, c, chunk;
 
@@ -487,15 +521,20 @@ linuxkpi_vmap_pfn(unsigned long *pfns, unsigned int count, int prot)
 	coff = off;
 	for (i = 0; i < count; i++) {
 		pa = IDX_TO_OFF(pfns[i]);
+		pattr = attr;
+#if defined(__aarch64__)
+		pattr = arm64_pcie_memattr(pa, PAGE_SIZE, attr,
+		    ARM64_PCIE_MAP_VMAP);
+#endif
 		m = PHYS_TO_VM_PAGE(pa);
 		if (m == NULL) {
 			if (fma == NULL)
 				fma = malloc(chunk * sizeof(struct vm_page),
 				    M_TEMP, M_WAITOK | M_ZERO);
 			m = fma + c;
-			vm_page_initfake(m, pa, attr);
+			vm_page_initfake(m, pa, pattr);
 		} else {
-			pmap_page_set_memattr(m, attr);
+			pmap_page_set_memattr(m, pattr);
 		}
 		ma[c] = m;
 		c++;
@@ -592,7 +631,12 @@ retry:
 		}
 		vm_page_valid(page);
 	}
+#if defined(__aarch64__)
+	pmap_page_set_memattr(page, arm64_pcie_memattr(IDX_TO_OFF(pfn),
+	    PAGE_SIZE, pgprot2cachemode(prot), ARM64_PCIE_MAP_USER));
+#else
 	pmap_page_set_memattr(page, pgprot2cachemode(prot));
+#endif
 	vma->vm_pfn_count++;
 
 	return (VM_FAULT_NOPAGE);

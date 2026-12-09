@@ -4,7 +4,7 @@
 .\" Copyright (c) 2026 REVYTECH, Inc.
 .\" Copyright (c) 2026 Mark LaPointe
 .\"
-.Dd December 8, 2026
+.Dd December 9, 2026
 .Dt AMPERE_ALTRA 4 aarch64
 .Os
 .Sh NAME
@@ -56,6 +56,19 @@ and the read path is
 in
 .Pa sys/dev/pci/pci_host_generic.c .
 .Pp
+The Device mappings of sections 4 to 6 name no platform.
+A platform that needs them registers, with
+.Fn ARM64_PCIE_PLATFORM
+in
+.Pa sys/arm64/arm64/pcie_device_platform.h ,
+a name and a function that says whether the machine is its own, and the
+policy in
+.Pa sys/arm64/arm64/pcie_device_mappings.c
+asks each registered platform.
+A platform therefore adds a file of its own and one line to
+.Pa sys/conf/files.arm64 ,
+and edits nothing of the policy.
+.Pp
 The Altra Max is not matched, because its identifiers have not been verified
 on hardware: no workaround is applied to it.
 Nothing is applied to any machine whose table ID is not the one above, even
@@ -92,18 +105,13 @@ On Device memory every unaligned access, and every
 .Ql DC ZVA ,
 takes an alignment fault.
 The kernel emulates the faulting kernel-mode instruction as naturally
-aligned accesses and resumes after it, where
-.Va machdep.pcie_device_mappings.enable
-is 1.
-The default, \-1 (auto), leaves the emulation off.
-.Pp
-The knob is a loader tunable, read once at boot:
+aligned accesses and resumes after it, where the Device mappings of section 4
+are in effect.
+The knob that turns them on is in section 6:
 .Dl machdep.pcie_device_mappings.enable="1"
 in
 .Pa /boot/loader.conf
-turns the emulation on.
-.Va machdep.pcie_device_mappings.active
-shows the state in effect, and
+turns the emulation on, and
 .Va machdep.pcie_device_mappings.align_fixups
 counts the emulated instructions.
 .Pp
@@ -181,7 +189,138 @@ The code is in
 (the decoder and the emulator) and
 .Pa sys/arm64/arm64/align_fixup_refusal.h
 (the reasons).
+.Ss 4. Device mappings
+The root complex can send a CPU write with discontiguous byte enables to
+the wrong address, and a Normal (write-combining) mapping of a PCIe window
+produces such writes.
+Where the Device mappings are in effect, a mapping of a range that is not
+RAM is made from the attribute that was asked for as follows.
+The window of a device is not looked up: every range that is not RAM is a
+device window, and RAM is read from the machine at boot.
+.Bl -column "io_mapping_map_user()" "Device or write-combining" "Device-nGnRE, recorded" -compact
+.It Sy Call Ta Sy Asked Ta Sy Gets
+.It Fn ioremap Ta uncacheable Ta Device-nGnRE
+.It Fn ioremap_wc Ta write-combining Ta Device-nGnRE
+.It Fn io_mapping_init_wc Ta write-combining Ta Device-nGnRE, recorded
+.It Fn io_mapping_map_user Ta Device or write-combining Ta uncacheable
+.It Fn vmap_pfn Ta write-combining Ta uncacheable
+.It Fn vmf_insert_pfn_prot Ta Device or write-combining Ta uncacheable
+.El
+.Pp
+Device-nGnRE is the Device memory type of the Arm architecture that does not
+gather or reorder accesses and does not take an early write acknowledgement.
+Recorded means that the mapping object keeps the attribute that it was made
+with, so that a later mapping of it gets the same one.
+.Pp
+A mapping of RAM is never changed, and a mapping asked for with any other
+attribute keeps it.
+.Fn pgprot_writecombine
+is not changed either: it has no address, and the calls above convert what
+it asks for.
+A program's mapping that is made through
+.Fn vmf_insert_pfn_prot ,
+which
+.Fn io_mapping_map_user
+uses, is never Device, because an unaligned access of a program to Device
+memory is a
+.Dv SIGBUS
+that the kernel cannot emulate.
+An object that a driver maps for a program without a fault handler is not
+converted: it keeps the attribute that the driver asked for, so a program
+gets no guarantee for it.
+The pages of
+.Fn vmap_pfn
+keep the Device they ask for.
+.Pp
+The erratum is not worked around for a program's mapping, or for a
+.Fn vmap_pfn
+of BAR pages: a program that writes with discontiguous byte enables is
+exposed to it.
+A mapping that is made keeps its attribute when the knob is changed.
+.Ss 5. Bulk I/O copies
+Where the Device mappings are in effect,
+.Fn memcpy_toio ,
+.Fn memcpy_fromio
+and
+.Fn memset_io
+use bytes up to an 8-byte boundary of the I/O side, then aligned 8-byte
+accesses, then bytes: an unaligned access faults on Device memory, and
+.Ql DC ZVA
+must never target a device.
+Elsewhere they are
+.Fn memcpy
+and
+.Fn memset .
+.Ss 6. Knobs
+.Bl -tag -width "machdep.pcie_device_mappings.align_fixups"
+.It Va machdep.pcie_device_mappings.enable
+Loader tunable, read once at boot: \-1 is auto (the default), 0 is off
+and 1 is on.
+Set the number, as in
+.Dl machdep.pcie_device_mappings.enable="1"
+in
+.Pa /boot/loader.conf ;
+a word is not a number and leaves the default.
+Auto is on where a registered platform claims the machine (section 1).
+Off is refused on such a machine, with a line on the console, and the
+mappings stay on.
+A value that is not one of those listed in
+.Va machdep.pcie_device_mappings.enable_values
+is taken for auto, one line on the console at boot says so, and the knob
+then reads \-1: it shows the value in effect.
+.It Va machdep.pcie_device_mappings.enable_values
+The values that
+.Va enable
+accepts, each as a value and its word.
+.It Va machdep.pcie_device_mappings.active
+1 while the Device mappings and the alignment fault emulation are in
+effect, 0 while they are not.
+.It Va machdep.pcie_device_mappings.align_fixups
+The number of the kernel instructions that were emulated.
+An instruction counts once, whatever the number of accesses it made.
+.El
+.Pp
+The knob is read at boot because a mapping that was made keeps the
+attribute it has.
+.Ss 7. Boot order
+The machine is recognised at
+.Dv SI_SUB_TUNABLES ,
+where the kernel already reads the ACPI tables to count the CPUs, and long
+before any device attaches, so that the answer is a plain value by the time
+the first mapping is made.
+If a platform cannot tell whether the machine is its own, for example because
+a table it needs cannot be read, a line says why on the console, in the
+platform's words and without naming it, and the machine is taken for another.
+The RAM map is read at
+.Dv SI_SUB_VM_CONF .
+No mapping of a PCIe window is made before these two.
+.Ss 8. Tests
+The tests are in
+.Pa tests/sys/pci
+and
+.Pa tests/sys/arm64 ,
+and run on every architecture:
+.Bl -bullet -compact
+.It
+the byte lanes and the read path of section 2;
+.It
+the decoder and the emulator of section 3, and the reason that it gives for
+declining an access;
+.It
+the policy of section 4 against its table, at every edge of the RAM map;
+.It
+the aligned copies of section 5, taken out of the header, at every
+alignment and count, with every access of the I/O side aligned;
+.It
+the decision of section 6 for every combination of detection and knob, the
+list of the values of the knob, and a value that is not on it, which the knob
+then reads as auto;
+.It
+the registration of made-up platforms, found with no edit of the policy, and
+the reason that a platform gives when it cannot tell.
+.El
 .Sh SEE ALSO
+.Xr linuxkpi 4 ,
 .Xr pci 4 ,
 .Xr pcib 4 ,
 .Xr acpidump 8
