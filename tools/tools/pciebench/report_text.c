@@ -14,6 +14,8 @@
 
 /* The widest line the text report writes. */
 #define	REPORT_WIDTH	78
+/* The note under a BAR line is indented past the BAR line's own indent. */
+#define	BAR_NOTE_INDENT	16
 
 /* Words from text, wrapped to the report width, every line indented. */
 static void
@@ -143,7 +145,7 @@ report_text(FILE *out, const struct bench *b, const struct options *o,
 }
 
 void
-list_text(FILE *out, const struct devlist *dl)
+list_text(FILE *out, const struct devlist *dl, const struct options *o)
 {
 	char selstr[SEL_TEXT_MAX], name[SEL_TEXT_MAX + 8], size[SIZE_TEXT_MAX];
 
@@ -165,6 +167,11 @@ list_text(FILE *out, const struct devlist *dl)
 			    d->bar[k].reg, d->bar[k].prefetchable ?
 			    "prefetchable" : "plain", size,
 			    d->bar[k].enabled ? "" : ", decoding off");
+			if (bar_skipped(&d->bar[k], o->min_bar)) {
+				size_format(o->min_bar, size, sizeof(size));
+				fprintf(out, "%*sskipped: under --min-bar-size "
+				    "%s\n", BAR_NOTE_INDENT, "", size);
+			}
 		}
 	}
 }

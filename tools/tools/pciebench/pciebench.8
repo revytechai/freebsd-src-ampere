@@ -16,6 +16,7 @@
 .Op Fl -json
 .Op Fl -runs Ar N
 .Op Fl -device Ar domain:bus:slot:function
+.Op Fl -min-bar-size Ar MiB
 .Op Fl -bar-span Ar MiB
 .Op Fl -random-loads Ar N
 .Op Fl -cfg-passes Ar N
@@ -76,6 +77,19 @@ The form that
 and the measure names print,
 .Li pci Ns Ar domain:bus:slot:function ,
 is accepted too.
+.It Fl -min-bar-size Ar MiB
+A prefetchable BAR smaller than this is not read: it is usually a small
+aperture and not memory.
+Its measures are listed as not available, with the reason
+.Dq skipped ,
+and the text of the reason gives the size of the BAR, the limit, and says to
+pass 0 to read it.
+.Fl -list
+shows it as skipped, with the limit.
+The default is 64, so a BAR between
+.Fl -bar-span
+and 64 MiB is not read unless this is lowered.
+0 reads every prefetchable BAR.
 .It Fl -bar-span Ar MiB
 The bytes of a BAR that one run reads, rounded down to a power of two.
 A BAR smaller than this is read whole.

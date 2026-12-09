@@ -75,7 +75,8 @@ write_head(struct jsonw *w, const char *schema_name,
 }
 
 static void
-write_devices(struct jsonw *w, const struct devlist *dl)
+write_devices(struct jsonw *w, const struct devlist *dl,
+    const struct options *o)
 {
 
 	jsonw_key(w, "devices");
@@ -110,6 +111,8 @@ write_devices(struct jsonw *w, const struct devlist *dl)
 			jsonw_bool(w, d->bar[k].enabled);
 			jsonw_key(w, "length");
 			jsonw_u64(w, d->bar[k].length);
+			jsonw_key(w, "skipped");
+			jsonw_bool(w, bar_skipped(&d->bar[k], o->min_bar));
 			jsonw_object_end(w);
 		}
 		jsonw_array_end(w);
@@ -211,6 +214,8 @@ report_json(FILE *out, const struct bench *b, const struct options *o,
 	}
 	jsonw_key(&w, "options");
 	jsonw_object_begin(&w);
+	jsonw_key(&w, "min_bar_size_bytes");
+	jsonw_u64(&w, o->min_bar);
 	jsonw_key(&w, "bar_span_bytes");
 	jsonw_u64(&w, o->bar_span);
 	jsonw_key(&w, "random_loads");
@@ -224,7 +229,7 @@ report_json(FILE *out, const struct bench *b, const struct options *o,
 	jsonw_key(&w, "exec_count");
 	jsonw_u64(&w, (uint64_t)o->exec_count);
 	jsonw_object_end(&w);
-	write_devices(&w, &b->devs);
+	write_devices(&w, &b->devs, o);
 	jsonw_key(&w, "measures");
 	jsonw_array_begin(&w);
 	for (size_t i = 0; i < b->nm; i++)
@@ -259,7 +264,8 @@ report_json(FILE *out, const struct bench *b, const struct options *o,
 }
 
 void
-list_json(FILE *out, const struct devlist *dl, const struct hostinfo *h)
+list_json(FILE *out, const struct devlist *dl, const struct options *o,
+    const struct hostinfo *h)
 {
 	struct jsonw w;
 
@@ -267,7 +273,7 @@ list_json(FILE *out, const struct devlist *dl, const struct hostinfo *h)
 	jsonw_object_begin(&w);
 	write_head(&w, PCIEBENCH_LIST_SCHEMA_NAME,
 	    PCIEBENCH_LIST_SCHEMA_VERSION, h);
-	write_devices(&w, dl);
+	write_devices(&w, dl, o);
 	jsonw_object_end(&w);
 	fputc('\n', out);
 }

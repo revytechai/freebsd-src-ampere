@@ -60,6 +60,8 @@ struct devlist {
 /* One configuration read; false if the kernel refused it. */
 bool	pci_cfg_read(int fd, const struct pcisel *sel, int reg, int width,
 	    uint32_t *out);
+/* Is this BAR left alone: a prefetchable one smaller than min_bar bytes? */
+bool	bar_skipped(const struct bar *bar, uint64_t min_bar);
 /* Read the list from the open device node; returns 0 or an errno. */
 int	devlist_read(int fd, struct devlist *dl);
 void	devlist_free(struct devlist *dl);

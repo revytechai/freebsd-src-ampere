@@ -22,14 +22,15 @@
 /* The version of the tool and of the schema of its JSON, as strings. */
 #define	PCIEBENCH_VERSION	"1.0.0"
 #define	PCIEBENCH_SCHEMA_NAME	"pciebench.result"
-#define	PCIEBENCH_SCHEMA_VERSION	"1.1.0"
+#define	PCIEBENCH_SCHEMA_VERSION	"1.2.0"
 #define	PCIEBENCH_LIST_SCHEMA_NAME	"pciebench.list"
-#define	PCIEBENCH_LIST_SCHEMA_VERSION	"1.0.0"
+#define	PCIEBENCH_LIST_SCHEMA_VERSION	"1.1.0"
 
 /* The defaults of the options; each is the value --help states. */
 #define	DEFAULT_RUNS		5
 #define	DEFAULT_BAR_SPAN_MIB	16
 #define	DEFAULT_RAND_LOADS	(1ULL << 17)
+#define	DEFAULT_MIN_BAR_MIB	64
 #define	DEFAULT_CFG_PASSES	8
 #define	DEFAULT_RAM_MIB		256
 #define	DEFAULT_RAM_COPIES	4
@@ -42,6 +43,7 @@ struct options {
 	int		runs;
 	uint64_t	bar_span;	/* bytes read of a BAR, a power of two */
 	uint64_t	rand_loads;
+	uint64_t	min_bar;	/* bytes: a smaller BAR is not read */
 	int		cfg_passes;
 	uint64_t	ram_bytes;
 	int		ram_copies;
@@ -82,7 +84,8 @@ void	report_json(FILE *out, const struct bench *b, const struct options *o,
 /* A size in the largest unit that holds it whole, "256 KiB". */
 #define	SIZE_TEXT_MAX	32
 void	size_format(uint64_t bytes, char *buf, size_t len);
-void	list_text(FILE *out, const struct devlist *dl);
-void	list_json(FILE *out, const struct devlist *dl, const struct hostinfo *h);
+void	list_text(FILE *out, const struct devlist *dl, const struct options *o);
+void	list_json(FILE *out, const struct devlist *dl, const struct options *o,
+	    const struct hostinfo *h);
 
 #endif	/* _PCIEBENCH_PCIEBENCH_H_ */

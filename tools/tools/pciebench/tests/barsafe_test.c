@@ -72,6 +72,76 @@ device_with_pm(uint16_t pmcs)
 	put16(PM_CAP_AT + 4, pmcs);
 }
 
+static void
+test_device_not_display(void)
+{
+	struct bench b;
+	struct options o = { .do_bar = true, .have_dev = true };
+	struct devinfo d;
+
+	memset(&d, 0, sizeof(d));
+	d.class = 2;			/* a network controller */
+	b.devs.dev = &d;
+	b.devs.n = 1;
+	bench_init(&b, 1);
+	b.devs.dev = &d;
+	b.devs.n = 1;
+	o.dev = d.sel;
+	bar_run(&b, -1, &o);
+	CHECK(b.nm == 1);
+	CHECK(b.m[0].unavailable == UNAVAILABLE_NO_DEVICE);
+	CHECK(strstr(b.m[0].reason, "not a display device") != NULL);
+	b.devs.dev = NULL;
+	b.devs.n = 0;
+	bench_free(&b);
+}
+
+static void
+test_small_bar_skipped(void)
+{
+	struct bench b;
+	struct options o = { .do_bar = true,
+	    .min_bar = 64ULL * 1024 * 1024 };
+	struct devinfo d;
+
+	device_plain();
+	memset(&d, 0, sizeof(d));
+	d.class = 3;
+	d.display = true;
+	d.nbar = 2;
+	d.bar[0] = (struct bar){ .reg = 24, .prefetchable = true,
+	    .enabled = true, .length = 2ULL * 1024 * 1024 };
+	d.bar[1] = (struct bar){ .reg = 20, .prefetchable = true,
+	    .enabled = true, .length = 256ULL * 1024 * 1024 };
+	CHECK(bar_skipped(&d.bar[0], o.min_bar));
+	CHECK(!bar_skipped(&d.bar[1], o.min_bar));
+	/* A BAR that is not prefetchable is never skipped. */
+	CHECK(!bar_skipped(&(struct bar){ .length = 4096 }, o.min_bar));
+	o.min_bar = 0;
+	CHECK(!bar_skipped(&d.bar[0], o.min_bar));
+	o.min_bar = 64ULL * 1024 * 1024;
+	bench_init(&b, 1);
+	b.devs.dev = &d;
+	b.devs.n = 1;
+	bar_run(&b, -1, &o);
+	/* The small BAR has two skipped measures with the reason. */
+	for (size_t i = 0; i < b.nm; i++) {
+		if (strstr(b.m[i].id, ".reg24.") != NULL) {
+			CHECK(b.m[i].unavailable == UNAVAILABLE_SKIPPED);
+			CHECK(strstr(b.m[i].reason, "2 MiB") != NULL);
+			CHECK(strstr(b.m[i].reason, "64 MiB") != NULL);
+			CHECK(strstr(b.m[i].reason,
+			    "--min-bar-size 0") != NULL);
+		} else {
+			CHECK(b.m[i].unavailable != UNAVAILABLE_SKIPPED);
+		}
+	}
+	CHECK(b.nm >= 4);
+	b.devs.dev = NULL;
+	b.devs.n = 0;
+	bench_free(&b);
+}
+
 int
 main(void)
 {
@@ -132,27 +202,7 @@ main(void)
 	cfg[PM_CAP_AT] = 0x09;
 	CHECK(bar_readable(0, &sel, why, sizeof(why)));
 
-	/* --device on a device that is not a display device says so. */
-	{
-		struct bench b;
-		struct options o = { .do_bar = true, .have_dev = true };
-		struct devinfo d;
-
-		memset(&d, 0, sizeof(d));
-		d.class = 2;			/* a network controller */
-		b.devs.dev = &d;
-		b.devs.n = 1;
-		bench_init(&b, 1);
-		b.devs.dev = &d;
-		b.devs.n = 1;
-		o.dev = d.sel;
-		bar_run(&b, -1, &o);
-		CHECK(b.nm == 1);
-		CHECK(b.m[0].unavailable == UNAVAILABLE_NO_DEVICE);
-		CHECK(strstr(b.m[0].reason, "not a display device") != NULL);
-		b.devs.dev = NULL;
-		b.devs.n = 0;
-		bench_free(&b);
-	}
+	test_device_not_display();
+	test_small_bar_skipped();
 	return (CHECK_DONE());
 }

@@ -170,3 +170,10 @@ devlist_read(int fd, struct devlist *dl)
 	}
 	return (EAGAIN);
 }
+
+bool
+bar_skipped(const struct bar *bar, uint64_t min_bar)
+{
+
+	return (bar->prefetchable && bar->length < min_bar);
+}

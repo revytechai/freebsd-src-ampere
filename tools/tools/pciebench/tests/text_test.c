@@ -40,7 +40,7 @@ int
 main(void)
 {
 	struct bench b;
-	struct options o = { .runs = 2 };
+	struct options o = { .runs = 2, .min_bar = 1024ULL * 1024 };
 	struct hostinfo h = { .hostname = "host", .machine = "arm64",
 	    .kern_ident = "GENERIC", .ncpu = 128,
 	    .started = "2026-12-09T09:00:00Z" };
@@ -101,10 +101,11 @@ main(void)
 		dl.dev = devs;
 		dl.n = 2;
 		f = open_memstream(&text, &len);
-		list_text(f, &dl);
+		list_text(f, &dl, &o);
 		fclose(f);
 		CHECK(longest_line(text) <= REPORT_WIDTH_LIMIT);
 		CHECK(strstr(text, "256 KiB") != NULL);
+		CHECK(strstr(text, "skipped: under --min-bar-size 1 MiB") != NULL);
 		CHECK(strstr(text, "reg16:") != NULL);
 		CHECK(strstr(text, "subclass") != NULL);
 		CHECK(strstr(text, "decoding off") != NULL);

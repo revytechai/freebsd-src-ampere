@@ -85,7 +85,7 @@ main(int argc, char **argv)
 	struct bench b;
 	struct options o = { .runs = 3, .bar_span = 1 << 24, .rand_loads = 100,
 	    .cfg_passes = 2, .ram_bytes = 1 << 20, .ram_copies = 1,
-	    .exec_count = 1 };
+	    .exec_count = 1, .min_bar = 1ULL << 30 };
 	struct hostinfo h = { .hostname = "host\"q", .machine = "arm64",
 	    .osrelease = "16.0-CURRENT", .kern_ident = "GENERIC",
 	    .kern_version = "FreeBSD 16.0-CURRENT", .ncpu = 128,
@@ -96,7 +96,7 @@ main(int argc, char **argv)
 	bench_init(&b, o.runs);
 	fill(&b);
 	if (strcmp(argv[1], "list") == 0)
-		list_json(stdout, &b.devs, &h);
+		list_json(stdout, &b.devs, &o, &h);
 	else
 		report_json(stdout, &b, &o, &h);
 	bench_free(&b);

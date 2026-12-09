@@ -27,6 +27,7 @@
 enum long_only {
 	OPT_RUNS = 256,
 	OPT_BAR_SPAN,
+	OPT_MIN_BAR_SIZE,
 	OPT_RANDOM_LOADS,
 	OPT_CFG_PASSES,
 	OPT_RAM_MIB,
@@ -44,6 +45,7 @@ enum long_only {
 static const struct option longopts[] = {
 	{ "runs", required_argument, NULL, OPT_RUNS },
 	{ "bar-span", required_argument, NULL, OPT_BAR_SPAN },
+	{ "min-bar-size", required_argument, NULL, OPT_MIN_BAR_SIZE },
 	{ "random-loads", required_argument, NULL, OPT_RANDOM_LOADS },
 	{ "cfg-passes", required_argument, NULL, OPT_CFG_PASSES },
 	{ "ram-mib", required_argument, NULL, OPT_RAM_MIB },
@@ -82,6 +84,10 @@ usage(FILE *out)
 	    "  --runs N         runs, 1 to %d (default %d); each measure reports the\n"
 	    "                   median and the spread of its runs\n"
 	    "  --device D:B:S:F only this device (decimal domain:bus:slot:function)\n"
+	    "  --min-bar-size MiB\n"
+	    "                   leave out a prefetchable BAR smaller than this\n"
+	    "                   (default %d; 0 reads every one); --list marks\n"
+	    "                   such BARs as skipped\n"
 	    "  --bar-span MiB   bytes read of a BAR per run, rounded down to a power\n"
 	    "                   of two (default %d)\n"
 	    "  --random-loads N dependent random loads per BAR (default %ju)\n"
@@ -94,7 +100,7 @@ usage(FILE *out)
 	    "Exit status: 0 on success, 64 on a wrong option, 69 when /dev/pci\n"
 	    "cannot be opened, 1 on other errors.\n",
 	    PCIEBENCH_SCHEMA_NAME, PCIEBENCH_SCHEMA_VERSION, RUNS_MAX,
-	    DEFAULT_RUNS, DEFAULT_BAR_SPAN_MIB,
+	    DEFAULT_RUNS, DEFAULT_MIN_BAR_MIB, DEFAULT_BAR_SPAN_MIB,
 	    (uintmax_t)DEFAULT_RAND_LOADS, DEFAULT_CFG_PASSES, DEFAULT_RAM_MIB,
 	    DEFAULT_RAM_COPIES, DEFAULT_EXEC_COUNT);
 }
@@ -117,12 +123,29 @@ count_arg(const char *name, const char *s, uint64_t max)
 /* The largest count that keeps a size in bytes within 64 bits and the room. */
 #define	COUNT_MAX	(1ULL << 20)
 
+/* Like count_arg, but 0 is a value too. */
+static uint64_t
+count_zero_arg(const char *name, const char *s, uint64_t max)
+{
+
+	char *end;
+	unsigned long long v;
+
+	errno = 0;
+	v = strtoull(s, &end, 10);
+	if (errno != 0 || *s == '\0' || *end != '\0' || v > max)
+		errx(EX_USAGE, "%s: a number from 0 to %ju, not \"%s\"", name,
+		    (uintmax_t)max, s);
+	return (v);
+}
+
 static void
 options_default(struct options *o)
 {
 
 	*o = (struct options){
 		.runs = DEFAULT_RUNS,
+		.min_bar = DEFAULT_MIN_BAR_MIB * UNIT_BYTES_PER_MIB,
 		.bar_span = DEFAULT_BAR_SPAN_MIB * UNIT_BYTES_PER_MIB,
 		.rand_loads = DEFAULT_RAND_LOADS,
 		.cfg_passes = DEFAULT_CFG_PASSES,
@@ -133,6 +156,49 @@ options_default(struct options *o)
 	};
 }
 
+/* The options that take a number; false if ch is not one of them. */
+static bool
+parse_number_option(struct options *o, int ch, const char *arg)
+{
+
+	switch (ch) {
+	case OPT_RUNS:
+		o->runs = (int)count_arg("--runs", arg, RUNS_MAX);
+		break;
+	case OPT_MIN_BAR_SIZE:
+		o->min_bar = count_zero_arg("--min-bar-size", arg,
+		    COUNT_MAX) * UNIT_BYTES_PER_MIB;
+		break;
+	case OPT_BAR_SPAN:
+		o->bar_span = count_arg("--bar-span", arg,
+		    COUNT_MAX) * UNIT_BYTES_PER_MIB;
+		break;
+	case OPT_RANDOM_LOADS:
+		o->rand_loads = count_arg("--random-loads", arg,
+		    COUNT_MAX * COUNT_MAX);
+		break;
+	case OPT_CFG_PASSES:
+		o->cfg_passes = (int)count_arg("--cfg-passes", arg,
+		    COUNT_MAX);
+		break;
+	case OPT_RAM_MIB:
+		o->ram_bytes = count_arg("--ram-mib", arg,
+		    COUNT_MAX) * UNIT_BYTES_PER_MIB;
+		break;
+	case OPT_RAM_COPIES:
+		o->ram_copies = (int)count_arg("--ram-copies", arg,
+		    COUNT_MAX);
+		break;
+	case OPT_EXEC_COUNT:
+		o->exec_count = (int)count_arg("--exec-count", arg,
+		    COUNT_MAX);
+		break;
+	default:
+		return (false);
+	}
+	return (true);
+}
+
 static void
 options_parse(struct options *o, int argc, char **argv)
 {
@@ -141,33 +207,6 @@ options_parse(struct options *o, int argc, char **argv)
 	options_default(o);
 	while ((ch = getopt_long(argc, argv, "hV", longopts, NULL)) != -1) {
 		switch (ch) {
-		case OPT_RUNS:
-			o->runs = (int)count_arg("--runs", optarg, RUNS_MAX);
-			break;
-		case OPT_BAR_SPAN:
-			o->bar_span = count_arg("--bar-span", optarg,
-			    COUNT_MAX) * UNIT_BYTES_PER_MIB;
-			break;
-		case OPT_RANDOM_LOADS:
-			o->rand_loads = count_arg("--random-loads", optarg,
-			    COUNT_MAX * COUNT_MAX);
-			break;
-		case OPT_CFG_PASSES:
-			o->cfg_passes = (int)count_arg("--cfg-passes", optarg,
-			    COUNT_MAX);
-			break;
-		case OPT_RAM_MIB:
-			o->ram_bytes = count_arg("--ram-mib", optarg,
-			    COUNT_MAX) * UNIT_BYTES_PER_MIB;
-			break;
-		case OPT_RAM_COPIES:
-			o->ram_copies = (int)count_arg("--ram-copies", optarg,
-			    COUNT_MAX);
-			break;
-		case OPT_EXEC_COUNT:
-			o->exec_count = (int)count_arg("--exec-count", optarg,
-			    COUNT_MAX);
-			break;
 		case OPT_NO_CFG:
 			o->do_cfg = false;
 			break;
@@ -199,6 +238,8 @@ options_parse(struct options *o, int argc, char **argv)
 			usage(stdout);
 			exit(EXIT_SUCCESS);
 		default:
+			if (parse_number_option(o, ch, optarg))
+				break;
 			usage(stderr);
 			exit(EX_USAGE);
 		}
@@ -245,9 +286,9 @@ main(int argc, char **argv)
 	}
 	if (o.list) {
 		if (o.json)
-			list_json(stdout, &b.devs, &h);
+			list_json(stdout, &b.devs, &o, &h);
 		else
-			list_text(stdout, &b.devs);
+			list_text(stdout, &b.devs, &o);
 		bench_free(&b);
 		close(fd);
 		return (EXIT_SUCCESS);

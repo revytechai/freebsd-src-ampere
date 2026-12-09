@@ -14,8 +14,8 @@ import os
 import sys
 
 # The version of each document, as the tool writes it (pciebench.h).
-RESULT_VERSION = "1.1.0"
-LIST_VERSION = "1.0.0"
+RESULT_VERSION = "1.2.0"
+LIST_VERSION = "1.1.0"
 
 # The words that a schema repeats.
 TYPE_INTEGER = "integer"
@@ -58,7 +58,8 @@ VERSION_BAD = obj({KEY_STRING: STR,
 SELECTOR = obj({"domain": UINT, "bus": UINT, "slot": UINT, "function": UINT})
 BAR = obj({"reg": UINT, "prefetchable": BOOL,
            "is64": BOOL, "enabled": BOOL,
-           "length": UINT})
+           "length": UINT, "skipped": BOOL},
+          ["reg", "prefetchable", "is64", "enabled", "length", "skipped"])
 DEVICE = obj({"selector": ref("selector"), "vendor": UINT,
               KEY_DEVICE: UINT, "class": UINT, "subclass": UINT,
               "display": BOOL,
@@ -125,6 +126,7 @@ RESULT = document(
     {"runs": {"type": TYPE_INTEGER, "minimum": 1},
      "dropped_values": UINT,
      "options": obj({
+         "min_bar_size_bytes": UINT,
          "bar_span_bytes": UINT, "random_loads": UINT, "cfg_passes": UINT,
          "ram_bytes": UINT, "ram_copies": UINT, "exec_count": UINT}),
      **DEVICES,

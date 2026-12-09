@@ -1,7 +1,7 @@
 {
   "$schema": "https://json-schema.org/draft/2020-12/schema",
-  "$id": "pciebench.list/1.0.0",
-  "title": "pciebench.list 1.0.0",
+  "$id": "pciebench.list/1.1.0",
+  "title": "pciebench.list 1.1.0",
   "description": "The devices that pciebench --list --json prints.  Additive changes bump the minor version; any other change is a new major version.",
   "type": "object",
   "additionalProperties": false,
@@ -149,7 +149,8 @@
         "prefetchable",
         "is64",
         "enabled",
-        "length"
+        "length",
+        "skipped"
       ],
       "properties": {
         "reg": {
@@ -168,6 +169,9 @@
         "length": {
           "type": "integer",
           "minimum": 0
+        },
+        "skipped": {
+          "type": "boolean"
         }
       }
     },

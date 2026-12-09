@@ -298,6 +298,19 @@ one_attr(struct bench *b, int fd, const struct options *o,
 	(void)sink;
 }
 
+/* The reason a small BAR is left out: its size, the limit, the way round. */
+static void
+skip_reason(const struct bar *bar, const struct options *o, char *why,
+    size_t len)
+{
+	char have[SIZE_TEXT_MAX], limit[SIZE_TEXT_MAX];
+
+	size_format(bar->length, have, sizeof(have));
+	size_format(o->min_bar, limit, sizeof(limit));
+	snprintf(why, len, "the BAR is %s, under --min-bar-size %s; pass "
+	    "--min-bar-size 0 to read it", have, limit);
+}
+
 void
 bar_run(struct bench *b, int fd, const struct options *o)
 {
@@ -324,6 +337,16 @@ bar_run(struct bench *b, int fd, const struct options *o)
 			if (!bar->prefetchable)
 				continue;
 			found++;
+			if (bar_skipped(bar, o->min_bar)) {
+				skip_reason(bar, o, why, sizeof(why));
+				for (size_t a = 0; a < nitems(attrs); a++) {
+					ids(id_s, id_r, sizeof(id_s), selstr,
+					    bar->reg, attrs[a].tag);
+					mark_both(b, id_s, id_r,
+					    UNAVAILABLE_SKIPPED, why);
+				}
+				continue;
+			}
 			for (size_t a = 0; a < nitems(attrs); a++) {
 				if (readable) {
 					one_attr(b, fd, o, di, bar, a);

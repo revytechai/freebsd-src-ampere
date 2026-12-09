@@ -30,7 +30,7 @@ TESTSRC_devlist_read=	devlist.c pcicfg.c
 TESTSRC_stream=	stats.c
 TESTSRC_sysnum=	stats.c
 TESTSRC_text=	report_text.c bench.c devlist.c pcicfg.c stats.c
-TESTSRC_barsafe=	barbench.c bench.c devlist.c stats.c
+TESTSRC_barsafe=	barbench.c report_text.c bench.c devlist.c stats.c
 
 test: ${PROG}
 	@mkdir -p ${TESTDIR}
