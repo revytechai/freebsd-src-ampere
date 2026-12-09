@@ -565,6 +565,8 @@
         ..
         arch
         ..
+        arm64
+        ..
         audit
         ..
         auditpipe
@@ -960,6 +962,8 @@
             ..
         ..
         opencrypto
+        ..
+        pci
         ..
         pjdfstest
             chflags
