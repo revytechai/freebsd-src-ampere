@@ -156,6 +156,8 @@
 #include <machine/rsi.h>
 #include <machine/sysinsn.h>
 
+#include "align_fixup_insn.h"
+
 #ifdef NUMA
 #define	PMAP_MEMDOM	MAXMEMDOM
 #else
@@ -2649,6 +2651,9 @@ pmap_kextract(vm_offset_t va)
 	return (pa);
 }
 
+CTASSERT(ADDR_IS_KERNEL(AF_VA_KERNEL_BIT) &&
+    !ADDR_IS_KERNEL(AF_VA_KERNEL_BIT - 1));
+
 /*
  * The valid translation table entry (a page or a block) that maps a kernel
  * virtual address, or zero if none does.  Reads it without a lock, as
@@ -2657,16 +2662,15 @@ pmap_kextract(vm_offset_t va)
 pt_entry_t
 pmap_kernel_pte(vm_offset_t va)
 {
-	pt_entry_t *pte, tpte;
+	pt_entry_t *pte;
 	int lvl;
 
+	if (!af_va_is_kernel(va))
+		return (0);
 	pte = pmap_pte(kernel_pmap, va, &lvl);
 	if (pte == NULL)
 		return (0);
-	tpte = pmap_load(pte);
-	if ((tpte & ATTR_DESCR_VALID) == 0)
-		return (0);
-	return (tpte);
+	return (af_kernel_pte(va, pmap_load(pte)));
 }
 
 /***************************************************
@@ -2689,9 +2693,11 @@ pmap_kenter(vm_offset_t sva, vm_size_t size, vm_paddr_t pa, int mode)
 	KASSERT((size & PAGE_MASK) == 0,
 	    ("pmap_kenter: Mapping is not page-sized"));
 
+	/* The Device mappings of PCIe windows; see pcie_device_mappings(4). */
+	mode = arm64_pcie_memattr(pa, size, mode);
+
 	/* CCA - Map devices as nonsecure */
-	if (in_realm() && (mode == VM_MEMATTR_DEVICE ||
-	    mode == VM_MEMATTR_DEVICE_NP))
+	if (in_realm() && arm64_pcie_attr_is_device(mode))
 		pa |= prot_ns_shared_pa;
 
 	attr = ATTR_AF | pmap_sh_attr | ATTR_S1_AP(ATTR_S1_AP_RW) |
@@ -8737,6 +8743,9 @@ pmap_unmapbios(void *p, vm_size_t size)
 void
 pmap_page_set_memattr(vm_page_t m, vm_memattr_t ma)
 {
+	/* A page of a window: pcie_device_mappings(4) says what it gets. */
+	if ((m->flags & PG_FICTITIOUS) != 0)
+		ma = arm64_pcie_page_memattr(VM_PAGE_TO_PHYS(m), ma);
 	if (m->md.pv_memattr == ma)
 		return;
 

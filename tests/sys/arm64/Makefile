@@ -10,6 +10,13 @@ ATF_TESTS_C=	align_fixup_decode_test \
 		align_fixup_pte_test \
 		align_fixup_refuse_test \
 		align_fixup_why_test \
+		pcie_device_mappings_enable_test \
+		pcie_device_mappings_io_test \
+		pcie_device_mappings_kept_race_test \
+		pcie_device_mappings_kept_test \
+		pcie_device_mappings_platform_test \
+		pcie_device_mappings_test \
+		pcie_device_mappings_weird_test \
 		pcie_platform_test \
 		weird_decoder_test \
 		weird_fixup_glue_test \
@@ -17,6 +24,9 @@ ATF_TESTS_C=	align_fixup_decode_test \
 
 CFLAGS+=	-I${SRCTOP}/sys/arm64/arm64 \
 		-idirafter ${SRCTOP}/sys
+
+# The ranges that a driver keeps are read while another thread changes them.
+LIBADD.pcie_device_mappings_kept_race_test+=	pthread
 
 # The words of the console are held to the manual page that lists them: the
 # list and the example are taken out of the page, by name.
@@ -26,5 +36,14 @@ man_extract.inc: ${.CURDIR}/extract_man.sh \
 	sh ${.CURDIR}/extract_man.sh ${SRCTOP} > ${.TARGET}
 CFLAGS.align_fixup_why_test.c+=	-I${.OBJDIR}
 CLEANFILES+=	man_extract.inc
+# The bulk copies and fills are tested as the kernel has them: their code is
+# taken out of linux_io.c, whole, by name.
+pcie_device_mappings_io_test.o pcie_device_mappings_io_test.pieo: io_extract.inc
+io_extract.inc: ${.CURDIR}/extract_io.sh \
+    ${SRCTOP}/sys/compat/linuxkpi/common/src/linux_io.c
+	sh ${.CURDIR}/extract_io.sh ${SRCTOP} > ${.TARGET}
+# The code taken from the kernel is built with the warnings of the kernel.
+CFLAGS.pcie_device_mappings_io_test.c+=	-I${.OBJDIR} -Wno-cast-align
+CLEANFILES+=	io_extract.inc
 
 .include <bsd.test.mk>
