@@ -130,11 +130,15 @@ acpi_map_table(vm_paddr_t pa, const char *sig)
 }
 
 /*
- * Return the physical address of the requested table or zero if one
- * is not found.
+ * Look for the requested table.  Three answers.  ABSENT: ACPI is disabled,
+ * there is no RSDP, the revision of the RSDP is not supported, or the XSDT
+ * lists no such table.  UNREADABLE: the firmware lists a table that cannot be
+ * read, because the RSDP, the XSDT or the table fails to map or to check.
+ * FOUND: the table is there, and its physical address is in "pa".  Only the
+ * first table of that signature is looked at.
  */
-vm_paddr_t
-acpi_find_table(const char *sig)
+enum acpi_table_lookup
+acpi_lookup_table(const char *sig, vm_paddr_t *pa)
 {
 	ACPI_PHYSICAL_ADDRESS rsdp_ptr;
 	ACPI_TABLE_RSDP *rsdp;
@@ -144,7 +148,7 @@ acpi_find_table(const char *sig)
 	int i, count;
 
 	if (resource_disabled("acpi", 0))
-		return (0);
+		return (ACPI_TABLE_LOOKUP_ABSENT);
 
 	/*
 	 * Map in the RSDP.  Since ACPI uses AcpiOsMapMemory() which in turn
@@ -152,11 +156,11 @@ acpi_find_table(const char *sig)
 	 * pmap_mapbios() to map the RSDP.
 	 */
 	if ((rsdp_ptr = AcpiOsGetRootPointer()) == 0)
-		return (0);
+		return (ACPI_TABLE_LOOKUP_ABSENT);
 	rsdp = pmap_mapbios(rsdp_ptr, sizeof(ACPI_TABLE_RSDP));
 	if (rsdp == NULL) {
 		printf("ACPI: Failed to map RSDP\n");
-		return (0);
+		return (ACPI_TABLE_LOOKUP_UNREADABLE);
 	}
 
 	addr = 0;
@@ -169,13 +173,13 @@ acpi_find_table(const char *sig)
 		if (AcpiUtChecksum((UINT8 *)rsdp, ACPI_RSDP_XCHECKSUM_LENGTH)) {
 			printf("ACPI: RSDP failed extended checksum\n");
 			pmap_unmapbios(rsdp, sizeof(ACPI_TABLE_RSDP));
-			return (0);
+			return (ACPI_TABLE_LOOKUP_UNREADABLE);
 		}
 		xsdt = map_table(rsdp->XsdtPhysicalAddress, ACPI_SIG_XSDT);
 		if (xsdt == NULL) {
 			printf("ACPI: Failed to map XSDT\n");
 			pmap_unmapbios(rsdp, sizeof(ACPI_TABLE_RSDP));
-			return (0);
+			return (ACPI_TABLE_LOOKUP_UNREADABLE);
 		}
 		count = (xsdt->Header.Length - sizeof(ACPI_TABLE_HEADER)) /
 		    sizeof(UINT64);
@@ -192,7 +196,7 @@ acpi_find_table(const char *sig)
 	pmap_unmapbios(rsdp, sizeof(ACPI_TABLE_RSDP));
 
 	if (addr == 0)
-		return (0);
+		return (ACPI_TABLE_LOOKUP_ABSENT);
 
 	/*
 	 * Verify that we can map the full table and that its checksum is
@@ -200,9 +204,24 @@ acpi_find_table(const char *sig)
 	 */
 	table = map_table(addr, sig);
 	if (table == NULL)
-		return (0);
+		return (ACPI_TABLE_LOOKUP_UNREADABLE);
 	acpi_unmap_table(table);
 
+	*pa = addr;
+	return (ACPI_TABLE_LOOKUP_FOUND);
+}
+
+/*
+ * Return the physical address of the requested table or zero if one
+ * is not found.
+ */
+vm_paddr_t
+acpi_find_table(const char *sig)
+{
+	vm_paddr_t addr;
+
+	if (acpi_lookup_table(sig, &addr) != ACPI_TABLE_LOOKUP_FOUND)
+		return (0);
 	return (addr);
 }
 
