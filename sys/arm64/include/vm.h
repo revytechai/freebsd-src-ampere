@@ -34,7 +34,13 @@
 #define	VM_MEMATTR_WRITE_THROUGH	3
 #define	VM_MEMATTR_DEVICE_nGnRE		4
 #define	VM_MEMATTR_TAGGED		5
-#define	VM_MEMATTR_END			(VM_MEMATTR_TAGGED + 1)
+/*
+ * A Device-nGnRE mapping of a memory-like window: it behaves as
+ * VM_MEMATTR_DEVICE does on the bus, and the kernel emulates its unaligned
+ * accesses.  See pcie_device_mappings(4).
+ */
+#define	VM_MEMATTR_DEVICE_BULK		6
+#define	VM_MEMATTR_END			(VM_MEMATTR_DEVICE_BULK + 1)
 
 #define	VM_MEMATTR_DEVICE		VM_MEMATTR_DEVICE_nGnRE
 #define	VM_MEMATTR_DEVICE_NP		VM_MEMATTR_DEVICE_nGnRnE
@@ -64,6 +70,8 @@ vm_memattr_name(vm_memattr_t memattr)
 		return ("device-nGnRE");
 	case VM_MEMATTR_TAGGED:
 		return ("tagged");
+	case VM_MEMATTR_DEVICE_BULK:
+		return ("device-nGnRE-bulk");
 	default:
 		return (NULL);
 	}
