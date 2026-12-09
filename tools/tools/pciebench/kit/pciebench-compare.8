@@ -1,0 +1,91 @@
+.\"-
+.\" SPDX-License-Identifier: BSD-2-Clause
+.\"
+.\" Copyright (c) 2026 REVYTECH, Inc.
+.\" Copyright (c) 2026 Mark LaPointe
+.\"
+.Dd December 9, 2026
+.Dt PCIEBENCH-COMPARE 8
+.Os
+.Sh NAME
+.Nm compare.py
+.Nd compare the results of pciebench runs, device by device
+.Sh SYNOPSIS
+.Nm
+.Op Fl -json
+.Ar base-dir ...
+.Fl -
+.Ar series-dir ...
+.Nm
+.Ar dir
+.Op Ar dir ...
+.Op Fl -json
+.Sh DESCRIPTION
+.Nm
+reads the result directories that
+.Xr pciebench 8
+and its runner write, one directory for each boot, and says whether the
+devices that worked under one kernel perform the same under another.
+.Pp
+With
+.Fl -
+the directories before it are the boots of the base kernel and those after it
+the boots of the kernel under test.
+Every device is found again by its location, read from the device list of the
+boot, and its identity (vendor and device).
+A device in both with the same identity is compared measure by measure.
+.Pp
+A measure of a device is
+.Dq slower
+or
+.Dq faster
+only when the medians differ by more than the larger of the two spreads, where
+the spread of a kernel is the larger of the spread within a boot (the range of
+its runs) and the spread across its boots (the range of the medians of the
+boots).
+Anything else is
+.Dq same .
+A measure that has a value under every boot of the base kernel and none under
+some boot of the other is
+.Dq lost ;
+so is a device that is present under the base kernel and not under the other,
+or that answers there with a vendor of 0000 or ffff.
+A device is slower, or lost, if any of its measures is.
+A measure with no direction (a count of emulated accesses) is shown as
+.Dq changed
+and is not part of the verdict of a device.
+A device that is new under the other kernel, or whose identity differs without
+the other kernel losing it (it did not answer under the base kernel), is listed
+and not judged.
+Controls (RAM copy, fork and exec) are not part of a verdict; if one moves, a
+warning says the boots may not be comparable.
+.Pp
+The first line of the output is the verdict:
+.Pp
+.Dl PASS: no device that worked before is slower
+.Dl FAIL: <device> (<identity>) <measure> slower <difference>; <device> ... lost; ...
+.Pp
+The lines below it list the devices and the detail of every measure.
+With one directory, or several without
+.Fl - ,
+the older table of every measure is printed instead.
+.Pp
+.Fl -json
+writes one document of schema
+.Dq pciebench.compare.devices ,
+which is
+.Pa schema/pciebench.compare.devices.schema.json ;
+every version in it is an object of a string and integer major, minor and
+patch.
+.Sh EXIT STATUS
+.Bl -tag -width indent
+.It 0
+A pass.
+.It 1
+A device that worked under the base kernel is slower or lost.
+.It 2
+A directory has no results, a wrong option, or no device is present under both
+kernels.
+.El
+.Sh SEE ALSO
+.Xr pciebench 8

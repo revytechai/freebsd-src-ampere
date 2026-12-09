@@ -16,6 +16,7 @@ import sys
 # The version of each document, as the tool writes it (pciebench.h).
 RESULT_VERSION = "1.2.0"
 LIST_VERSION = "1.1.0"
+COMPARE_VERSION = "1.0.0"
 
 # The words that a schema repeats.
 TYPE_INTEGER = "integer"
@@ -26,6 +27,14 @@ KEY_DEVICE = "device"
 KEY_AVAILABLE = "available"
 KEY_STRING = "string"
 
+TYPE_NUMBER = "number"
+DIR_HIGHER = "higher_is_better"
+DIR_LOWER = "lower_is_better"
+DIR_NEUTRAL = "neutral"
+VERDICT_SAME = "same"
+VERDICT_FASTER = "faster"
+VERDICT_SLOWER = "slower"
+VERDICT_LOST = "lost"
 UINT = {"type": TYPE_INTEGER, "minimum": 0}
 STR = {"type": TYPE_STRING}
 BOOL = {"type": TYPE_BOOLEAN}
@@ -68,13 +77,12 @@ HOST = obj({"hostname": STR, "machine": STR,
             "os_release": STR,
             "kernel_ident": STR,
             "kernel_version": STR, "ncpu": UINT})
-NUMBER = {"type": ["number", "null"]}
+NUMBER = {"type": [TYPE_NUMBER, "null"]}
 ROLE = {"enum": ["probe", "control"]}
 MEASURE_HEAD = {"id": STR, "title": STR, "role": ROLE}
 MEASURE_YES = obj({**MEASURE_HEAD, KEY_AVAILABLE: const(True),
                    "unit": STR,
-                   "direction": {"enum": ["higher_is_better",
-                                          "lower_is_better"]},
+                   "direction": {"enum": [DIR_HIGHER, DIR_LOWER]},
                    "median": NUMBER, "min": NUMBER, "max": NUMBER,
                    "spread": NUMBER,
                    "values": array(NUMBER, minItems=1),
@@ -147,12 +155,56 @@ LIST = document("pciebench.list", LIST_VERSION,
                 {})
 
 
+DIRECTIONS = {"enum": [DIR_HIGHER, DIR_LOWER, DIR_NEUTRAL]}
+NUMBER_ONLY = {"type": TYPE_NUMBER}
+SIDE = obj({"median": NUMBER_ONLY, "within": NUMBER_ONLY,
+            "across": NUMBER_ONLY, "spread": NUMBER_ONLY,
+            "boots": {"type": TYPE_INTEGER, "minimum": 1}, "unit": STR,
+            "direction": DIRECTIONS, "role": ROLE})
+COMPARED = obj({"id": STR, "unit": STR,
+                "direction": DIRECTIONS,
+                "role": ROLE, "base": ref("side"),
+                "series": {"oneOf": [ref("side"), {"type": "null"}]},
+                "delta_percent": NUMBER,
+                "verdict": {"enum": [VERDICT_SAME, VERDICT_FASTER,
+                                     VERDICT_SLOWER, "changed", VERDICT_LOST]}})
+COMPARED_DEVICE = obj({
+    "selector": STR,
+    "state": {"enum": ["both", "only under the base", "only under the series",
+                       "identity changed"]},
+    "identity_base": {"type": ["string", "null"]},
+    "identity_series": {"type": ["string", "null"]},
+    "verdict": {"enum": [VERDICT_SAME, VERDICT_FASTER, VERDICT_SLOWER,
+                         VERDICT_LOST, "not compared"]},
+    "measures": array(ref("compared"))})
+COMPARE = {
+    "$schema": "https://json-schema.org/draft/2020-12/schema",
+    "$id": "pciebench.compare.devices/" + COMPARE_VERSION,
+    "title": "pciebench.compare.devices " + COMPARE_VERSION,
+    "description": "The comparison of two kernels device by device that "
+    "compare.py --json prints.  Additive changes bump the minor version; any "
+    "other change is a new major version.",
+    "type": "object", "additionalProperties": False,
+    "required": ["schema", "status", "boots", "devices", "controls"],
+    "properties": {
+        "schema": obj({"name": const("pciebench.compare.devices"),
+                       KEY_VERSION: ref(KEY_VERSION)}),
+        "status": {"enum": ["pass", "fail", "no_device_in_both"]},
+        "boots": obj({"base": UINT, "series": UINT}),
+        "devices": array(ref("compared_device")),
+        "controls": array(ref("compared"))},
+    "$defs": {KEY_VERSION: {"oneOf": [VERSION_OK, VERSION_BAD]},
+              "side": SIDE, "compared": COMPARED,
+              "compared_device": COMPARED_DEVICE}}
+
+
 def main():
     if len(sys.argv) != 2:
         print("usage: gen_schema.py OUTPUT-DIRECTORY", file=sys.stderr)
         return 2
     os.makedirs(sys.argv[1], exist_ok=True)
-    for name, doc in (("pciebench.result", RESULT), ("pciebench.list", LIST)):
+    for name, doc in (("pciebench.result", RESULT), ("pciebench.list", LIST),
+                      ("pciebench.compare.devices", COMPARE)):
         with open(os.path.join(sys.argv[1], name + ".schema.json"), "w") as f:
             json.dump(doc, f, indent=2)
             f.write("\n")

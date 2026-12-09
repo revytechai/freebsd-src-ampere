@@ -1,0 +1,289 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "pciebench.compare.devices/1.0.0",
+  "title": "pciebench.compare.devices 1.0.0",
+  "description": "The comparison of two kernels device by device that compare.py --json prints.  Additive changes bump the minor version; any other change is a new major version.",
+  "type": "object",
+  "additionalProperties": false,
+  "required": [
+    "schema",
+    "status",
+    "boots",
+    "devices",
+    "controls"
+  ],
+  "properties": {
+    "schema": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "name",
+        "version"
+      ],
+      "properties": {
+        "name": {
+          "const": "pciebench.compare.devices"
+        },
+        "version": {
+          "$ref": "#/$defs/version"
+        }
+      }
+    },
+    "status": {
+      "enum": [
+        "pass",
+        "fail",
+        "no_device_in_both"
+      ]
+    },
+    "boots": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "base",
+        "series"
+      ],
+      "properties": {
+        "base": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "series": {
+          "type": "integer",
+          "minimum": 0
+        }
+      }
+    },
+    "devices": {
+      "type": "array",
+      "items": {
+        "$ref": "#/$defs/compared_device"
+      }
+    },
+    "controls": {
+      "type": "array",
+      "items": {
+        "$ref": "#/$defs/compared"
+      }
+    }
+  },
+  "$defs": {
+    "version": {
+      "oneOf": [
+        {
+          "type": "object",
+          "additionalProperties": false,
+          "required": [
+            "string",
+            "major",
+            "minor",
+            "patch"
+          ],
+          "properties": {
+            "string": {
+              "type": "string"
+            },
+            "major": {
+              "type": "integer",
+              "minimum": 0
+            },
+            "minor": {
+              "type": "integer",
+              "minimum": 0
+            },
+            "patch": {
+              "type": "integer",
+              "minimum": 0
+            },
+            "suffix": {
+              "type": "string"
+            }
+          }
+        },
+        {
+          "type": "object",
+          "additionalProperties": false,
+          "required": [
+            "string",
+            "available",
+            "reason"
+          ],
+          "properties": {
+            "string": {
+              "type": "string"
+            },
+            "available": {
+              "const": false
+            },
+            "reason": {
+              "type": "string"
+            }
+          }
+        }
+      ]
+    },
+    "side": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "median",
+        "within",
+        "across",
+        "spread",
+        "boots",
+        "unit",
+        "direction",
+        "role"
+      ],
+      "properties": {
+        "median": {
+          "type": "number"
+        },
+        "within": {
+          "type": "number"
+        },
+        "across": {
+          "type": "number"
+        },
+        "spread": {
+          "type": "number"
+        },
+        "boots": {
+          "type": "integer",
+          "minimum": 1
+        },
+        "unit": {
+          "type": "string"
+        },
+        "direction": {
+          "enum": [
+            "higher_is_better",
+            "lower_is_better",
+            "neutral"
+          ]
+        },
+        "role": {
+          "enum": [
+            "probe",
+            "control"
+          ]
+        }
+      }
+    },
+    "compared": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "id",
+        "unit",
+        "direction",
+        "role",
+        "base",
+        "series",
+        "delta_percent",
+        "verdict"
+      ],
+      "properties": {
+        "id": {
+          "type": "string"
+        },
+        "unit": {
+          "type": "string"
+        },
+        "direction": {
+          "enum": [
+            "higher_is_better",
+            "lower_is_better",
+            "neutral"
+          ]
+        },
+        "role": {
+          "enum": [
+            "probe",
+            "control"
+          ]
+        },
+        "base": {
+          "$ref": "#/$defs/side"
+        },
+        "series": {
+          "oneOf": [
+            {
+              "$ref": "#/$defs/side"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "delta_percent": {
+          "type": [
+            "number",
+            "null"
+          ]
+        },
+        "verdict": {
+          "enum": [
+            "same",
+            "faster",
+            "slower",
+            "changed",
+            "lost"
+          ]
+        }
+      }
+    },
+    "compared_device": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "selector",
+        "state",
+        "identity_base",
+        "identity_series",
+        "verdict",
+        "measures"
+      ],
+      "properties": {
+        "selector": {
+          "type": "string"
+        },
+        "state": {
+          "enum": [
+            "both",
+            "only under the base",
+            "only under the series",
+            "identity changed"
+          ]
+        },
+        "identity_base": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "identity_series": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "verdict": {
+          "enum": [
+            "same",
+            "faster",
+            "slower",
+            "lost",
+            "not compared"
+          ]
+        },
+        "measures": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/compared"
+          }
+        }
+      }
+    }
+  }
+}

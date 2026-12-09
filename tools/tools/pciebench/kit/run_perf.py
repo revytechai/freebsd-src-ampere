@@ -1,0 +1,261 @@
+#!/usr/bin/env python3
+# The performance run of a test boot: pciebench, then the kernel probe, with the
+# results written as files to a directory (#2624).
+#
+#   run_perf.py RESULTS-DIR [--label L] [--pciebench PATH] [--kmod PATH]
+#               [--runs N] [--kmod-runs N] [--span BYTES] [--no-kmod]
+#               [--no-unaligned]
+#
+# It never writes to a device: pciebench reads, and the kernel probe reads; the
+# only sysctls it writes are the inputs of the probe, debug.pciebench.*.  Every
+# file is written whole and renamed into place, so that a panic in the last
+# step leaves the earlier results on disk.  The unaligned loop, the one that
+# exercises the alignment emulation of a kernel that has it, runs last for that
+# reason.  The directory holds meta.json, devices.json, pciebench.json, kmod.json,
+# summary.txt (the text summary), status.json and, at the end, the file "done"
+# ("ok" or "failed").  Exit 0 if
+# every step worked, 1 if one failed, 2 for a wrong option.
+import io
+import json
+import os
+import sys
+import time
+
+import compare
+import runcmd
+
+RUNNER_VERSION = {"string": "1.0.0", "major": 1, "minor": 0, "patch": 0}
+KMOD_SCHEMA = "pciebench.kmod-result"
+MODULE_NAME = "pciebench_kmod"
+SYSCTL_PREFIX = "debug.pciebench"
+SERIES_SYSCTLS = "machdep.pcie_device_mappings"
+DEFAULT_RUNS = 7
+DEFAULT_KMOD_RUNS = 5
+DEFAULT_SPAN = 4 * 1024 * 1024
+DEFAULT_MAP_LOOPS = 2000
+DEFAULT_UNALIGNED_LOADS = 20000
+RESULT_FILES = ("pciebench.json", "kmod.json", "meta.json", "devices.json")
+PHASE_ALIGNED = "aligned"
+PHASE_UNALIGNED = "unaligned"
+STATUS_OK = "ok"
+STATUS_REFUSED = "refused"
+
+
+subprocess_execute = runcmd.execute
+
+
+def write_file(directory, name, text):
+    """Whole or not at all, and on the disk before the next step starts."""
+    final = os.path.join(directory, name)
+    tmp = final + ".tmp"
+    with open(tmp, "w") as f:
+        f.write(text)
+        f.flush()
+        os.fsync(f.fileno())
+    os.replace(tmp, final)
+
+
+def write_json(directory, name, doc):
+    write_file(directory, name, json.dumps(doc, indent=1) + "\n")
+
+
+def parse_options(argv):
+    opts = {"label": None, "pciebench": "pciebench", "kmod": None,
+            "runs": DEFAULT_RUNS, "kmod_runs": DEFAULT_KMOD_RUNS,
+            "span": DEFAULT_SPAN, "no_kmod": False, "no_unaligned": False,
+            "dir": None}
+    flags = {"--no-kmod": "no_kmod", "--no-unaligned": "no_unaligned"}
+    values = {"--label": ("label", str), "--pciebench": ("pciebench", str),
+              "--kmod": ("kmod", str), "--runs": ("runs", int),
+              "--kmod-runs": ("kmod_runs", int), "--span": ("span", int)}
+    it = iter(argv)
+    for a in it:
+        if a in flags:
+            opts[flags[a]] = True
+        elif a in values:
+            name, conv = values[a]
+            try:
+                opts[name] = conv(next(it))
+            except (StopIteration, ValueError):
+                return None
+        elif a.startswith("--") or opts["dir"] is not None:
+            return None
+        else:
+            opts["dir"] = a
+    if opts["dir"] is None or opts["runs"] < 1 or opts["kmod_runs"] < 1:
+        return None
+    return opts
+
+
+def selector_text(sel):
+    return "%d:%d:%d:%d" % (sel["domain"], sel["bus"], sel["slot"],
+                            sel["function"])
+
+
+def probes_of(devices_doc):
+    """(selector, BAR register) of every readable-looking display BAR."""
+    out = []
+    for d in devices_doc["devices"]:
+        if not d["display"]:
+            continue
+        for bar in d["bars"]:
+            if (bar["prefetchable"] and bar["enabled"] and
+                    not bar.get("skipped", False)):
+                out.append((selector_text(d["selector"]), bar["reg"]))
+    return out
+
+
+def sysctl_dump(execute):
+    _, text = execute(["sysctl", SYSCTL_PREFIX])
+    values = {}
+    for line in text.splitlines():
+        if line.startswith(SYSCTL_PREFIX + ".") and ": " in line:
+            key, value = line.split(": ", 1)
+            values[key[len(SYSCTL_PREFIX) + 1:]] = value.strip()
+    return values
+
+
+def probe_once(execute, selector, reg, span, loads, run):
+    """One measurement by the kernel probe: its inputs, the run, its results."""
+    for key, value in (("device", selector), ("bar", reg), ("span", span),
+                       ("unaligned_loads", loads),
+                       ("map_loops", DEFAULT_MAP_LOOPS)):
+        rc, text = execute(["sysctl", "%s.%s=%s" % (SYSCTL_PREFIX, key, value)])
+        if rc != 0:
+            return {"run": run, "status": "input refused: " + key,
+                    "values": {}}
+    rc, text = execute(["sysctl", "%s.run=1" % SYSCTL_PREFIX])
+    values = sysctl_dump(execute)
+    status = STATUS_OK if rc == 0 else "%s: %s" % (
+        STATUS_REFUSED, values.get("status", text.strip()))
+    return {"run": run, "status": status, "values": values}
+
+
+def run_kmod(execute, opts, probes, out_dir):
+    """The module: aligned runs of every BAR, then the unaligned loops."""
+    rc, text = execute(["kldload", opts["kmod"]])
+    if rc != 0:
+        return 1, "kldload: " + text.strip()
+    doc = {"schema": {"name": KMOD_SCHEMA, "version": RUNNER_VERSION},
+           "module": opts["kmod"], "span": opts["span"],
+           "probes": [{"device": s, "bar": r, "runs": []} for s, r in probes]}
+    phases = [(PHASE_ALIGNED, 0)]
+    if not opts["no_unaligned"]:
+        phases.append((PHASE_UNALIGNED, DEFAULT_UNALIGNED_LOADS))
+    try:
+        for phase, loads in phases:
+            for probe in doc["probes"]:
+                for run in range(opts["kmod_runs"]):
+                    r = probe_once(execute, probe["device"], probe["bar"],
+                                   opts["span"], loads, run)
+                    r["phase"] = phase
+                    probe["runs"].append(r)
+                    write_json(out_dir, "kmod.json", doc)
+    finally:
+        execute(["kldunload", MODULE_NAME])
+    return 0, ""
+
+
+def collect_meta(execute, opts):
+    def out(cmd):
+        return execute(cmd)[1].strip()
+    return {"runner_version": RUNNER_VERSION, "label": opts["label"],
+            "args": {k: v for k, v in opts.items() if k != "dir"},
+            "uname": out(["uname", "-a"]),
+            "kernel_ident": out(["sysctl", "-n", "kern.ident"]),
+            "kernel_version": out(["sysctl", "-n", "kern.version"]),
+            "ncpu": out(["sysctl", "-n", "hw.ncpu"]),
+            "loadavg_before": out(["sysctl", "-n", "vm.loadavg"]),
+            "uptime": out(["uptime"]),
+            "series_sysctls": out(["sysctl", SERIES_SYSCTLS]),
+            "series_tunable": out(["kenv", "-q", SERIES_SYSCTLS + ".enable"]),
+            "kldstat": out(["kldstat"]),
+            "boot_lines": [l for l in out(["dmesg"]).splitlines()
+                           if "PCIe windows" in l or "Device mappings" in l],
+            "started": time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime())}
+
+
+class Run:
+    """One run: the steps in order, each recorded in status.json as it ends."""
+
+    def __init__(self, opts, execute, out):
+        self.opts = opts
+        self.execute = execute
+        self.out = out
+        self.dir = opts["dir"]
+        self.steps = []
+        self.devices = None
+
+    def step(self, name, fn):
+        t0 = time.time()
+        try:
+            rc, note = fn()
+        except Exception as e:  # a step must never stop the next one
+            rc, note = 1, "%s: %s" % (type(e).__name__, e)
+        self.steps.append({"name": name, "rc": rc, "note": note,
+                           "seconds": round(time.time() - t0, 1)})
+        write_json(self.dir, "status.json", {"steps": self.steps})
+        self.out.write("%s: %s\n" % (name, "ok" if rc == 0 else "FAILED " + note))
+        self.out.flush()
+        return rc
+
+    def do_meta(self):
+        write_json(self.dir, "meta.json", collect_meta(self.execute, self.opts))
+        return 0, ""
+
+    def do_list(self):
+        rc, text = self.execute([self.opts["pciebench"], "--list", "--json"])
+        if rc != 0:
+            return rc, text.strip()
+        self.devices = json.loads(text)
+        write_json(self.dir, "devices.json", self.devices)
+        return 0, ""
+
+    def do_bench(self):
+        rc, text = self.execute([self.opts["pciebench"], "--runs",
+                                 str(self.opts["runs"]), "--json"])
+        if rc != 0:
+            return rc, text.strip()
+        write_json(self.dir, "pciebench.json", json.loads(text))
+        return 0, ""
+
+    def do_kmod(self):
+        probes = probes_of(self.devices) if self.devices else []
+        return run_kmod(self.execute, self.opts, probes, self.dir)
+
+    def do_summary(self):
+        text = io.StringIO()
+        rc = compare.main([self.dir], text)
+        write_file(self.dir, "summary.txt", text.getvalue())
+        return rc, "" if rc == 0 else "compare.py could not read the results"
+
+    def go(self):
+        self.step("meta", self.do_meta)
+        self.step("devices", self.do_list)
+        self.step("pciebench", self.do_bench)
+        if not self.opts["no_kmod"]:
+            self.step("kmod", self.do_kmod)
+        self.step("summary", self.do_summary)
+        failed = any(s["rc"] != 0 for s in self.steps)
+        write_file(self.dir, "done", "failed\n" if failed else "ok\n")
+        return 1 if failed else 0
+
+
+def main(argv, execute=subprocess_execute, out=sys.stdout):
+    opts = parse_options(argv)
+    if opts is None:
+        sys.stderr.write("usage: run_perf.py RESULTS-DIR [options], see the top"
+                         " of the file\n")
+        return 2
+    d = opts["dir"]
+    os.makedirs(d, exist_ok=True)
+    if any(os.path.exists(os.path.join(d, f)) for f in RESULT_FILES):
+        sys.stderr.write("run_perf.py: %s already has results\n" % d)
+        return 2
+    if opts["label"] is None:
+        opts["label"] = os.path.basename(os.path.normpath(d))
+    return Run(opts, execute, out).go()
+
+
+if __name__ == "__main__":
+    sys.exit(main(sys.argv[1:]))

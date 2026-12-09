@@ -44,5 +44,6 @@ test: ${PROG}
 .endfor
 	@sh ${.CURDIR}/tests/no_write_test.sh ${.CURDIR}
 	@sh ${.CURDIR}/tests/schema_test.sh ${.CURDIR} ${.OBJDIR}
+	@python3 -I -m unittest discover -s ${.CURDIR}/kit/tests
 
 .include <bsd.prog.mk>

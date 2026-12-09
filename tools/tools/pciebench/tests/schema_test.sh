@@ -15,7 +15,7 @@ fail=0
 # The schemas here are what the generator writes, and the versions in the
 # generator are the ones the tool writes.
 python3 -I "$src/schema/gen_schema.py" "$t/gen" || fail=1
-for f in pciebench.result pciebench.list; do
+for f in pciebench.result pciebench.list pciebench.compare.devices; do
 	if ! cmp -s "$t/gen/$f.schema.json" "$src/schema/$f.schema.json"; then
 		echo "schema: $f.schema.json differs from the output of gen_schema.py"
 		fail=1
