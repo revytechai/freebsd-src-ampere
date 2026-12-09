@@ -87,6 +87,100 @@ With
 .Va bootverbose
 set, each host bridge that reads this way prints one line when it attaches,
 with the OEM ID and the table ID that it matched.
+.Ss 3. Alignment fault emulation
+On Device memory every unaligned access, and every
+.Ql DC ZVA ,
+takes an alignment fault.
+The kernel emulates the faulting kernel-mode instruction as naturally
+aligned accesses and resumes after it, where
+.Va machdep.pcie_device_mappings.enable
+is 1.
+The default, \-1 (auto), leaves the emulation off.
+.Pp
+The knob is a loader tunable, read once at boot:
+.Dl machdep.pcie_device_mappings.enable="1"
+in
+.Pa /boot/loader.conf
+turns the emulation on.
+.Va machdep.pcie_device_mappings.active
+shows the state in effect, and
+.Va machdep.pcie_device_mappings.align_fixups
+counts the emulated instructions.
+.Pp
+Emulated: the general-purpose register
+.Ql LDR
+and
+.Ql STR
+(unsigned immediate, unscaled, pre-index, post-index and register offset),
+including the sign-extending forms,
+.Ql LDP ,
+.Ql STP ,
+.Ql LDNP ,
+.Ql STNP ,
+.Ql LDPSW
+(each word is sign-extended to 64 bits), and
+.Ql DC ZVA .
+.Pp
+Not emulated, and so the kernel panics with the usual alignment fault
+report, which is the failure that the emulation is there to avoid: a vector,
+atomic or exclusive access, a prefetch
+.Ql ( PRFM
+or
+.Ql PRFUM ) ,
+which makes no access that can fault, a load that changes one of x18 to x28
+(the exception return does not load those registers back, so the change would
+be lost), an unprivileged or an unallocated form, an access whose address
+is not the faulting address, and an access that is not wholly Device memory.
+The memory type is asked of the MMU for the first byte, the last byte, the
+faulting address and every page boundary of the access, before anything is
+touched.
+The attribute test reads the upper nibble of the attribute byte: 0000 is
+Device memory of any kind, anything else is Normal.
+.Ql DC ZVA
+is emulated only when the zeroing block size, in bytes, is a power of two of at
+least eight.
+.Pp
+When the emulation declines an access, the console says so, at most once a
+second and before the usual report, with the faulting address, the program
+counter and the check that refused it, on one line:
+.Bd -literal -offset indent
+alignment fault at 0xffff000123456789 (pc 0xffff0000004a1b2c) not emulated: part of the access is not Device memory; see ampere_altra(4)
+.Ed
+.Pp
+The checks, in the words the console uses, and what to do about each: a driver
+that gets one should make its accesses to the device naturally aligned.
+.Bl -tag -width indent -compact
+.It the instruction is not at a kernel address
+The faulting program counter is not in the kernel.
+.It not a load or store that is emulated
+A vector, atomic, exclusive or other instruction.
+.It a form with no emulation
+An unprivileged or unallocated form.
+.It a prefetch makes no access that can fault
+A prefetch cannot be the instruction that faulted.
+.It the exception return would drop a change of x18 to x28
+The access loads into, or writes back to, one of those registers.
+.It the DC ZVA block is not a power of two of at least eight bytes
+The zeroing block size of the machine cannot be emulated.
+.It the fault address is not inside the decoded access
+The faulting address is not one of the bytes that the instruction reaches.
+.It the access wraps around the address space
+The last byte of the access is below its first.
+.It part of the access is not Device memory
+Some byte of the access, or a page it crosses, is Normal memory.
+.El
+.Pp
+The code is in
+.Pa sys/arm64/arm64/align_fixup.c
+(the glue between the trap frame and the emulator),
+.Pa sys/arm64/arm64/align_fixup_fields.h
+(the instruction fields),
+.Pa sys/arm64/arm64/align_fixup_insn.h
+(the aligned pieces of an access),
+.Pa sys/arm64/arm64/align_fixup_emul.h
+(the decoder and the emulator) and
+.Pa sys/arm64/arm64/align_fixup_refusal.h
+(the reasons).
 .Sh SEE ALSO
 .Xr pci 4 ,
 .Xr pcib 4 ,
