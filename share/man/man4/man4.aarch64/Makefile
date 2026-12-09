@@ -1,6 +1,7 @@
 .PATH: ${.CURDIR}/../man4.arm # Some manpages are common to arm and aarch64
 
 MAN=	\
+	ampere_altra.4 \
 	armv8crypto.4 \
 	enetc.4 \
 	felix.4 \
