@@ -2660,6 +2660,8 @@ pmap_kernel_pte(vm_offset_t va)
 	pt_entry_t *pte, tpte;
 	int lvl;
 
+	if (!ADDR_IS_KERNEL(va))
+		return (0);
 	pte = pmap_pte(kernel_pmap, va, &lvl);
 	if (pte == NULL)
 		return (0);
@@ -2688,6 +2690,9 @@ pmap_kenter(vm_offset_t sva, vm_size_t size, vm_paddr_t pa, int mode)
 	    ("pmap_kenter: Invalid virtual address"));
 	KASSERT((size & PAGE_MASK) == 0,
 	    ("pmap_kenter: Mapping is not page-sized"));
+
+	/* The Device mappings of PCIe windows; see pcie_device_mappings(4). */
+	mode = arm64_pcie_memattr(pa, size, mode);
 
 	/* CCA - Map devices as nonsecure */
 	if (in_realm() && (mode == VM_MEMATTR_DEVICE ||
@@ -8737,6 +8742,9 @@ pmap_unmapbios(void *p, vm_size_t size)
 void
 pmap_page_set_memattr(vm_page_t m, vm_memattr_t ma)
 {
+	/* A page of a window: pcie_device_mappings(4) says what it gets. */
+	if ((m->flags & PG_FICTITIOUS) != 0)
+		ma = arm64_pcie_page_memattr(VM_PAGE_TO_PHYS(m), ma);
 	if (m->md.pv_memattr == ma)
 		return;
 

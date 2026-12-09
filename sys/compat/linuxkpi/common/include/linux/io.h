@@ -442,9 +442,16 @@ devm_ioremap(struct device *dev, resource_size_t offset, resource_size_t size)
     _ioremap_attr((addr), (size), VM_MEMATTR_WRITE_BACK)
 void iounmap(void *addr);
 
+#if defined(__aarch64__)
+/* Aligned accesses only where the Device mappings of PCIe windows are. */
+void	memcpy_fromio(void *to, const volatile void *from, size_t count);
+void	memcpy_toio(volatile void *to, const void *from, size_t count);
+void	memset_io(volatile void *to, int c, size_t count);
+#else
 #define	memset_io(a, b, c)	memset((a), (b), (c))
 #define	memcpy_fromio(a, b, c)	memcpy((a), (b), (c))
 #define	memcpy_toio(a, b, c)	memcpy((a), (b), (c))
+#endif
 
 static inline void
 __iowrite32_copy(void *to, const void *from, size_t count)
