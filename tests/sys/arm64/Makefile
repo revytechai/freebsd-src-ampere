@@ -5,9 +5,26 @@
 
 TESTSDIR=	${TESTSBASE}/sys/arm64
 
-ATF_TESTS_C=	pcie_platform_test
+ATF_TESTS_C=	align_fixup_decode_test \
+		align_fixup_emulate_test \
+		align_fixup_pte_test \
+		align_fixup_refuse_test \
+		align_fixup_why_test \
+		pcie_platform_test \
+		weird_decoder_test \
+		weird_fixup_glue_test \
+		weird_target_test
 
 CFLAGS+=	-I${SRCTOP}/sys/arm64/arm64 \
 		-idirafter ${SRCTOP}/sys
+
+# The words of the console are held to the manual page that lists them: the
+# list and the example are taken out of the page, by name.
+align_fixup_why_test.o align_fixup_why_test.pieo: man_extract.inc
+man_extract.inc: ${.CURDIR}/extract_man.sh \
+    ${SRCTOP}/share/man/man4/man4.aarch64/pcie_device_mappings.4
+	sh ${.CURDIR}/extract_man.sh ${SRCTOP} > ${.TARGET}
+CFLAGS.align_fixup_why_test.c+=	-I${.OBJDIR}
+CLEANFILES+=	man_extract.inc
 
 .include <bsd.test.mk>
