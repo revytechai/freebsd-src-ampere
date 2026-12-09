@@ -73,4 +73,12 @@ int	swapueword8(volatile uint8_t *base, uint8_t *val);
 int	swapueword32(volatile uint32_t *base, uint32_t *val);
 #endif
 
+#ifdef _KERNEL
+struct trapframe;
+/* Emulate a misaligned access to Device memory; 1 if it was done. */
+int	arm64_kern_align_fixup(struct trapframe *frame, uint64_t far);
+/* Are the Device mappings of PCIe windows in effect? */
+int	arm64_pcie_device_mappings_active(void);
+#endif
+
 #endif /* !_MACHINE_MD_VAR_H_ */

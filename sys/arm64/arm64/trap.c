@@ -228,6 +228,10 @@ align_abort(struct thread *td, struct trapframe *frame, uint64_t esr,
 			return;
 		}
 
+		/* Device-mapped PCIe memory; see pcie_device_mappings(4). */
+		if (arm64_kern_align_fixup(frame, far))
+			return;
+
 		print_registers(frame);
 		print_gp_register("far", far);
 		printf(" esr: 0x%.16lx\n", esr);
