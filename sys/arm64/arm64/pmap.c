@@ -966,6 +966,15 @@ pmap_l3_valid(pt_entry_t l3)
 
 CTASSERT(L1_BLOCK == L2_BLOCK);
 
+/* Is this one of the two Device-nGnRE attributes?  Neither is executable. */
+static __inline bool
+pmap_memattr_is_device(vm_memattr_t memattr)
+{
+
+	return (memattr == VM_MEMATTR_DEVICE ||
+	    memattr == VM_MEMATTR_DEVICE_BULK);
+}
+
 static pt_entry_t
 pmap_pte_memattr(pmap_t pmap, vm_memattr_t memattr)
 {
@@ -973,7 +982,7 @@ pmap_pte_memattr(pmap_t pmap, vm_memattr_t memattr)
 
 	if (pmap->pm_stage == PM_STAGE1) {
 		val = ATTR_S1_IDX(memattr);
-		if (memattr == VM_MEMATTR_DEVICE)
+		if (pmap_memattr_is_device(memattr))
 			val |= ATTR_S1_XN;
 		return (val);
 	}
@@ -981,6 +990,7 @@ pmap_pte_memattr(pmap_t pmap, vm_memattr_t memattr)
 	val = 0;
 
 	switch (memattr) {
+	case VM_MEMATTR_DEVICE_BULK:
 	case VM_MEMATTR_DEVICE:
 		return (ATTR_S2_MEMATTR(ATTR_S2_MEMATTR_DEVICE_nGnRnE) |
 		    ATTR_S2_XN(ATTR_S2_XN_ALL));
@@ -2637,6 +2647,26 @@ pmap_kextract(vm_offset_t va)
 	if (pmap_klookup(va, &pa) == false)
 		return (0);
 	return (pa);
+}
+
+/*
+ * The valid translation table entry (a page or a block) that maps a kernel
+ * virtual address, or zero if none does.  Reads it without a lock, as
+ * pmap_kextract() does; used from the alignment fault handler.
+ */
+pt_entry_t
+pmap_kernel_pte(vm_offset_t va)
+{
+	pt_entry_t *pte, tpte;
+	int lvl;
+
+	pte = pmap_pte(kernel_pmap, va, &lvl);
+	if (pte == NULL)
+		return (0);
+	tpte = pmap_load(pte);
+	if ((tpte & ATTR_DESCR_VALID) == 0)
+		return (0);
+	return (tpte);
 }
 
 /***************************************************
@@ -6224,7 +6254,7 @@ pmap_enter_l2_rx(pmap_t pmap, vm_offset_t va, vm_page_t m, vm_prot_t prot,
 	else
 		new_l2 |= ATTR_AF;
 	if ((prot & VM_PROT_EXECUTE) == 0 ||
-	    m->md.pv_memattr == VM_MEMATTR_DEVICE)
+	    pmap_memattr_is_device(m->md.pv_memattr))
 		new_l2 |= ATTR_S1_XN;
 	if (ADDR_IS_USER(va))
 		new_l2 |= ATTR_S1_AP(ATTR_S1_AP_USER) | ATTR_S1_PXN;
@@ -6490,7 +6520,7 @@ pmap_enter_l3c_rx(pmap_t pmap, vm_offset_t va, vm_page_t m, vm_page_t *ml3p,
 	else
 		l3e |= ATTR_AF;
 	if ((prot & VM_PROT_EXECUTE) == 0 ||
-	    m->md.pv_memattr == VM_MEMATTR_DEVICE)
+	    pmap_memattr_is_device(m->md.pv_memattr))
 		l3e |= ATTR_S1_XN;
 	if (ADDR_IS_USER(va))
 		l3e |= ATTR_S1_AP(ATTR_S1_AP_USER) | ATTR_S1_PXN;
@@ -6894,7 +6924,7 @@ pmap_enter_quick_locked(pmap_t pmap, vm_offset_t va, vm_page_t m,
 	    ATTR_S1_IDX(m->md.pv_memattr) | ATTR_S1_AP(ATTR_S1_AP_RO) | L3_PAGE;
 	l3_val |= pmap_pte_bti(pmap, va);
 	if ((prot & VM_PROT_EXECUTE) == 0 ||
-	    m->md.pv_memattr == VM_MEMATTR_DEVICE)
+	    pmap_memattr_is_device(m->md.pv_memattr))
 		l3_val |= ATTR_S1_XN;
 	if (ADDR_IS_USER(va))
 		l3_val |= ATTR_S1_AP(ATTR_S1_AP_USER) | ATTR_S1_PXN;
@@ -8820,7 +8850,7 @@ pmap_change_props_locked(void *addr, vm_size_t size, vm_prot_t prot,
 	if (mode != -1) {
 		bits = ATTR_S1_IDX(mode);
 		mask = ATTR_S1_IDX_MASK;
-		if (mode == VM_MEMATTR_DEVICE) {
+		if (pmap_memattr_is_device(mode)) {
 			mask |= ATTR_S1_XN;
 			bits |= ATTR_S1_XN;
 		}
@@ -10647,6 +10677,9 @@ sysctl_kmaps_dump(struct sbuf *sb, struct pmap_kernel_map_range *range,
 		break;
 	case ATTR_S1_IDX(VM_MEMATTR_TAGGED):
 		mode = "TAGGED";
+		break;
+	case ATTR_S1_IDX(VM_MEMATTR_DEVICE_BULK):
+		mode = "DEV-BULK";
 		break;
 	default:
 		printf(
