@@ -5,36 +5,65 @@
  * Copyright (c) 2026 Mark LaPointe
  */
 
-/* The knob of the Device mappings of PCIe windows; see pcie_device_mappings(4). */
+/* The Device mappings of PCIe windows and their knob; see pcie_device_mappings(4). */
 
 #include <sys/param.h>
 #include <sys/systm.h>
 #include <sys/kernel.h>
+#include <sys/physmem.h>
 #include <sys/sysctl.h>
 
-#include <machine/md_var.h>
+#include <vm/vm.h>
+#include <vm/vm_param.h>
 
-/* The values of machdep.pcie_device_mappings.enable. */
-enum pcie_device_mappings_enable {
-	PCIE_DEVICE_MAPPINGS_AUTO = -1,	/* off: nothing recognises a machine */
-	PCIE_DEVICE_MAPPINGS_OFF = 0,	/* never */
-	PCIE_DEVICE_MAPPINGS_ON = 1	/* always */
-};
+#include <machine/md_var.h>
+#include <machine/vm.h>
+
+#include "pcie_device_mappings.h"
 
 SYSCTL_NODE(_machdep, OID_AUTO, pcie_device_mappings,
     CTLFLAG_RD | CTLFLAG_MPSAFE, 0,
-    "Device mappings of PCIe windows; see pcie_device_mappings(4)");
+    "Device mappings of PCIe windows; see " ARM64_PCIE_PLATFORM_DOC);
 
-static int pcie_device_mappings_enable = PCIE_DEVICE_MAPPINGS_AUTO;
-SYSCTL_INT(_machdep_pcie_device_mappings, OID_AUTO, enable,
-    CTLFLAG_RDTUN, &pcie_device_mappings_enable, 0,
-    "Alignment fault emulation: -1 auto (the same as 0, off, until a "
-    "platform is recognised), 0 off, 1 on");
+/* The value of the knob in effect, as its word. */
+static char pcie_device_mappings_enable[ARM64_PCIE_ENABLE_WORD_MAX];
+SYSCTL_STRING(_machdep_pcie_device_mappings, OID_AUTO, enable, CTLFLAG_RD,
+    pcie_device_mappings_enable, sizeof(pcie_device_mappings_enable),
+    "Device mappings of PCIe windows; the accepted words are in "
+    "enable_values");
 
-static int pcie_device_mappings_state;
-SYSCTL_INT(_machdep_pcie_device_mappings, OID_AUTO, active,
-    CTLFLAG_RD, &pcie_device_mappings_state, 0,
-    "Whether the alignment fault emulation is in effect");
+SYSCTL_CONST_STRING(_machdep_pcie_device_mappings, OID_AUTO, enable_values,
+    CTLFLAG_RD, ARM64_PCIE_ENABLE_VALUES,
+    "The words that enable accepts, as the loader tunable");
+
+static bool pcie_device_mappings_state;
+SYSCTL_BOOL(_machdep_pcie_device_mappings, OID_AUTO, active, CTLFLAG_RD,
+    &pcie_device_mappings_state, 0,
+    "Whether the Device mappings of PCIe windows are in effect");
+
+/*
+ * The RAM map, taken before any driver can map a BAR: nram words, the start
+ * and the end of each range (twice the number of ranges), as physmem_all()
+ * returns them.  The room is the one that the kernel keeps for its own list of
+ * physical segments, and physmem_all() refuses a map that does not fit with
+ * its own panic, so no range is dropped quietly.
+ */
+#define	PCIE_RAM_WORDS_MAX	PHYS_AVAIL_ENTRIES
+static vm_paddr_t pcie_device_mappings_ram[PCIE_RAM_WORDS_MAX];
+static u_int pcie_device_mappings_nram;
+
+/* What the boot found, said on the console once it can speak. */
+static u_int pcie_say;
+static struct arm64_pcie_machine pcie_machine;
+static char pcie_bad_word[ARM64_PCIE_ENABLE_WORD_MAX];
+
+static const struct arm64_pcie_attrs pcie_attrs = {
+	.uncacheable = VM_MEMATTR_UNCACHEABLE,
+	.write_combining = VM_MEMATTR_WRITE_COMBINING,
+	.write_back = VM_MEMATTR_WRITE_BACK,
+	.device = VM_MEMATTR_DEVICE,
+	.device_bulk = VM_MEMATTR_DEVICE_BULK,
+};
 
 int
 arm64_pcie_device_mappings_active(void)
@@ -43,15 +72,86 @@ arm64_pcie_device_mappings_active(void)
 	return (pcie_device_mappings_state);
 }
 
-static void
-pcie_device_mappings_init(void *arg __unused)
+static vm_memattr_t
+pcie_memattr(vm_paddr_t pa, vm_size_t size, vm_memattr_t attr,
+    bool window_page)
 {
 
-	/* The sysctl fetches it too, but only after this has run. */
-	TUNABLE_INT_FETCH("machdep.pcie_device_mappings.enable",
-	    &pcie_device_mappings_enable);
-	pcie_device_mappings_state = pcie_device_mappings_enable ==
-	    PCIE_DEVICE_MAPPINGS_ON;
+	if (!pcie_device_mappings_state)
+		return (attr);
+	return (arm64_pcie_memattr_policy(&pcie_attrs, attr,
+	    arm64_pcie_in_ram(pa, size, pcie_device_mappings_ram,
+	    pcie_device_mappings_nram), window_page));
 }
-SYSINIT(pcie_device_mappings, SI_SUB_TUNABLES, SI_ORDER_ANY,
-    pcie_device_mappings_init, NULL);
+
+vm_memattr_t
+arm64_pcie_memattr(vm_paddr_t pa, vm_size_t size, vm_memattr_t attr)
+{
+
+	return (pcie_memattr(pa, size, attr, false));
+}
+
+vm_memattr_t
+arm64_pcie_page_memattr(vm_paddr_t pa, vm_memattr_t attr)
+{
+
+	return (pcie_memattr(pa, PAGE_SIZE, attr, true));
+}
+
+/*
+ * Called from initarm(), after the bus method and the RAM map are known and
+ * before the console and the first mapping of a window, so that every mapping
+ * sees the answer: it asks the platforms, reads the knob and takes the RAM
+ * map.  The console does not exist yet, so what is to be said is kept for
+ * pcie_device_mappings_say().
+ */
+void
+arm64_pcie_device_mappings_init(void)
+{
+	struct arm64_pcie_resolved r;
+	enum arm64_pcie_enable enable;
+	char word[ARM64_PCIE_ENABLE_WORD_MAX];
+	bool known;
+
+	pcie_device_mappings_nram = physmem_all(pcie_device_mappings_ram,
+	    nitems(pcie_device_mappings_ram));
+	word[0] = '\0';
+	if (!TUNABLE_STR_FETCH(ARM64_PCIE_ENABLE_TUNABLE, word, sizeof(word)))
+		word[0] = '\0';
+	enable = arm64_pcie_enable_parse(word, &known);
+	if (!known)
+		strlcpy(pcie_bad_word, word, sizeof(pcie_bad_word));
+	pcie_machine = arm64_pcie_machine_scan();
+	r = arm64_pcie_device_mappings_resolve(pcie_machine.nclaims != 0,
+	    enable, known);
+	pcie_device_mappings_state = r.active;
+	strlcpy(pcie_device_mappings_enable, arm64_pcie_enable_word(r.enable),
+	    sizeof(pcie_device_mappings_enable));
+	pcie_say = arm64_pcie_say(&r, pcie_machine.nclaims != 0,
+	    pcie_machine.cannot_tell != NULL);
+}
+
+/* The lines of the boot, once the console speaks. */
+static void
+pcie_device_mappings_say(void *arg __unused)
+{
+
+	if (pcie_say & ARM64_PCIE_SAY_CANNOT_TELL)
+		printf(ARM64_PCIE_UNKNOWN_FMT, pcie_machine.cannot_tell);
+	if (pcie_say & ARM64_PCIE_SAY_UNKNOWN_VALUE)
+		printf(ARM64_PCIE_ENABLE_TUNABLE "=\"%s\" is not one of "
+		    "\"%s\": it is taken for " ARM64_PCIE_ENABLE_WORD_AUTO "\n",
+		    pcie_bad_word, ARM64_PCIE_ENABLE_VALUES);
+	if (pcie_say & ARM64_PCIE_SAY_REFUSED)
+		printf(ARM64_PCIE_REFUSED_FMT, pcie_machine.first_claim);
+	if (pcie_say & ARM64_PCIE_SAY_FORCED_ON)
+		printf("Device mappings of PCIe windows: forced on by "
+		    ARM64_PCIE_ENABLE_TUNABLE "\n");
+	if (pcie_say & ARM64_PCIE_SAY_PLATFORM_ON)
+		printf("%s: PCIe windows are Device mappings, kernel alignment "
+		    "faults on write-combining windows are emulated "
+		    "(%u platform(s) claim this machine)\n",
+		    pcie_machine.first_claim, pcie_machine.nclaims);
+}
+SYSINIT(pcie_device_mappings_say, SI_SUB_TUNABLES, SI_ORDER_ANY,
+    pcie_device_mappings_say, NULL);

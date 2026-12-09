@@ -64,7 +64,8 @@ beta_claims(const struct arm64_pcie_bridge_id *id)
 static const struct arm64_pcie_platform alpha_platform = {
 	.name = "alpha",
 	.claims_bridge = alpha_claims,
-	.props = { .ecam_read = PCIE_ECAM_MODE_ALIGNED_DWORD },
+	.props = { .ecam_read = PCIE_ECAM_MODE_ALIGNED_DWORD,
+	    .windows = ARM64_PCIE_WINDOWS_DEVICE },
 };
 ARM64_PCIE_PLATFORM(alpha_platform);
 
@@ -72,14 +73,16 @@ ARM64_PCIE_PLATFORM(alpha_platform);
 static const struct arm64_pcie_platform gamma_platform = {
 	.name = "gamma",
 	.claims_bridge = alpha_claims,
-	.props = { .ecam_read = PCIE_ECAM_MODE_AS_ASKED },
+	.props = { .ecam_read = PCIE_ECAM_MODE_AS_ASKED,
+	    .windows = ARM64_PCIE_WINDOWS_AS_ASKED },
 };
 ARM64_PCIE_PLATFORM(gamma_platform);
 
 static const struct arm64_pcie_platform beta_platform = {
 	.name = "beta",
 	.claims_bridge = beta_claims,
-	.props = { .ecam_read = PCIE_ECAM_MODE_ALIGNED_DWORD },
+	.props = { .ecam_read = PCIE_ECAM_MODE_ALIGNED_DWORD,
+	    .windows = ARM64_PCIE_WINDOWS_AS_ASKED },
 };
 ARM64_PCIE_PLATFORM(beta_platform);
 
@@ -109,6 +112,7 @@ ATF_TC_BODY(unclaimed_bridge_reads_as_asked, tc)
 	struct arm64_pcie_bridge_resolved r = arm64_pcie_bridge_resolve(&id);
 
 	ATF_CHECK_EQ(r.props.ecam_read, PCIE_ECAM_MODE_AS_ASKED);
+	ATF_CHECK_EQ(r.props.windows, ARM64_PCIE_WINDOWS_AS_ASKED);
 	ATF_CHECK_EQ(r.nclaims, 0);
 	ATF_CHECK(r.first_claim == NULL);
 }
@@ -144,12 +148,17 @@ ATF_TC_BODY(every_bridge_of_a_claimed_table_gets_the_property, tc)
 			ATF_CHECK_EQ_MSG(r.props.ecam_read,
 			    PCIE_ECAM_MODE_ALIGNED_DWORD, "segment %u",
 			    spans[s].segment);
+			ATF_CHECK_EQ_MSG(r.props.windows,
+			    ARM64_PCIE_WINDOWS_DEVICE, "segment %u",
+			    spans[s].segment);
 			id = bridge(OTHER_OEM_ID, OTHER_TABLE_ID,
 			    spans[s].segment, spans[s].first, spans[s].last);
 			r = arm64_pcie_bridge_resolve(&id);
 			ATF_CHECK_EQ_MSG(r.props.ecam_read,
 			    PCIE_ECAM_MODE_AS_ASKED, "segment %u",
 			    spans[s].segment);
+			ATF_CHECK_EQ(r.props.windows,
+			    ARM64_PCIE_WINDOWS_AS_ASKED);
 			ATF_CHECK_EQ(r.nclaims, 0);
 		}
 }
@@ -169,6 +178,9 @@ ATF_TC_BODY(a_platform_can_claim_by_segment, tc)
 			ATF_CHECK_EQ(r.props.ecam_read,
 			    PCIE_ECAM_MODE_ALIGNED_DWORD);
 			ATF_CHECK_STREQ(r.first_claim, "beta");
+			/* It reads as it needs and maps its windows as asked. */
+			ATF_CHECK_EQ(r.props.windows,
+			    ARM64_PCIE_WINDOWS_AS_ASKED);
 			ATF_CHECK_EQ(r.nclaims, 1);
 		} else {
 			ATF_CHECK_EQ(r.props.ecam_read,
@@ -191,6 +203,8 @@ ATF_TC_BODY(platforms_that_disagree_get_the_aligned_read, tc)
 
 	ATF_CHECK_EQ(r.nclaims, 2);
 	ATF_CHECK_EQ(r.props.ecam_read, PCIE_ECAM_MODE_ALIGNED_DWORD);
+	/* The Device windows of one win over the windows as asked of the other. */
+	ATF_CHECK_EQ(r.props.windows, ARM64_PCIE_WINDOWS_DEVICE);
 	ATF_CHECK(strcmp(r.first_claim, "alpha") == 0 ||
 	    strcmp(r.first_claim, "gamma") == 0);
 }

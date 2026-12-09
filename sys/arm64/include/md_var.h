@@ -75,10 +75,20 @@ int	swapueword32(volatile uint32_t *base, uint32_t *val);
 
 #ifdef _KERNEL
 struct trapframe;
-/* Emulate a misaligned access to Device memory; 1 if it was done. */
+/* Emulate a misaligned access to a bulk window; 1 if it was done. */
 int	arm64_kern_align_fixup(struct trapframe *frame, uint64_t far);
 /* Are the Device mappings of PCIe windows in effect? */
 int	arm64_pcie_device_mappings_active(void);
+/*
+ * The attribute of a mapping of the kernel's, of a range, asked for with
+ * "attr"; see pcie_device_mappings(4).
+ */
+vm_memattr_t arm64_pcie_memattr(vm_paddr_t pa, vm_size_t size,
+    vm_memattr_t attr);
+/* The same for a page of a window that a pager or a program maps. */
+vm_memattr_t arm64_pcie_page_memattr(vm_paddr_t pa, vm_memattr_t attr);
+/* Decide it all, once, before the first mapping of a window is made. */
+void	arm64_pcie_device_mappings_init(void);
 #endif
 
 #endif /* !_MACHINE_MD_VAR_H_ */
