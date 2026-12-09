@@ -1,0 +1,259 @@
+/*-
+ * SPDX-License-Identifier: BSD-2-Clause
+ *
+ * Copyright (c) 2026 REVYTECH, Inc.
+ * Copyright (c) 2026 Mark LaPointe
+ */
+
+/*
+ * The module: it does nothing at load but make the sysctl tree debug.pciebench.
+ * The inputs are set through the tree and a write of 1 to debug.pciebench.run
+ * starts a measurement.  See pciebench(8).
+ */
+
+#include <sys/param.h>
+#include <sys/systm.h>
+#include <sys/kernel.h>
+#include <sys/lock.h>
+#include <sys/malloc.h>
+#include <sys/module.h>
+#include <sys/sx.h>
+#include <sys/sysctl.h>
+
+#include <dev/pci/pcireg.h>
+
+#include "pciebench_kmod.h"
+
+MALLOC_DEFINE(M_PCIEBENCH, "pciebench", "pciebench probe buffers");
+
+struct pb_state pb = {
+	.bar = PCIR_BAR(0),
+	.span = PB_SPAN_DEFAULT,
+	.map_loops = PB_MAP_LOOPS_DEFAULT,
+	.status = "idle",
+	.rule = PB_RULE_ABSENT,
+};
+
+static struct sx pb_lock;
+static struct sysctl_ctx_list pb_ctx;
+static struct sysctl_oid *pb_root;
+
+static int
+pb_sysctl_run(SYSCTL_HANDLER_ARGS)
+{
+	int v = 0, error;
+
+	error = sysctl_handle_int(oidp, &v, 0, req);
+	if (error != 0 || req->newptr == NULL)
+		return (error);
+	if (v != 1)
+		return (EINVAL);
+	sx_xlock(&pb_lock);
+	error = pb_run();
+	sx_xunlock(&pb_lock);
+	return (error);
+}
+
+/*
+ * The device and the BAR are read by a run with the lock held, so they are
+ * written with it held too: a run never sees one change under it.
+ */
+static int
+pb_sysctl_device(SYSCTL_HANDLER_ARGS)
+{
+	char v[PB_SEL_MAX];
+	int error;
+
+	sx_xlock(&pb_lock);
+	strlcpy(v, pb.device, sizeof(v));
+	error = sysctl_handle_string(oidp, v, sizeof(v), req);
+	if (error == 0 && req->newptr != NULL)
+		strlcpy(pb.device, v, sizeof(pb.device));
+	sx_xunlock(&pb_lock);
+	return (error);
+}
+
+static int
+pb_sysctl_bar(SYSCTL_HANDLER_ARGS)
+{
+	int v, error;
+
+	sx_xlock(&pb_lock);
+	v = pb.bar;
+	error = sysctl_handle_int(oidp, &v, 0, req);
+	if (error == 0 && req->newptr != NULL)
+		pb.bar = v;
+	sx_xunlock(&pb_lock);
+	return (error);
+}
+
+/* An input that is a count, bounded. */
+static int
+pb_sysctl_bounded(SYSCTL_HANDLER_ARGS)
+{
+	u_int v = *(u_int *)arg1;
+	int error;
+
+	error = sysctl_handle_int(oidp, &v, 0, req);
+	if (error != 0 || req->newptr == NULL)
+		return (error);
+	if (v > (u_int)arg2)
+		return (EINVAL);
+	sx_xlock(&pb_lock);
+	*(u_int *)arg1 = v;
+	sx_xunlock(&pb_lock);
+	return (0);
+}
+
+/* The results that are 64-bit counts: a name, where it lives, what it is. */
+static const struct {
+	const char	*name;
+	uint64_t	*value;
+	const char	*descr;
+} pb_u64_results[] = {
+	{ "bar_length", &pb.bar_length,
+	    "Length of the BAR of the last run, bytes" },
+	{ "wc_stream_kibps", &pb.wc_stream_kibps,
+	    "Aligned 8-byte loads, write-combining, KiB/s" },
+	{ "uc_stream_kibps", &pb.uc_stream_kibps,
+	    "Aligned 8-byte loads, uncacheable, KiB/s" },
+	{ "wc_memcpy_kibps", &pb.wc_memcpy_kibps,
+	    "memcpy out of the mapping, write-combining, KiB/s" },
+	{ "uc_memcpy_kibps", &pb.uc_memcpy_kibps,
+	    "memcpy out of the mapping, uncacheable, KiB/s" },
+	{ "ram_memcpy_kibps", &pb.ram_memcpy_kibps,
+	    "memcpy between buffers of RAM, KiB/s (control)" },
+	{ "wc_unaligned_ps", &pb.wc_unaligned_ps,
+	    "Unaligned 8-byte load, write-combining mapping, ps; 0 if not run" },
+	{ "wc_unaligned_fixups", &pb.wc_unaligned_fixups,
+	    "Emulated accesses during the unaligned loop (pcie_device_mappings)" },
+	{ "wc_map_ps", &pb.wc_map_ps,
+	    "pmap_mapdev_attr and pmap_unmapdev, write-combining, ps per pair" },
+	{ "uc_map_ps", &pb.uc_map_ps,
+	    "pmap_mapdev_attr and pmap_unmapdev, uncacheable, ps per pair" },
+};
+
+static void
+pb_add_results(struct sysctl_oid_list *l)
+{
+
+	SYSCTL_ADD_STRING(&pb_ctx, l, OID_AUTO, "status", CTLFLAG_RD,
+	    pb.status, sizeof(pb.status), "ok, or why the last run refused");
+	SYSCTL_ADD_UINT(&pb_ctx, l, OID_AUTO, "rule", CTLFLAG_RD, &pb.rule, 0,
+	    "Device mappings of PCIe windows at the last run: 0 absent, 1 off, 2 on");
+	SYSCTL_ADD_UINT(&pb_ctx, l, OID_AUTO, "runs", CTLFLAG_RD,
+	    &pb.runs_done, 0, "Runs that finished");
+	for (size_t i = 0; i < nitems(pb_u64_results); i++)
+		SYSCTL_ADD_U64(&pb_ctx, l, OID_AUTO, pb_u64_results[i].name,
+		    CTLFLAG_RD, pb_u64_results[i].value, 0,
+		    pb_u64_results[i].descr);
+}
+
+static void
+pb_add_inputs(struct sysctl_oid_list *l)
+{
+
+	SYSCTL_ADD_PROC(&pb_ctx, l, OID_AUTO, "device",
+	    CTLTYPE_STRING | CTLFLAG_RW | CTLFLAG_MPSAFE, pb.device,
+	    sizeof(pb.device), pb_sysctl_device, "A",
+	    "The display device, domain:bus:slot:function in decimal");
+	SYSCTL_ADD_PROC(&pb_ctx, l, OID_AUTO, "bar",
+	    CTLTYPE_INT | CTLFLAG_RW | CTLFLAG_MPSAFE, &pb.bar, 0,
+	    pb_sysctl_bar, "I",
+	    "The BAR register (16, 20, ... 36), a prefetchable memory BAR");
+	SYSCTL_ADD_PROC(&pb_ctx, l, OID_AUTO, "span",
+	    CTLTYPE_UINT | CTLFLAG_RW | CTLFLAG_MPSAFE, &pb.span,
+	    PB_SPAN_MAX, pb_sysctl_bounded, "IU",
+	    "Bytes of the BAR that one run reads, at most 64 MiB");
+	SYSCTL_ADD_PROC(&pb_ctx, l, OID_AUTO, "unaligned_loads",
+	    CTLTYPE_UINT | CTLFLAG_RW | CTLFLAG_MPSAFE, &pb.unaligned_loads,
+	    PB_LOADS_MAX, pb_sysctl_bounded, "IU",
+	    "Unaligned loads on the write-combining mapping; 0 leaves them out");
+	SYSCTL_ADD_PROC(&pb_ctx, l, OID_AUTO, "map_loops",
+	    CTLTYPE_UINT | CTLFLAG_RW | CTLFLAG_MPSAFE, &pb.map_loops,
+	    PB_MAP_LOOPS_MAX, pb_sysctl_bounded, "IU",
+	    "Map and unmap pairs that time the cost of the mapping; 0 leaves it out");
+	SYSCTL_ADD_PROC(&pb_ctx, l, OID_AUTO, "run",
+	    CTLTYPE_INT | CTLFLAG_RW | CTLFLAG_MPSAFE, NULL, 0, pb_sysctl_run,
+	    "I", "Write 1 to run one measurement of the BAR named above");
+}
+
+static void
+pb_add_version(struct sysctl_oid_list *l)
+{
+
+	SYSCTL_ADD_CONST_STRING(&pb_ctx, l, OID_AUTO, "version", CTLFLAG_RD,
+	    PB_VERSION, "Version of the module");
+	SYSCTL_ADD_UINT(&pb_ctx, l, OID_AUTO, "version_major", CTLFLAG_RD,
+	    NULL, PB_VERSION_MAJOR, "Major part of the version");
+	SYSCTL_ADD_UINT(&pb_ctx, l, OID_AUTO, "version_minor", CTLFLAG_RD,
+	    NULL, PB_VERSION_MINOR, "Minor part of the version");
+	SYSCTL_ADD_UINT(&pb_ctx, l, OID_AUTO, "version_patch", CTLFLAG_RD,
+	    NULL, PB_VERSION_PATCH, "Patch part of the version");
+	SYSCTL_ADD_CONST_STRING(&pb_ctx, l, OID_AUTO, "version_suffix",
+	    CTLFLAG_RD, "", "Suffix of the version, empty for a release");
+	SYSCTL_ADD_UINT(&pb_ctx, l, OID_AUTO, "version_available",
+	    CTLFLAG_RD, NULL, 1, "1 when the version is a number scheme");
+}
+
+static int
+pb_load(void)
+{
+	struct sysctl_oid_list *l;
+
+	sx_init(&pb_lock, "pciebench");
+	sysctl_ctx_init(&pb_ctx);
+	pb_root = SYSCTL_ADD_NODE(&pb_ctx, SYSCTL_STATIC_CHILDREN(_debug),
+	    OID_AUTO, "pciebench", CTLFLAG_RD | CTLFLAG_MPSAFE, NULL,
+	    "Read-only probe of a BAR of a display device; see pciebench(8)");
+	if (pb_root == NULL) {
+		sysctl_ctx_free(&pb_ctx);
+		sx_destroy(&pb_lock);
+		return (ENOMEM);
+	}
+	l = SYSCTL_CHILDREN(pb_root);
+	pb_add_version(l);
+	pb_add_inputs(l);
+	pb_add_results(l);
+	return (0);
+}
+
+static int
+pb_unload(void)
+{
+	int error;
+
+	if (!sx_try_xlock(&pb_lock))
+		return (EBUSY);
+	error = sysctl_ctx_free(&pb_ctx);
+	if (error != 0) {
+		sx_xunlock(&pb_lock);
+		return (error);
+	}
+	sx_xunlock(&pb_lock);
+	sx_destroy(&pb_lock);
+	return (0);
+}
+
+static int
+pb_modevent(module_t mod __unused, int what, void *arg __unused)
+{
+
+	switch (what) {
+	case MOD_LOAD:
+		return (pb_load());
+	case MOD_UNLOAD:
+		return (pb_unload());
+	default:
+		return (EOPNOTSUPP);
+	}
+}
+
+static moduledata_t pb_mod = {
+	"pciebench_kmod",
+	pb_modevent,
+	NULL
+};
+DECLARE_MODULE(pciebench_kmod, pb_mod, SI_SUB_KLD, SI_ORDER_ANY);
+MODULE_VERSION(pciebench_kmod, 1);
+MODULE_DEPEND(pciebench_kmod, pci, 1, 1, 1);

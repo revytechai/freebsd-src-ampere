@@ -1,0 +1,504 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "pciebench.result/1.0.0",
+  "title": "pciebench.result 1.0.0",
+  "description": "The result of a pciebench run.  Additive changes bump the minor version; any other change is a new major version.",
+  "type": "object",
+  "additionalProperties": false,
+  "required": [
+    "schema",
+    "tool",
+    "host",
+    "started",
+    "runs",
+    "options",
+    "devices",
+    "measures",
+    "mappings",
+    "sysctls"
+  ],
+  "properties": {
+    "schema": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "name",
+        "version"
+      ],
+      "properties": {
+        "name": {
+          "const": "pciebench.result"
+        },
+        "version": {
+          "$ref": "#/$defs/version"
+        }
+      }
+    },
+    "tool": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "name",
+        "version"
+      ],
+      "properties": {
+        "name": {
+          "const": "pciebench"
+        },
+        "version": {
+          "$ref": "#/$defs/version"
+        }
+      }
+    },
+    "host": {
+      "$ref": "#/$defs/host"
+    },
+    "started": {
+      "type": "string"
+    },
+    "runs": {
+      "type": "integer",
+      "minimum": 1
+    },
+    "options": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "bar_span_bytes",
+        "random_loads",
+        "cfg_passes",
+        "ram_bytes",
+        "ram_copies",
+        "exec_count"
+      ],
+      "properties": {
+        "bar_span_bytes": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "random_loads": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "cfg_passes": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "ram_bytes": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "ram_copies": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "exec_count": {
+          "type": "integer",
+          "minimum": 0
+        }
+      }
+    },
+    "devices": {
+      "type": "array",
+      "items": {
+        "$ref": "#/$defs/device"
+      }
+    },
+    "measures": {
+      "type": "array",
+      "items": {
+        "$ref": "#/$defs/measure"
+      }
+    },
+    "mappings": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "device",
+          "reg",
+          "asked",
+          "asked_value",
+          "granted",
+          "granted_value"
+        ],
+        "properties": {
+          "device": {
+            "$ref": "#/$defs/selector"
+          },
+          "reg": {
+            "type": "integer",
+            "minimum": 0
+          },
+          "asked": {
+            "type": "string"
+          },
+          "asked_value": {
+            "type": "integer",
+            "minimum": 0
+          },
+          "granted": {
+            "type": "string"
+          },
+          "granted_value": {
+            "type": "integer",
+            "minimum": 0
+          }
+        }
+      }
+    },
+    "sysctls": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "name",
+          "kind",
+          "available",
+          "values"
+        ],
+        "properties": {
+          "name": {
+            "type": "string"
+          },
+          "kind": {
+            "enum": [
+              "u64",
+              "bool",
+              "string"
+            ]
+          },
+          "available": {
+            "type": "boolean"
+          },
+          "values": {
+            "type": "array",
+            "items": {
+              "type": [
+                "integer",
+                "boolean",
+                "string"
+              ]
+            }
+          }
+        }
+      }
+    }
+  },
+  "$defs": {
+    "version": {
+      "oneOf": [
+        {
+          "type": "object",
+          "additionalProperties": false,
+          "required": [
+            "string",
+            "major",
+            "minor",
+            "patch"
+          ],
+          "properties": {
+            "string": {
+              "type": "string"
+            },
+            "major": {
+              "type": "integer",
+              "minimum": 0
+            },
+            "minor": {
+              "type": "integer",
+              "minimum": 0
+            },
+            "patch": {
+              "type": "integer",
+              "minimum": 0
+            },
+            "suffix": {
+              "type": "string"
+            }
+          }
+        },
+        {
+          "type": "object",
+          "additionalProperties": false,
+          "required": [
+            "string",
+            "available",
+            "reason"
+          ],
+          "properties": {
+            "string": {
+              "type": "string"
+            },
+            "available": {
+              "const": false
+            },
+            "reason": {
+              "type": "string"
+            }
+          }
+        }
+      ]
+    },
+    "selector": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "domain",
+        "bus",
+        "slot",
+        "function"
+      ],
+      "properties": {
+        "domain": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "bus": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "slot": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "function": {
+          "type": "integer",
+          "minimum": 0
+        }
+      }
+    },
+    "bar": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "reg",
+        "prefetchable",
+        "is64",
+        "enabled",
+        "length"
+      ],
+      "properties": {
+        "reg": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "prefetchable": {
+          "type": "boolean"
+        },
+        "is64": {
+          "type": "boolean"
+        },
+        "enabled": {
+          "type": "boolean"
+        },
+        "length": {
+          "type": "integer",
+          "minimum": 0
+        }
+      }
+    },
+    "device": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "selector",
+        "vendor",
+        "device",
+        "class",
+        "subclass",
+        "display",
+        "bars"
+      ],
+      "properties": {
+        "selector": {
+          "$ref": "#/$defs/selector"
+        },
+        "vendor": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "device": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "class": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "subclass": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "display": {
+          "type": "boolean"
+        },
+        "bars": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/bar"
+          }
+        }
+      }
+    },
+    "host": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "hostname",
+        "machine",
+        "os_release",
+        "kernel_ident",
+        "kernel_version",
+        "ncpu"
+      ],
+      "properties": {
+        "hostname": {
+          "type": "string"
+        },
+        "machine": {
+          "type": "string"
+        },
+        "os_release": {
+          "type": "string"
+        },
+        "kernel_ident": {
+          "type": "string"
+        },
+        "kernel_version": {
+          "type": "string"
+        },
+        "ncpu": {
+          "type": "integer",
+          "minimum": 0
+        }
+      }
+    },
+    "measure": {
+      "oneOf": [
+        {
+          "type": "object",
+          "additionalProperties": false,
+          "required": [
+            "id",
+            "title",
+            "role",
+            "available",
+            "unit",
+            "direction",
+            "median",
+            "min",
+            "max",
+            "spread",
+            "values"
+          ],
+          "properties": {
+            "id": {
+              "type": "string"
+            },
+            "title": {
+              "type": "string"
+            },
+            "role": {
+              "enum": [
+                "probe",
+                "control"
+              ]
+            },
+            "available": {
+              "const": true
+            },
+            "unit": {
+              "type": "string"
+            },
+            "direction": {
+              "enum": [
+                "higher_is_better",
+                "lower_is_better"
+              ]
+            },
+            "median": {
+              "type": [
+                "number",
+                "null"
+              ]
+            },
+            "min": {
+              "type": [
+                "number",
+                "null"
+              ]
+            },
+            "max": {
+              "type": [
+                "number",
+                "null"
+              ]
+            },
+            "spread": {
+              "type": [
+                "number",
+                "null"
+              ]
+            },
+            "values": {
+              "type": "array",
+              "items": {
+                "type": [
+                  "number",
+                  "null"
+                ]
+              },
+              "minItems": 1
+            }
+          }
+        },
+        {
+          "type": "object",
+          "additionalProperties": false,
+          "required": [
+            "id",
+            "title",
+            "role",
+            "available",
+            "reason_code",
+            "reason"
+          ],
+          "properties": {
+            "id": {
+              "type": "string"
+            },
+            "title": {
+              "type": "string"
+            },
+            "role": {
+              "enum": [
+                "probe",
+                "control"
+              ]
+            },
+            "available": {
+              "const": false
+            },
+            "reason_code": {
+              "enum": [
+                "none",
+                "no device",
+                "map refused",
+                "not readable",
+                "too small",
+                "skipped",
+                "error"
+              ]
+            },
+            "reason": {
+              "type": "string"
+            }
+          }
+        }
+      ]
+    }
+  }
+}

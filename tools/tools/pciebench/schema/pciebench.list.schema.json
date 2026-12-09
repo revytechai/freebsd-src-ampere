@@ -1,0 +1,251 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "pciebench.list/1.0.0",
+  "title": "pciebench.list 1.0.0",
+  "description": "The devices that pciebench --list --json prints.  Additive changes bump the minor version; any other change is a new major version.",
+  "type": "object",
+  "additionalProperties": false,
+  "required": [
+    "schema",
+    "tool",
+    "host",
+    "started",
+    "devices"
+  ],
+  "properties": {
+    "schema": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "name",
+        "version"
+      ],
+      "properties": {
+        "name": {
+          "const": "pciebench.list"
+        },
+        "version": {
+          "$ref": "#/$defs/version"
+        }
+      }
+    },
+    "tool": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "name",
+        "version"
+      ],
+      "properties": {
+        "name": {
+          "const": "pciebench"
+        },
+        "version": {
+          "$ref": "#/$defs/version"
+        }
+      }
+    },
+    "host": {
+      "$ref": "#/$defs/host"
+    },
+    "started": {
+      "type": "string"
+    },
+    "devices": {
+      "type": "array",
+      "items": {
+        "$ref": "#/$defs/device"
+      }
+    }
+  },
+  "$defs": {
+    "version": {
+      "oneOf": [
+        {
+          "type": "object",
+          "additionalProperties": false,
+          "required": [
+            "string",
+            "major",
+            "minor",
+            "patch"
+          ],
+          "properties": {
+            "string": {
+              "type": "string"
+            },
+            "major": {
+              "type": "integer",
+              "minimum": 0
+            },
+            "minor": {
+              "type": "integer",
+              "minimum": 0
+            },
+            "patch": {
+              "type": "integer",
+              "minimum": 0
+            },
+            "suffix": {
+              "type": "string"
+            }
+          }
+        },
+        {
+          "type": "object",
+          "additionalProperties": false,
+          "required": [
+            "string",
+            "available",
+            "reason"
+          ],
+          "properties": {
+            "string": {
+              "type": "string"
+            },
+            "available": {
+              "const": false
+            },
+            "reason": {
+              "type": "string"
+            }
+          }
+        }
+      ]
+    },
+    "selector": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "domain",
+        "bus",
+        "slot",
+        "function"
+      ],
+      "properties": {
+        "domain": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "bus": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "slot": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "function": {
+          "type": "integer",
+          "minimum": 0
+        }
+      }
+    },
+    "bar": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "reg",
+        "prefetchable",
+        "is64",
+        "enabled",
+        "length"
+      ],
+      "properties": {
+        "reg": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "prefetchable": {
+          "type": "boolean"
+        },
+        "is64": {
+          "type": "boolean"
+        },
+        "enabled": {
+          "type": "boolean"
+        },
+        "length": {
+          "type": "integer",
+          "minimum": 0
+        }
+      }
+    },
+    "device": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "selector",
+        "vendor",
+        "device",
+        "class",
+        "subclass",
+        "display",
+        "bars"
+      ],
+      "properties": {
+        "selector": {
+          "$ref": "#/$defs/selector"
+        },
+        "vendor": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "device": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "class": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "subclass": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "display": {
+          "type": "boolean"
+        },
+        "bars": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/bar"
+          }
+        }
+      }
+    },
+    "host": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "hostname",
+        "machine",
+        "os_release",
+        "kernel_ident",
+        "kernel_version",
+        "ncpu"
+      ],
+      "properties": {
+        "hostname": {
+          "type": "string"
+        },
+        "machine": {
+          "type": "string"
+        },
+        "os_release": {
+          "type": "string"
+        },
+        "kernel_ident": {
+          "type": "string"
+        },
+        "kernel_version": {
+          "type": "string"
+        },
+        "ncpu": {
+          "type": "integer",
+          "minimum": 0
+        }
+      }
+    }
+  }
+}

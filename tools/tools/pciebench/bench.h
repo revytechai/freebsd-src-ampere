@@ -1,0 +1,127 @@
+/*-
+ * SPDX-License-Identifier: BSD-2-Clause
+ *
+ * Copyright (c) 2026 REVYTECH, Inc.
+ * Copyright (c) 2026 Mark LaPointe
+ */
+
+/*
+ * The model every presentation reads: the measures with one value per run,
+ * the mappings that the kernel granted, the sysctls seen after each run.  The
+ * text report and the JSON are both written from it.
+ */
+
+#ifndef _PCIEBENCH_BENCH_H_
+#define	_PCIEBENCH_BENCH_H_
+
+#include <stdbool.h>
+#include <stddef.h>
+#include <stdint.h>
+
+#include "devlist.h"
+
+/* The most runs one invocation takes. */
+#define	RUNS_MAX		64
+#define	MEASURE_ID_MAX		96
+#define	MEASURE_TITLE_MAX	128
+#define	MEASURE_UNIT_MAX	16
+#define	REASON_MAX		160
+#define	SYSCTL_NAME_MAX		96
+#define	SYSCTL_TEXT_MAX		64
+
+/* What a measure is for: the thing under test, or a control that must hold. */
+enum measure_role {
+	ROLE_PROBE,
+	ROLE_CONTROL,
+};
+
+/* Which way is better, so that a comparison can say worse or better. */
+enum measure_direction {
+	DIR_HIGHER_IS_BETTER,
+	DIR_LOWER_IS_BETTER,
+};
+
+/* Why a measure has no value: a code for a program, a sentence for a person. */
+enum unavailable_code {
+	UNAVAILABLE_NONE = 0,
+	UNAVAILABLE_NO_DEVICE,		/* nothing of this kind on the machine */
+	UNAVAILABLE_MAP_REFUSED,	/* the kernel refused the mapping */
+	UNAVAILABLE_NOT_READABLE,	/* the device is not in a state to read */
+	UNAVAILABLE_TOO_SMALL,		/* the BAR is smaller than the span */
+	UNAVAILABLE_SKIPPED,		/* switched off by an option */
+	UNAVAILABLE_ERROR,		/* a call failed */
+};
+
+struct measure {
+	char			id[MEASURE_ID_MAX];
+	char			title[MEASURE_TITLE_MAX];
+	char			unit[MEASURE_UNIT_MAX];
+	enum measure_role	role;
+	enum measure_direction	direction;
+	double			values[RUNS_MAX];
+	size_t			nvalues;
+	enum unavailable_code	unavailable;
+	char			reason[REASON_MAX];
+};
+
+/* What the kernel granted for a mapping that was asked for as an attribute. */
+struct mapping {
+	struct pcisel	sel;
+	int		reg;
+	char		asked[MEASURE_UNIT_MAX];
+	int		asked_value;
+	int		granted_value;
+	char		granted[MEASURE_TITLE_MAX];
+};
+
+enum sysctl_kind {
+	SYSCTL_KIND_U64,
+	SYSCTL_KIND_BOOL,
+	SYSCTL_KIND_STRING,
+};
+
+/* A sysctl read after each run; a run it could not be read in is not there. */
+struct sysctl_obs {
+	char			name[SYSCTL_NAME_MAX];
+	enum sysctl_kind	kind;
+	bool			available;
+	size_t			nvalues;
+	uint64_t		num[RUNS_MAX];	/* u64 and bool */
+	char			text[RUNS_MAX][SYSCTL_TEXT_MAX];
+};
+
+struct bench {
+	struct measure	*m;
+	size_t		nm;
+	size_t		cap;
+	struct mapping	*map;
+	size_t		nmap;
+	size_t		mapcap;
+	struct sysctl_obs	*sc;
+	size_t		nsc;
+	size_t		sccap;
+	int		run;	/* the run in progress, counted from 0 */
+	int		runs;
+	struct devlist	devs;
+};
+
+void	bench_init(struct bench *b, int runs);
+void	bench_free(struct bench *b);
+/* Add one value of a measure; the first value creates it. */
+void	bench_add(struct bench *b, const char *id, const char *title,
+	    const char *unit, enum measure_role role,
+	    enum measure_direction direction, double value);
+/* A measure that has no value, and why. */
+void	bench_unavailable(struct bench *b, const char *id, const char *title,
+	    enum unavailable_code code, const char *reason);
+void	bench_add_mapping(struct bench *b, const struct mapping *m);
+struct sysctl_obs	*bench_sysctl(struct bench *b, const char *name,
+	    enum sysctl_kind kind);
+const char	*unavailable_word(enum unavailable_code c);
+const char	*role_word(enum measure_role r);
+const char	*direction_word(enum measure_direction d);
+const char	*sysctl_kind_word(enum sysctl_kind k);
+/* Monotonic time in nanoseconds. */
+uint64_t	now_ns(void);
+
+#endif	/* _PCIEBENCH_BENCH_H_ */

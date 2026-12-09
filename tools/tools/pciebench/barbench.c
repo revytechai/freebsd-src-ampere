@@ -1,0 +1,342 @@
+/*-
+ * SPDX-License-Identifier: BSD-2-Clause
+ *
+ * Copyright (c) 2026 REVYTECH, Inc.
+ * Copyright (c) 2026 Mark LaPointe
+ */
+
+/*
+ * Reads of the prefetchable memory BARs of the display devices through
+ * PCIOCBARMMAP, with the mapping asked as write-combining and as
+ * uncacheable.  Only reads: the mapping is read-only (the write flag of the
+ * request is not set) and the loads are aligned eight-byte loads.
+ */
+
+#include <sys/ioctl.h>
+#include <sys/mman.h>
+#include <sys/types.h>
+#include <sys/pciio.h>
+
+#include <machine/vm.h>
+
+#include <dev/pci/pcireg.h>
+
+#include <errno.h>
+#include <stdio.h>
+#include <string.h>
+
+#include "pciebench.h"
+#include "shared/stream.h"
+
+/*
+ * The attributes that user mappings are asked for are the kernel's own
+ * constants, from <machine/vm.h>; the kernel's write-combining is its
+ * write-through on arm64.  The constant of the Device mapping of a bulk window
+ * is not in every installed header, so it is given here as the kernel has it.
+ */
+#ifndef VM_MEMATTR_WRITE_COMBINING
+#ifdef __aarch64__
+#define	VM_MEMATTR_WRITE_COMBINING	VM_MEMATTR_WRITE_THROUGH
+#else
+#error "pciebench needs VM_MEMATTR_WRITE_COMBINING from <machine/vm.h>"
+#endif
+#endif
+#if defined(__aarch64__) && !defined(VM_MEMATTR_DEVICE_BULK)
+#define	VM_MEMATTR_DEVICE_BULK	6
+#endif
+
+/* The generator of the random offsets (a 64-bit linear congruential one). */
+#define	LCG_MULTIPLIER		6364136223846793005ULL
+#define	LCG_INCREMENT		1442695040888963407ULL
+#define	LCG_SEED		0x9e3779b97f4a7c15ULL
+/* The bits of the generator that are used: the high ones are the better. */
+#define	LCG_SHIFT		17
+/* The depth of the capability walk, so that a loop in the list ends. */
+#define	CAP_WALK_MAX		48
+#define	CAP_PTR_MASK		0xfc
+
+static const struct {
+	enum bar_attr	attr;
+	const char	*tag;		/* in the id of the measure */
+	const char	*asked;		/* as the tool and the mapping say it */
+	int		value;
+} attrs[] = {
+	{ BAR_ATTR_WRITE_COMBINING, "wc", "write-combining",
+	    VM_MEMATTR_WRITE_COMBINING },
+	{ BAR_ATTR_UNCACHEABLE, "uc", "uncacheable", VM_MEMATTR_UNCACHEABLE },
+};
+
+const char *
+memattr_name(int value)
+{
+
+#ifdef __aarch64__
+	switch (value) {
+	case VM_MEMATTR_DEVICE_nGnRnE:
+		return ("device-nGnRnE");
+	case VM_MEMATTR_UNCACHEABLE:
+		return ("uncacheable");
+	case VM_MEMATTR_WRITE_BACK:
+		return ("write-back");
+	case VM_MEMATTR_WRITE_THROUGH:
+		return ("write-through (write-combining)");
+	case VM_MEMATTR_DEVICE_nGnRE:
+		return ("device-nGnRE");
+	case VM_MEMATTR_TAGGED:
+		return ("tagged");
+	case VM_MEMATTR_DEVICE_BULK:
+		return ("device-nGnRE-bulk");
+	default:
+		break;
+	}
+#else
+	if (value == VM_MEMATTR_WRITE_COMBINING)
+		return ("write-combining");
+	if (value == VM_MEMATTR_UNCACHEABLE)
+		return ("uncacheable");
+#endif
+	return ("unknown");
+}
+
+/* A configuration read of a device that is gone or powered off is all ones. */
+#define	CFG_ALL_ONES_16		0xffff
+
+/*
+ * The power state of the device: true when the Power Management capability
+ * says D0, or when the device has none (it is then always on); false when it
+ * says anything else, or when the capability list cannot be read.
+ */
+static bool
+power_is_d0(int fd, const struct pcisel *sel, char *why, size_t len)
+{
+	uint32_t status, ptr, id, next, pmcs;
+
+	if (!pci_cfg_read(fd, sel, PCIR_STATUS, sizeof(uint16_t), &status)) {
+		snprintf(why, len, "the status register cannot be read");
+		return (false);
+	}
+	if ((status & PCIM_STATUS_CAPPRESENT) == 0)
+		return (true);
+	if (!pci_cfg_read(fd, sel, PCIR_CAP_PTR, sizeof(uint8_t), &ptr)) {
+		snprintf(why, len, "the power state is not known");
+		return (false);
+	}
+	for (int hop = 0; hop < CAP_WALK_MAX; hop++) {
+		ptr &= CAP_PTR_MASK;
+		if (ptr == 0)
+			return (true);
+		if (!pci_cfg_read(fd, sel, (int)ptr + PCICAP_ID,
+		    sizeof(uint8_t), &id) || !pci_cfg_read(fd, sel,
+		    (int)ptr + PCICAP_NEXTPTR, sizeof(uint8_t), &next)) {
+			snprintf(why, len, "the power state is not known");
+			return (false);
+		}
+		if (id != PCIY_PMG) {
+			ptr = next;
+			continue;
+		}
+		if (!pci_cfg_read(fd, sel, (int)ptr + PCIR_POWER_STATUS,
+		    sizeof(uint16_t), &pmcs)) {
+			snprintf(why, len, "the power state is not known");
+			return (false);
+		}
+		if ((pmcs & PCIM_PSTAT_DMASK) != PCIM_PSTAT_D0) {
+			snprintf(why, len, "the device is not in power state D0");
+			return (false);
+		}
+		return (true);
+	}
+	snprintf(why, len, "the capability list does not end");
+	return (false);
+}
+
+/*
+ * Is a read of the BAR safe: the device answers (a read of all ones is a
+ * device that is gone or off), memory decoding is on, and it is in D0 (a
+ * device in a lower power state may not answer, and a read that is not
+ * answered is an error on the bus).  Only configuration reads; any doubt is
+ * a no.
+ */
+bool
+bar_readable(int fd, const struct pcisel *sel, char *why, size_t len)
+{
+	uint32_t vendor, cmd;
+
+	if (!pci_cfg_read(fd, sel, PCIR_VENDOR, sizeof(uint16_t), &vendor) ||
+	    vendor == CFG_ALL_ONES_16) {
+		snprintf(why, len, "the device does not answer");
+		return (false);
+	}
+	if (!pci_cfg_read(fd, sel, PCIR_COMMAND, sizeof(uint16_t), &cmd) ||
+	    cmd == CFG_ALL_ONES_16) {
+		snprintf(why, len, "the command register cannot be read");
+		return (false);
+	}
+	if ((cmd & PCIM_CMD_MEMEN) == 0) {
+		snprintf(why, len, "memory decoding is off");
+		return (false);
+	}
+	return (power_is_d0(fd, sel, why, len));
+}
+
+/*
+ * Random loads, each address depending on the value of the load before, so
+ * that the time of one load is its latency and not the rate of a pipeline.
+ * words is a power of two.
+ */
+static uint64_t
+random_read(const volatile uint64_t *p, size_t words, uint64_t loads)
+{
+	uint64_t x = LCG_SEED, v = 0, sum = 0;
+
+	for (uint64_t i = 0; i < loads; i++) {
+		x = x * LCG_MULTIPLIER + LCG_INCREMENT;
+		v = p[((x >> LCG_SHIFT) ^ (v & 1)) & (words - 1)];
+		sum += v;
+	}
+	return (sum);
+}
+
+static void
+ids(char *id_stream, char *id_rand, size_t len, const char *selstr, int reg,
+    const char *tag)
+{
+
+	snprintf(id_stream, len, "bar.pci%s.reg%d.%s.stream_bw", selstr, reg,
+	    tag);
+	snprintf(id_rand, len, "bar.pci%s.reg%d.%s.random_latency", selstr, reg,
+	    tag);
+}
+
+static void
+mark_both(struct bench *b, const char *a, const char *r,
+    enum unavailable_code code, const char *why)
+{
+
+	bench_unavailable(b, a, "BAR streaming read bandwidth", code, why);
+	bench_unavailable(b, r, "BAR random read latency", code, why);
+}
+
+static void
+record_mapping(struct bench *b, const struct pcisel *sel, int reg,
+    const char *asked, int asked_value, int granted)
+{
+	struct mapping m;
+
+	for (size_t i = 0; i < b->nmap; i++)
+		if (sel_equal(&b->map[i].sel, sel) && b->map[i].reg == reg &&
+		    b->map[i].asked_value == asked_value)
+			return;
+	memset(&m, 0, sizeof(m));
+	m.sel = *sel;
+	m.reg = reg;
+	strlcpy(m.asked, asked, sizeof(m.asked));
+	m.asked_value = asked_value;
+	m.granted_value = granted;
+	strlcpy(m.granted, memattr_name(granted), sizeof(m.granted));
+	bench_add_mapping(b, &m);
+}
+
+/* The largest power of two not above x (x is not 0). */
+static uint64_t
+pow2_floor(uint64_t x)
+{
+
+	return (1ULL << (63 - __builtin_clzll(x)));
+}
+
+static void
+one_attr(struct bench *b, int fd, const struct options *o,
+    const struct devinfo *di, const struct bar *bar, size_t ai)
+{
+	struct pci_bar_mmap pbm;
+	char selstr[SEL_TEXT_MAX], id_s[MEASURE_ID_MAX], id_r[MEASURE_ID_MAX];
+	char why[REASON_MAX];
+	uint64_t span, nwin, t0, t1, sink;
+	const volatile uint64_t *p;
+
+	sel_format(&di->sel, selstr, sizeof(selstr));
+	ids(id_s, id_r, sizeof(id_s), selstr, bar->reg, attrs[ai].tag);
+	span = pow2_floor(o->bar_span);
+	if (bar->length < span)
+		span = pow2_floor(bar->length);
+	if (span < STREAM_LOAD_BYTES * STREAM_UNROLL) {
+		mark_both(b, id_s, id_r, UNAVAILABLE_TOO_SMALL,
+		    "the BAR is smaller than one unrolled load");
+		return;
+	}
+	memset(&pbm, 0, sizeof(pbm));
+	pbm.pbm_sel = di->sel;
+	pbm.pbm_reg = bar->reg;
+	pbm.pbm_flags = 0;		/* read-only: no write flag */
+	pbm.pbm_memattr = attrs[ai].value;
+	if (ioctl(fd, PCIOCBARMMAP, &pbm) != 0) {
+		snprintf(why, sizeof(why), "PCIOCBARMMAP: %s", strerror(errno));
+		mark_both(b, id_s, id_r, UNAVAILABLE_MAP_REFUSED, why);
+		return;
+	}
+	record_mapping(b, &di->sel, bar->reg, attrs[ai].asked,
+	    attrs[ai].value, pbm.pbm_memattr);
+	/* Each run reads another window of the BAR, so a cache cannot help. */
+	nwin = bar->length / span;
+	p = (const volatile uint64_t *)(uintptr_t)((uintptr_t)pbm.pbm_map_base +
+	    (uintptr_t)pbm.pbm_bar_off +
+	    (uintptr_t)((uint64_t)(b->run % (int)nwin) * span));
+	t0 = now_ns();
+	sink = stream_sum(p, span / STREAM_LOAD_BYTES);
+	t1 = now_ns();
+	bench_add(b, id_s, "BAR streaming read bandwidth", "MiB/s", ROLE_PROBE,
+	    DIR_HIGHER_IS_BETTER,
+	    ((double)span / BYTES_PER_MIB) / ((double)(t1 - t0) / NS_PER_SEC));
+	t0 = now_ns();
+	sink += random_read(p, span / STREAM_LOAD_BYTES, o->rand_loads);
+	t1 = now_ns();
+	bench_add(b, id_r, "BAR random read latency", "ns", ROLE_PROBE,
+	    DIR_LOWER_IS_BETTER, (double)(t1 - t0) / (double)o->rand_loads);
+	munmap(pbm.pbm_map_base, pbm.pbm_map_length);
+	(void)sink;
+}
+
+void
+bar_run(struct bench *b, int fd, const struct options *o)
+{
+	size_t found = 0;
+
+	if (!o->do_bar) {
+		bench_unavailable(b, "bar.skipped", "BAR reads",
+		    UNAVAILABLE_SKIPPED, "switched off by an option");
+		return;
+	}
+	for (size_t d = 0; d < b->devs.n; d++) {
+		const struct devinfo *di = &b->devs.dev[d];
+		char selstr[SEL_TEXT_MAX], id_s[MEASURE_ID_MAX], id_r[MEASURE_ID_MAX];
+		char why[REASON_MAX];
+		bool readable;
+
+		if (!di->display || (o->have_dev && !sel_equal(&di->sel, &o->dev)))
+			continue;
+		sel_format(&di->sel, selstr, sizeof(selstr));
+		readable = bar_readable(fd, &di->sel, why, sizeof(why));
+		for (size_t i = 0; i < di->nbar; i++) {
+			const struct bar *bar = &di->bar[i];
+
+			if (!bar->prefetchable)
+				continue;
+			found++;
+			for (size_t a = 0; a < BAR_ATTR_COUNT; a++) {
+				if (readable) {
+					one_attr(b, fd, o, di, bar, a);
+					continue;
+				}
+				ids(id_s, id_r, sizeof(id_s), selstr,
+				    bar->reg, attrs[a].tag);
+				mark_both(b, id_s, id_r,
+				    UNAVAILABLE_NOT_READABLE, why);
+			}
+		}
+	}
+	if (found == 0)
+		bench_unavailable(b, "bar.none", "BAR reads",
+		    UNAVAILABLE_NO_DEVICE,
+		    "no display device with a prefetchable memory BAR");
+}

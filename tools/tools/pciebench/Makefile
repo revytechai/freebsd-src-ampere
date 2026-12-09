@@ -1,0 +1,46 @@
+# pciebench: reads of PCIe configuration space and BARs, timed over runs.
+#
+# The tool needs no kernel source: it uses /dev/pci (pci(4)) and the headers
+# of the installed system.  "make test" builds and runs the unit tests of the
+# statistics, the JSON writer, the version parser, the model, the selector
+# parser and the streaming sum, and checks that no source of a device read can write.  The kernel
+# module is in kmod/.
+
+PROG=		pciebench
+.MAIN:		all
+SRCS=		pciebench.c bench.c devlist.c pcicfg.c stats.c jsonw.c version.c \
+		cfgbench.c barbench.c ctlbench.c sysobs.c hostinfo.c \
+		report_text.c report_json.c
+MAN=		pciebench.8
+WARNS?=		6
+CFLAGS+=	-Werror -std=gnu17
+LIBADD+=	m
+
+SCHEMAS=	schema/pciebench.result.schema.json \
+		schema/pciebench.list.schema.json
+TESTDIR=	${.OBJDIR}/tests
+
+# Every test: the source of the test, and the sources of the code it tests.
+TESTS=		stats jsonw version bench devlist stream barsafe text
+TESTSRC_stats=	stats.c
+TESTSRC_jsonw=	jsonw.c
+TESTSRC_version=	version.c jsonw.c
+TESTSRC_bench=	bench.c devlist.c pcicfg.c
+TESTSRC_devlist=	devlist.c pcicfg.c
+TESTSRC_stream=	stats.c
+TESTSRC_text=	report_text.c bench.c devlist.c pcicfg.c stats.c
+TESTSRC_barsafe=	barbench.c bench.c devlist.c stats.c
+
+test: ${PROG}
+	@mkdir -p ${TESTDIR}
+.for t in ${TESTS}
+	@${CC} -Wall -Wextra -Werror -std=gnu17 -I${.CURDIR} -o ${TESTDIR}/${t}_test \
+	    ${.CURDIR}/tests/${t}_test.c \
+	    ${TESTSRC_${t}:S,^,${.CURDIR}/,} -lm
+	@printf "%s: " ${t}
+	@${TESTDIR}/${t}_test
+.endfor
+	@sh ${.CURDIR}/tests/no_write_test.sh ${.CURDIR}
+	@sh ${.CURDIR}/tests/schema_test.sh ${.CURDIR} ${.OBJDIR}
+
+.include <bsd.prog.mk>

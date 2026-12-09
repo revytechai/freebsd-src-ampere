@@ -1,0 +1,281 @@
+.\"-
+.\" SPDX-License-Identifier: BSD-2-Clause
+.\"
+.\" Copyright (c) 2026 REVYTECH, Inc.
+.\" Copyright (c) 2026 Mark LaPointe
+.\"
+.Dd December 9, 2026
+.Dt PCIEBENCH 8
+.Os
+.Sh NAME
+.Nm pciebench
+.Nd time reads of PCI Express configuration space and device memory
+.Sh SYNOPSIS
+.Nm
+.Op Fl -list
+.Op Fl -json
+.Op Fl -runs Ar N
+.Op Fl -device Ar domain:bus:slot:function
+.Op Fl -bar-span Ar MiB
+.Op Fl -random-loads Ar N
+.Op Fl -cfg-passes Ar N
+.Op Fl -ram-mib Ar N
+.Op Fl -ram-copies Ar N
+.Op Fl -exec-count Ar N
+.Op Fl -no-cfg
+.Op Fl -no-bar
+.Op Fl -no-ram
+.Op Fl -no-exec
+.Nm
+.Fl V
+.Sh DESCRIPTION
+The
+.Nm
+utility times what a PCIe device costs to read, so that two kernels can be
+compared on one machine: for example a kernel that gives the memory windows of
+the devices the Device attribute against one that does not.
+That change to the kernel is called pcie_device_mappings here, after its
+sysctl tree
+.Va machdep.pcie_device_mappings
+and its manual page of section 4.
+It reads: the tool never writes to a device, a BAR or a configuration
+register, and a test in its source checks that no source file that touches a
+device can.
+It must be run as root, because
+.Xr pci 4
+refuses configuration reads on a descriptor that was opened read-only.
+.Pp
+A run makes every measure once.
+With
+.Fl -runs
+the run is repeated, and each measure reports the median of its runs and the
+spread, the largest value less the smallest.
+Two medians whose difference is smaller than the spread are not different.
+.Pp
+Every device address comes from the live list that the kernel gives
+.Pq Dv PCIOCGETCONF ;
+none is written down in the tool.
+.Pp
+The options are:
+.Bl -tag -width indent
+.It Fl -list
+List the devices and the memory BARs of the display devices, and map nothing.
+.It Fl -json
+Print one JSON document instead of the table.
+See
+.Sx JSON .
+.It Fl -runs Ar N
+The number of runs, from 1 to 64.
+The default is 5.
+.It Fl -device Ar domain:bus:slot:function
+Measure only this device, in decimal.
+.It Fl -bar-span Ar MiB
+The bytes of a BAR that one run reads, rounded down to a power of two.
+A BAR smaller than this is read whole.
+Each run reads another window of a large BAR, so that a cache that holds the
+window of the run before does not help.
+The default is 16.
+.It Fl -random-loads Ar N
+The dependent random loads of the latency measure.
+The default is 131072.
+.It Fl -cfg-passes Ar N
+The passes over every register of every device.
+The default is 8.
+.It Fl -ram-mib Ar N
+The size in MiB of each of the two buffers of the RAM control.
+The default is 256.
+.It Fl -ram-copies Ar N
+The copies of the RAM control in a run.
+The default is 4.
+.It Fl -exec-count Ar N
+The fork and exec rounds of the process control in a run.
+The default is 300.
+.It Fl -no-cfg , Fl -no-bar , Fl -no-ram , Fl -no-exec
+Leave a group of measures out.
+It is then listed as not available, with the reason
+.Dq skipped .
+.It Fl V , Fl -version
+Print the version of the tool.
+.El
+.Ss Measures
+.Bl -tag -width indent
+.It Li cfg.read.w1 , cfg.read.w2 , cfg.read.w4
+Configuration reads per second through
+.Dv PCIOCREAD ,
+over registers 0 to 255 of every device, at a width of one, two and four bytes.
+A kernel that reads a narrow register with a read of the dword that holds it
+shows a different rate for the one- and two-byte reads than one that reads the
+register itself.
+.It Li bar.pci Ns Ar D:B:S:F Ns Li .reg Ns Ar R Ns Li .{wc,uc}.stream_bw
+For each prefetchable memory BAR of each display device, aligned eight-byte
+loads in address order over the span, in MiB per second, through a read-only
+.Dv PCIOCBARMMAP
+mapping asked for as write-combining
+.Pq Li wc
+and as uncacheable
+.Pq Li uc .
+The mapping that the kernel grants is reported next to the measure, because a
+kernel may give another attribute than the one that was asked for.
+.It Li bar.pci Ns Ar D:B:S:F Ns Li .reg Ns Ar R Ns Li .{wc,uc}.random_latency
+The same, as random loads each of which depends on the value of the one
+before, in nanoseconds per load.
+.It Li ram.copy
+A control: memcpy between two large buffers, in MiB per second.
+It must not move between kernels.
+.It Li exec.loop
+A control: fork and exec of
+.Pa /usr/bin/true
+to completion, in rounds per second.
+It must not move between kernels.
+.El
+.Pp
+A BAR is read only when the device answers, memory decoding is on and the
+device is in power state D0, all known from configuration reads; any doubt is a
+no (a power state that cannot be read, or a device that reads as all ones, is
+not D0).
+Otherwise the measures of that BAR are not available, with the reason
+.Dq not readable .
+.Pp
+The sysctls of the pcie_device_mappings change,
+.Va machdep.pcie_device_mappings.align_fixups ,
+.Va machdep.pcie_device_mappings.active
+and
+.Va machdep.pcie_device_mappings.enable
+are read after each run, and printed with their values; on a kernel without
+them they are listed as not present.
+.Ss JSON
+.Fl -json
+prints one document.
+Its schema is named in the document
+.Pq Li schema.name Ns = Ns Li pciebench.result ,
+and the document of
+.Fl -list Fl -json
+is
+.Li pciebench.list .
+The schemas are in
+.Pa schema/ ,
+as JSON Schema; the build checks the output of the tool against them.
+Every version, that of the schema and of the tool, is an object:
+.Bd -literal -offset indent
+{"string":"1.0.0","major":1,"minor":0,"patch":0}
+.Ed
+.Pp
+with a
+.Li suffix
+member when the version has one, and
+.Li {"string":"...","available":false,"reason":"..."}
+when the string is not a version.
+Each measure has an
+.Li id ,
+a
+.Li role
+.Pq Li probe No or Li control ,
+and either its
+.Li unit ,
+.Li direction ,
+.Li median ,
+.Li min ,
+.Li max ,
+.Li spread
+and the
+.Li values
+of the runs, or
+.Li available Ns = Ns Li false
+with a
+.Li reason_code
+and a
+.Li reason .
+.Sh KERNEL MODULE
+The directory
+.Pa kmod/
+holds
+.Pa pciebench_kmod.ko ,
+a read-only probe from inside the kernel.
+It is built against the objects of the kernel it is loaded into (see the
+.Pa Makefile
+there), is loaded only when asked for, and does nothing at load but add the
+sysctl tree
+.Va debug.pciebench .
+It refuses a device that is not a display device, a BAR that is not a
+prefetchable memory BAR, a device with memory decoding off or not in power
+state D0, and it never writes to a device: it maps the BAR with
+.Fn pmap_mapdev_attr
+and loads from it.
+.Pp
+The inputs, all read-write:
+.Bl -tag -width indent
+.It Va debug.pciebench.device
+The device, as
+.Ar domain:bus:slot:function
+in decimal.
+.It Va debug.pciebench.bar
+The BAR register: 16, 20, 24, 28, 32 or 36.
+.It Va debug.pciebench.span
+The bytes of the BAR that a run reads, at most 64 MiB.
+.It Va debug.pciebench.unaligned_loads
+The unaligned eight-byte loads on the write-combining mapping; 0, the default,
+leaves them out.
+Where a kernel emulates the alignment faults of the mapping, this is the cost
+of the emulation, and
+.Va wc_unaligned_fixups
+counts the emulated accesses.
+.It Va debug.pciebench.map_loops
+The map and unmap pairs that time the cost of a mapping.
+.It Va debug.pciebench.run
+Writing 1 makes one measurement of the BAR above.
+.El
+.Pp
+The results, read-only: a rate is in KiB per second and a time in picoseconds.
+.Va status
+is
+.Dq ok
+or the reason the run refused;
+.Va rule
+is 0 when the kernel has no
+.Va machdep.pcie_device_mappings ,
+1 when the mappings are off and 2 when they are on;
+.Va wc_stream_kibps , uc_stream_kibps
+are aligned eight-byte loads in order;
+.Va wc_memcpy_kibps , uc_memcpy_kibps
+are
+.Xr memcpy 9
+out of the mapping;
+.Va ram_memcpy_kibps
+is the control, the same copy between buffers of RAM;
+.Va wc_unaligned_ps
+is one unaligned load;
+.Va wc_map_ps , uc_map_ps
+are
+.Fn pmap_mapdev_attr
+and
+.Fn pmap_unmapdev
+for the span, per pair: the cost that the rule adds to a mapping.
+The module version is
+.Va debug.pciebench.version
+with
+.Va version_major ,
+.Va version_minor
+and
+.Va version_patch
+as integers,
+.Va version_suffix
+and
+.Va version_available .
+.Sh EXIT STATUS
+.Ex -std
+The status is 64 for a wrong option and 69 when
+.Pa /dev/pci
+cannot be opened.
+.Sh EXAMPLES
+List the display devices and their BARs, mapping nothing:
+.Pp
+.Dl "pciebench --list"
+.Pp
+Five runs, as JSON, for a comparison:
+.Pp
+.Dl "pciebench --runs 5 --json > result.json"
+.Sh SEE ALSO
+.Xr pci 4 ,
+.Xr pciconf 8
+.Sh AUTHORS
+.An Mark LaPointe

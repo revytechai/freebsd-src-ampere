@@ -1,0 +1,78 @@
+/*-
+ * SPDX-License-Identifier: BSD-2-Clause
+ *
+ * Copyright (c) 2026 REVYTECH, Inc.
+ * Copyright (c) 2026 Mark LaPointe
+ */
+
+/*
+ * The state of the probe: the inputs that the sysctl tree sets and the
+ * results that it reads.  See pciebench(8).
+ */
+
+#ifndef _PCIEBENCH_KMOD_H_
+#define	_PCIEBENCH_KMOD_H_
+
+#include <sys/param.h>
+#include <sys/systm.h>
+#include <sys/malloc.h>
+
+/* The version of the module, as the string and the parts. */
+#define	PB_VERSION		"1.0.0"
+#define	PB_VERSION_MAJOR	1
+#define	PB_VERSION_MINOR	0
+#define	PB_VERSION_PATCH	0
+
+/* The defaults of the inputs. */
+#define	PB_SPAN_DEFAULT		(4U * 1024 * 1024)
+#define	PB_MAP_LOOPS_DEFAULT	2000
+/* The most that an input may ask: a bound on how long a run can block. */
+#define	PB_SPAN_MAX		(64U * 1024 * 1024)
+#define	PB_LOADS_MAX		(1U << 24)
+#define	PB_MAP_LOOPS_MAX	(1U << 20)
+/* The text of a selector and of the status. */
+#define	PB_SEL_MAX		32
+#define	PB_STATUS_MAX		128
+/* The unaligned loop reads at this offset from an aligned address. */
+#define	PB_UNALIGNED_OFFSET	1
+#define	PB_KIB			1024ULL
+#define	PB_PS_PER_NS		1000ULL
+#define	PB_NS_PER_SEC		1000000000ULL
+/* The sysctls of pcie_device_mappings: the count of emulated accesses, and
+ * whether the mappings are on. */
+#define	PB_FIXUPS_SYSCTL	"machdep.pcie_device_mappings.align_fixups"
+#define	PB_ACTIVE_SYSCTL	"machdep.pcie_device_mappings.active"
+
+/* What pcie_device_mappings is doing, as the module saw it at a run. */
+enum pb_rule {
+	PB_RULE_ABSENT,		/* the kernel has no such sysctl */
+	PB_RULE_OFF,
+	PB_RULE_ON,
+};
+
+struct pb_state {
+	/* The inputs. */
+	char		device[PB_SEL_MAX];
+	int		bar;
+	u_int		span;
+	u_int		unaligned_loads;
+	u_int		map_loops;
+	/* The results; a rate is in KiB per second, a time in picoseconds. */
+	char		status[PB_STATUS_MAX];
+	uint64_t	bar_length;
+	u_int		rule;
+	uint64_t	wc_stream_kibps, uc_stream_kibps;
+	uint64_t	wc_memcpy_kibps, uc_memcpy_kibps;
+	uint64_t	wc_unaligned_ps, wc_unaligned_fixups;
+	uint64_t	wc_map_ps, uc_map_ps;
+	uint64_t	ram_memcpy_kibps;
+	u_int		runs_done;
+};
+
+extern struct pb_state pb;
+MALLOC_DECLARE(M_PCIEBENCH);
+
+/* One run, with the lock of the module held; 0 or an errno, status says why. */
+int	pb_run(void);
+
+#endif	/* _PCIEBENCH_KMOD_H_ */

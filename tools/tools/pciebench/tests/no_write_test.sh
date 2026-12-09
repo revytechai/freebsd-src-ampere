@@ -1,0 +1,61 @@
+#!/bin/sh
+# The sources that touch a device must have no way to write to one.
+#
+# The tool: no PCIOCWRITE, no PCIOCBARIO (it can write), no write flag on a BAR
+# mapping, no PROT_WRITE.
+# The kernel module: no write of configuration space, no change of the power
+# state or of decoding, no memset, bzero or bcopy, no atomic that stores; every
+# volatile pointer is "const volatile" (a store through it does not compile);
+# and __DEVOLATILE, which takes the const away, is not used at all (the mapping
+# is a void pointer that only the unmap and the source of a copy see).
+#
+# The check is run against copies of the module with a store put in, and must
+# refuse each.  usage: no_write_test.sh SRCDIR
+src=${1:?usage: no_write_test.sh SRCDIR}
+
+tool_check() {
+	grep -n -E 'PCIOCWRITE|PCIOCBARIO|PCIIO_BAR_MMAP_RW|PROT_WRITE|PCIOCATTACHED' \
+	    "$1/cfgbench.c" "$1/barbench.c" "$1/devlist.c" "$1/pcicfg.c" \
+	    "$1/pciebench.c"
+}
+
+kmod_check() {
+	grep -n -E 'pci_write_config|bus_write_|bus_space_write|pci_set_powerstate|pci_enable_|pci_disable_|pci_release_|memset\(|bzero\(|bcopy\(|memmove\(|atomic_(store|set|clear|add|subtract|swap|cmpset|fcmpset)' \
+	    "$1"/kmod/*.c "$1"/shared/*.h
+	grep -n 'volatile' "$1"/kmod/*.c "$1"/kmod/*.h "$1"/shared/stream.h | \
+	    grep -v 'const volatile' | grep -v '^[^:]*:[0-9]*: *\(/\*\|\*\)'
+	grep -n '__DEVOLATILE' "$1"/kmod/*.c
+}
+
+fail=0
+found=$(tool_check "$src"; kmod_check "$src")
+if [ -n "$found" ]; then
+	echo "no_write: a way to write to a device is in the source:"
+	echo "$found"
+	fail=1
+fi
+
+# The check must refuse each of these.
+tmp=${TMPDIR:-/tmp}/no_write.$$
+mkdir -p "$tmp"
+try() {
+	rm -rf "$tmp/c"
+	mkdir -p "$tmp/c"
+	cp -R "$src/kmod" "$src/shared" "$tmp/c/"
+	cp "$src"/*.c "$tmp/c/"
+	printf '%s\n' "$2" >> "$tmp/c/$1"
+	if [ -z "$(tool_check "$tmp/c"; kmod_check "$tmp/c")" ]; then
+		echo "no_write: the check accepts: $2"
+		fail=1
+	fi
+}
+try cfgbench.c 'int w = PCIOCWRITE;'
+try barbench.c 'int w = PCIIO_BAR_MMAP_RW;'
+try kmod/pciebench_probe.c 'void f(void *va) { memset(__DEVOLATILE(void *, va), 0, 8); }'
+try kmod/pciebench_probe.c 'void f(volatile uint64_t *va) { *va = 0; }'
+try kmod/pciebench_probe.c 'void f(void *va) { bcopy(va, va, 8); }'
+try kmod/pciebench_probe.c 'void f(void *d, void *s) { memcpy(__DEVOLATILE(void *, d), s, 8); }'
+try kmod/pciebench_probe.c 'void f(device_t d) { pci_write_config(d, 4, 0, 2); }'
+rm -rf "$tmp"
+[ $fail -eq 0 ] && echo "no_write: ok"
+exit $fail
