@@ -251,8 +251,8 @@ pci_host_acpi_get_bridge_props(device_t dev,
 	SYSCTL_ADD_CONST_STRING(device_get_sysctl_ctx(dev),
 	    SYSCTL_CHILDREN(device_get_sysctl_tree(dev)), OID_AUTO, "windows",
 	    CTLFLAG_RD, arm64_pcie_windows_word(windows),
-	    "How the memory windows of this host bridge are mapped; the words "
-	    "are in windows_values");
+	    "How memory windows are mapped on this machine (one rule for all host "
+	    "bridges); the words are in windows_values");
 	SYSCTL_ADD_CONST_STRING(device_get_sysctl_ctx(dev),
 	    SYSCTL_CHILDREN(device_get_sysctl_tree(dev)), OID_AUTO,
 	    "windows_values", CTLFLAG_RD, ARM64_PCIE_WINDOWS_VALUES,
@@ -268,8 +268,9 @@ pci_host_acpi_get_bridge_props(device_t dev,
 	    "The words that ecam_read can show");
 	if (bootverbose && r.nclaims != 0)
 		device_printf(dev, "segment %u, buses %u-%u: %u platform(s) "
-		    "claim this host bridge (%s): configuration reads are %s, "
-		    "windows are mapped as %s and declared %s; see "
+		    "claim this host bridge (%s): configuration reads are %s; "
+		    "windows are mapped as %s on this machine, and the "
+		    "platforms ask for %s for this bridge; see "
 		    ARM64_PCIE_PLATFORM_DOC "\n", id.segment, id.bus_start,
 		    id.bus_end, r.nclaims, r.first_claim,
 		    pcie_ecam_mode_word(r.props.ecam_read),

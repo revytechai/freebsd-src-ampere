@@ -299,6 +299,22 @@ ATF_TC_BODY(unreadable_line_names_no_platform, tc)
 	ATF_CHECK(line[strlen(line) - 1] == '\n');
 }
 
+/* A word that is not on the list is told what becomes of it, and the way out. */
+ATF_TC_WITHOUT_HEAD(unknown_word_line_says_the_cost_and_the_way_out);
+ATF_TC_BODY(unknown_word_line_says_the_cost_and_the_way_out, tc)
+{
+	char line[320];
+
+	snprintf(line, sizeof(line), ARM64_PCIE_UNKNOWN_WORD_FMT, "1",
+	    ARM64_PCIE_ENABLE_VALUES);
+	ATF_CHECK(strstr(line, "=\"1\"") != NULL);
+	ATF_CHECK(strstr(line, "taken for auto") != NULL);
+	ATF_CHECK(strstr(line, "only where a platform claims") != NULL);
+	ATF_CHECK(strstr(line, "use \"on\" to force") != NULL);
+	ATF_CHECK(strstr(line, ARM64_PCIE_PLATFORM_DOC) != NULL);
+	ATF_CHECK(line[strlen(line) - 1] == '\n');
+}
+
 /* The line of an "off" that is refused names the platform and the way out. */
 ATF_TC_WITHOUT_HEAD(refused_line_names_the_platform_and_the_way_out);
 ATF_TC_BODY(refused_line_names_the_platform_and_the_way_out, tc)
@@ -341,6 +357,7 @@ ATF_TP_ADD_TCS(tp)
 	ATF_TP_ADD_TC(tp, cannot_tell_without_a_reason_is_still_told);
 	ATF_TP_ADD_TC(tp, no_reason_when_the_machine_is_known);
 	ATF_TP_ADD_TC(tp, unreadable_line_names_no_platform);
+	ATF_TP_ADD_TC(tp, unknown_word_line_says_the_cost_and_the_way_out);
 	ATF_TP_ADD_TC(tp, refused_line_names_the_platform_and_the_way_out);
 	ATF_TP_ADD_TC(tp, windows_words_are_listed);
 	return (atf_no_error());
