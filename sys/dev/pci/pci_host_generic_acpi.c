@@ -96,6 +96,7 @@ static struct {
 	{ "MVEBU ", "CN9130  ", PCIE_ECAM_DESIGNWARE_QUIRK },
 	{ "MVEBU ", "CN9131  ", PCIE_ECAM_DESIGNWARE_QUIRK },
 	{ "MVEBU ", "CN9132  ", PCIE_ECAM_DESIGNWARE_QUIRK },
+	{ "Ampere", "Altra   ", PCIE_ECAM_32BIT_READ_QUIRK },
 };
 
 /* Forward prototypes */
@@ -196,7 +197,7 @@ pci_host_generic_acpi_parse_resource(ACPI_RESOURCE *res, void *arg)
 }
 
 static void
-pci_host_acpi_get_oem_quirks(struct generic_pcie_acpi_softc *sc,
+pci_host_acpi_get_oem_quirks(device_t dev, struct generic_pcie_acpi_softc *sc,
     ACPI_TABLE_HEADER *hdr)
 {
 	size_t i;
@@ -210,6 +211,12 @@ pci_host_acpi_get_oem_quirks(struct generic_pcie_acpi_softc *sc,
 			continue;
 		sc->base.quirks |= pci_acpi_quirks[i].quirks;
 	}
+	if (bootverbose && pcie_ecam_read_mode(sc->base.quirks) ==
+	    PCIE_ECAM_MODE_ALIGNED_DWORD)
+		device_printf(dev, "MCFG OEM ID %.*s, table ID %.*s: narrow "
+		    "PCIe configuration reads are done as aligned 32-bit "
+		    "reads; see ampere_altra(4)\n", ACPI_OEM_ID_SIZE,
+		    hdr->OemId, ACPI_OEM_TABLE_ID_SIZE, hdr->OemTableId);
 }
 
 static int
@@ -251,7 +258,7 @@ pci_host_acpi_get_ecam_resource(device_t dev)
 			    sc->base.bus_start, sc->base.bus_end);
 			return (ENXIO);
 		}
-		pci_host_acpi_get_oem_quirks(sc, hdr);
+		pci_host_acpi_get_oem_quirks(dev, sc, hdr);
 		if (sc->base.quirks & PCIE_ECAM_DESIGNWARE_QUIRK)
 			device_set_desc(dev, "Synopsys DesignWare PCIe Controller");
 	} else {

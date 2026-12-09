@@ -301,12 +301,27 @@ pci_host_generic_core_free(device_t dev)
 }
 
 static uint32_t
+generic_pcie_ecam_rd(void *arg, uint64_t offset, int width)
+{
+	struct resource *res = arg;
+
+	switch (width) {
+	case PCIE_ECAM_WIDTH_BYTE:
+		return (bus_read_1(res, offset));
+	case PCIE_ECAM_WIDTH_WORD:
+		return (le16toh(bus_read_2(res, offset)));
+	default:
+		/* pcie_ecam_read() passes no other width than a dword here. */
+		return (le32toh(bus_read_4(res, offset)));
+	}
+}
+
+static uint32_t
 generic_pcie_read_config(device_t dev, u_int bus, u_int slot,
     u_int func, u_int reg, int bytes)
 {
 	struct generic_pcie_core_softc *sc;
 	uint64_t offset;
-	uint32_t data;
 
 	sc = device_get_softc(dev);
 	if ((bus < sc->bus_start) || (bus > sc->bus_end))
@@ -319,21 +334,8 @@ generic_pcie_read_config(device_t dev, u_int bus, u_int slot,
 
 	offset = PCIE_ADDR_OFFSET(bus - sc->bus_start, slot, func, reg);
 
-	switch (bytes) {
-	case 1:
-		data = bus_read_1(sc->res, offset);
-		break;
-	case 2:
-		data = le16toh(bus_read_2(sc->res, offset));
-		break;
-	case 4:
-		data = le32toh(bus_read_4(sc->res, offset));
-		break;
-	default:
-		return (~0U);
-	}
-
-	return (data);
+	return (pcie_ecam_read(pcie_ecam_read_mode(sc->quirks),
+	    generic_pcie_ecam_rd, sc->res, offset, bytes));
 }
 
 static void

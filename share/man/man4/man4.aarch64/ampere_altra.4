@@ -1,0 +1,93 @@
+.\"-
+.\" SPDX-License-Identifier: BSD-2-Clause
+.\"
+.\" Copyright (c) 2026 REVYTECH, Inc.
+.\" Copyright (c) 2026 Mark LaPointe
+.\"
+.Dd December 8, 2026
+.Dt AMPERE_ALTRA 4 aarch64
+.Os
+.Sh NAME
+.Nm ampere_altra
+.Nd PCIe workarounds for the Ampere Altra
+.Sh DESCRIPTION
+The Ampere Altra needs the workarounds described here for its PCI Express
+(PCIe) root complexes, the parts of the machine that connect the processors to
+the PCIe devices.
+.Pp
+The symptom of a machine that needs the first one is that it shows fewer
+PCIe devices than it has: one Altra server shows 34 of its 37.
+The output of
+.Ic pciconf Fl l
+has one line for each device that the kernel found.
+Section 2 describes the cause and the fix.
+.Ss 1. The platform and how it is recognised
+The Altra is recognised from the ACPI
+.Ql MCFG
+table, which describes every segment of the PCIe configuration space.
+The OEM ID of the table is
+.Ql Ampere
+and the OEM table ID is
+.Ql Altra
+followed by three spaces, which is the full eight bytes of the field.
+The OEM revision of the table is not looked at, because the firmware
+sets it per table and a new firmware may change it.
+The kernel reads the table of the running machine at boot: nothing about
+the machine is assumed.
+The identifiers of a machine are in the
+.Ql MCFG
+entry of the output of
+.Ic acpidump Fl dt .
+.Pp
+The table of host bridges in
+.Va pci_acpi_quirks
+in
+.Pa sys/dev/pci/pci_host_generic_acpi.c
+spells the two identifiers, and a machine that needs the same read adds one
+row of its own to that table.
+The arithmetic of the read is in
+.Pa sys/dev/pci/pci_host_generic_ecam.h ,
+the flag
+.Dv PCIE_ECAM_32BIT_READ_QUIRK
+that asks for it is in
+.Pa sys/dev/pci/pci_host_generic.h ,
+and the read path is
+.Fn generic_pcie_read_config
+in
+.Pa sys/dev/pci/pci_host_generic.c .
+.Pp
+The Altra Max is not matched, because its identifiers have not been verified
+on hardware: no workaround is applied to it.
+Nothing is applied to any machine whose table ID is not the one above, even
+if it shows the symptom of section 2: such a machine needs a row of its own in
+the table of host bridges.
+.Ss 2. Configuration space reads
+Every PCIe device has a configuration space, which the generic host bridge
+driver reaches through the ECAM (enhanced configuration access mechanism)
+window: one region of memory in which every register of every device has an
+address.
+On the Altra a read of that window that is narrower than 32 bits returns wrong
+data from some devices: three devices of the server of section 1, a VGA
+controller and two bridges behind a switch, read as device 0 of class 0 and
+were never attached.
+.Pp
+A lane is the position, 0 to 3, of a byte inside an aligned 32-bit word.
+For every generic ECAM host bridge that the table of section 1 matches,
+a read of one or two bytes reads the aligned 32-bit word of the
+ECAM window that holds the register, and takes the bytes of its lane
+out of it.
+The other bytes of the word are read too, and are not used: no
+configuration register of the Altra is known to change when it is read.
+A 16-bit read at a register in lane 3 needs a byte of the next word,
+and a 32-bit read at a register that is not in lane 0 is not a
+configuration register read: both return all ones to the caller.
+Writes are not changed.
+.Pp
+With
+.Va bootverbose
+set, each host bridge that reads this way prints one line when it attaches,
+with the OEM ID and the table ID that it matched.
+.Sh SEE ALSO
+.Xr pci 4 ,
+.Xr pcib 4 ,
+.Xr acpidump 8
