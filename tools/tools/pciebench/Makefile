@@ -20,7 +20,7 @@ TESTDIR=	${.OBJDIR}/tests
 
 # Every test: the source of the test, and the sources of the code it tests.
 TESTS=		stats jsonw version bench devlist devlist_read stream sysnum \
-		barsafe text
+		barsafe text cfg
 TESTSRC_stats=	stats.c
 TESTSRC_jsonw=	jsonw.c
 TESTSRC_version=	version.c jsonw.c
@@ -30,6 +30,7 @@ TESTSRC_devlist_read=	devlist.c pcicfg.c
 TESTSRC_stream=	stats.c
 TESTSRC_sysnum=	stats.c
 TESTSRC_text=	report_text.c bench.c devlist.c pcicfg.c stats.c
+TESTSRC_cfg=	cfgbench.c bench.c devlist.c
 TESTSRC_barsafe=	barbench.c report_text.c bench.c devlist.c stats.c
 
 test: ${PROG}

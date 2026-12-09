@@ -120,6 +120,13 @@ Print the version of the tool.
 .El
 .Ss Measures
 .Bl -tag -width indent
+.It Li cfg.pci Ns Ar D:B:S:F Ns Li .read.w1 , cfg.pci Ns Ar D:B:S:F Ns Li .read.w2 , cfg.pci Ns Ar D:B:S:F Ns Li .read.w4
+Configuration reads per second of each device on its own, at one, two and four
+bytes, with the selector written domain:bus:slot:function.
+The total below is the reads of all the devices over the time spent in them,
+and is not the sum of these.
+They let a comparison of two kernels be made device by device.
+A device that answers none of its reads is listed as not available.
 .It Li cfg.read.w1 , cfg.read.w2 , cfg.read.w4
 Configuration reads per second through
 .Dv PCIOCREAD ,
