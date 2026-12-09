@@ -9,6 +9,7 @@
 #include <sys/sysctl.h>
 #include <sys/utsname.h>
 
+#include <errno.h>
 #include <string.h>
 #include <time.h>
 #include <unistd.h>
@@ -21,7 +22,8 @@ sysctl_string(const char *name, char *buf, size_t len)
 	size_t n = len;
 
 	buf[0] = '\0';
-	if (sysctlbyname(name, buf, &n, NULL, 0) != 0)
+	/* A string longer than the buffer is kept as far as it goes (ENOMEM). */
+	if (sysctlbyname(name, buf, &n, NULL, 0) != 0 && errno != ENOMEM)
 		buf[0] = '\0';
 	buf[len - 1] = '\0';
 	/* The kernel version ends in a newline. */

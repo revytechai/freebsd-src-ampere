@@ -39,8 +39,10 @@ sysctl tree
 .Va machdep.pcie_device_mappings
 and its manual page of section 4.
 It reads: the tool never writes to a device, a BAR or a configuration
-register, and a test in its source checks that no source file that touches a
-device can.
+register.
+A test in its source searches the files that touch a device for the known ways
+to write to one, and is itself tried against sources with a write put in; it is
+a search, not a proof.
 It must be run as root, because
 .Xr pci 4
 refuses configuration reads on a descriptor that was opened read-only.
@@ -69,6 +71,11 @@ The number of runs, from 1 to 64.
 The default is 5.
 .It Fl -device Ar domain:bus:slot:function
 Measure only this device, in decimal.
+The form that
+.Fl -list
+and the measure names print,
+.Li pci Ns Ar domain:bus:slot:function ,
+is accepted too.
 .It Fl -bar-span Ar MiB
 The bytes of a BAR that one run reads, rounded down to a power of two.
 A BAR smaller than this is read whole.
@@ -185,6 +192,14 @@ with a
 .Li reason_code
 and a
 .Li reason .
+A measure that gave values in some runs and none in a later one keeps its
+values and counts the later runs in
+.Li failed_runs ,
+with the reason of the last in
+.Li last_failure ;
+the document says
+.Li dropped_values
+when values could not be kept at all.
 .Sh KERNEL MODULE
 The directory
 .Pa kmod/
@@ -220,9 +235,19 @@ of the emulation, and
 .Va wc_unaligned_fixups
 counts the emulated accesses.
 .It Va debug.pciebench.map_loops
-The map and unmap pairs that time the cost of a mapping.
+The map and unmap pairs that time the cost of a mapping; 0 leaves it out.
 .It Va debug.pciebench.run
 Writing 1 makes one measurement of the BAR above.
+If it fails, the error is only the number; read
+.Va status
+for the reason.
+The run holds the bus topology lock and the lock of the module for as long as
+it takes, so that the device cannot be detached under the loads, and it checks
+decoding and the power state again with the BAR mapped and before each phase of
+loads.
+It refuses a span and a number of map loops whose product is more than four
+million page operations, and a signal ends the map loops.
+A refused run leaves the results at 0.
 .El
 .Pp
 The results, read-only: a rate is in KiB per second and a time in picoseconds.

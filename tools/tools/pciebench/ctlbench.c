@@ -49,9 +49,8 @@ ram_control(struct bench *b, const struct options *o)
 	for (int i = 0; i < o->ram_copies; i++)
 		memcpy(dst, src, o->ram_bytes);
 	t1 = now_ns();
-	bench_add(b, id, title, "MiB/s", ROLE_CONTROL, DIR_HIGHER_IS_BETTER,
-	    ((double)o->ram_bytes * o->ram_copies / BYTES_PER_MIB) /
-	    ((double)(t1 - t0) / NS_PER_SEC));
+	bench_add_rate(b, id, title, "MiB/s", ROLE_CONTROL,
+	    (double)o->ram_bytes * o->ram_copies / UNIT_BYTES_PER_MIB, t0, t1);
 	munmap(src, o->ram_bytes);
 	munmap(dst, o->ram_bytes);
 }
@@ -86,8 +85,8 @@ exec_control(struct bench *b, const struct options *o)
 		    "a fork or an exec failed before the loop was over");
 		return;
 	}
-	bench_add(b, id, title, "execs/s", ROLE_CONTROL, DIR_HIGHER_IS_BETTER,
-	    (double)done / ((double)(t1 - t0) / NS_PER_SEC));
+	bench_add_rate(b, id, title, "execs/s", ROLE_CONTROL, (double)done, t0,
+	    t1);
 }
 
 void

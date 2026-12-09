@@ -23,6 +23,9 @@
 
 /* The device node of the PCI bus. */
 #define	PCI_DEVICE_NODE		"/dev/pci"
+/* The word that the tool puts before a selector in its tables and ids. */
+#define	SEL_PREFIX		"pci"
+
 /* The room for a selector as text: four decimal fields and the colons. */
 #define	SEL_TEXT_MAX		32
 
@@ -34,7 +37,6 @@ struct bar {
 	bool		prefetchable;
 	bool		is64;
 	bool		enabled;	/* memory decoding is on */
-	uint64_t	base;		/* the address the BAR holds */
 	uint64_t	length;
 };
 

@@ -131,5 +131,28 @@ main(void)
 	device_with_pm(0x0003);
 	cfg[PM_CAP_AT] = 0x09;
 	CHECK(bar_readable(0, &sel, why, sizeof(why)));
+
+	/* --device on a device that is not a display device says so. */
+	{
+		struct bench b;
+		struct options o = { .do_bar = true, .have_dev = true };
+		struct devinfo d;
+
+		memset(&d, 0, sizeof(d));
+		d.class = 2;			/* a network controller */
+		b.devs.dev = &d;
+		b.devs.n = 1;
+		bench_init(&b, 1);
+		b.devs.dev = &d;
+		b.devs.n = 1;
+		o.dev = d.sel;
+		bar_run(&b, -1, &o);
+		CHECK(b.nm == 1);
+		CHECK(b.m[0].unavailable == UNAVAILABLE_NO_DEVICE);
+		CHECK(strstr(b.m[0].reason, "not a display device") != NULL);
+		b.devs.dev = NULL;
+		b.devs.n = 0;
+		bench_free(&b);
+	}
 	return (CHECK_DONE());
 }

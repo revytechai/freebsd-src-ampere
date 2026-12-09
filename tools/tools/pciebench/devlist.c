@@ -36,6 +36,9 @@ sel_parse(const char *s, struct pcisel *sel)
 	uint32_t domain;
 	uint8_t bus, slot, func;
 
+	/* The tool prints a selector as pci<domain:bus:slot:function>. */
+	if (s != NULL && strncmp(s, SEL_PREFIX, strlen(SEL_PREFIX)) == 0)
+		s += strlen(SEL_PREFIX);
 	if (!sel_fields_parse(s, &domain, &bus, &slot, &func))
 		return (false);
 	sel->pc_domain = domain;
@@ -90,19 +93,22 @@ read_bars(int fd, struct devinfo *d)
 		b->is64 = is64;
 		b->prefetchable = (v & PCIM_BAR_MEM_PREFETCH) != 0;
 		b->enabled = bio.pbi_enabled != 0;
-		b->base = bio.pbi_base & PCIM_BAR_MEM_BASE;
 		b->length = bio.pbi_length;
 	}
 }
 
-int
-devlist_read(int fd, struct devlist *dl)
+/* How many times the list is read again when the devices changed under it. */
+#define	LIST_ATTEMPTS	3
+
+static int
+devlist_read_once(int fd, struct devlist *dl, bool *changed)
 {
 	struct pci_conf conf[CONF_BATCH];
 	struct pci_conf_io pc;
 	size_t cap = 0;
 
 	*dl = (struct devlist){ .dev = NULL };
+	*changed = false;
 	memset(&pc, 0, sizeof(pc));
 	pc.match_buf_len = sizeof(conf);
 	pc.matches = conf;
@@ -116,6 +122,11 @@ devlist_read(int fd, struct devlist *dl)
 		if (pc.status == PCI_GETCONF_ERROR) {
 			devlist_free(dl);
 			return (EIO);
+		}
+		if (pc.status == PCI_GETCONF_LIST_CHANGED) {
+			*changed = true;
+			devlist_free(dl);
+			return (0);
 		}
 		for (unsigned i = 0; i < pc.num_matches; i++) {
 			struct devinfo *d;
@@ -144,4 +155,18 @@ devlist_read(int fd, struct devlist *dl)
 		pc.offset += pc.num_matches;
 	} while (pc.status == PCI_GETCONF_MORE_DEVS);
 	return (0);
+}
+
+int
+devlist_read(int fd, struct devlist *dl)
+{
+	bool changed;
+	int error;
+
+	for (int attempt = 0; attempt < LIST_ATTEMPTS; attempt++) {
+		error = devlist_read_once(fd, dl, &changed);
+		if (error != 0 || !changed)
+			return (error);
+	}
+	return (EAGAIN);
 }

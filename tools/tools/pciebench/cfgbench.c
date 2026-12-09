@@ -59,13 +59,13 @@ cfg_run(struct bench *b, int fd, const struct options *o)
 		for (int p = 0; p < o->cfg_passes; p++)
 			cfg_pass(fd, b, o, widths[w], &ok);
 		t1 = now_ns();
-		if (ok == 0 || t1 == t0) {
+		if (ok == 0) {
 			bench_unavailable(b, id, title, UNAVAILABLE_ERROR,
-			    "no read of the configuration space succeeded");
+			    "no read of the configuration space succeeded; run as root, or "
+			    "check --device");
 			continue;
 		}
-		bench_add(b, id, title, "reads/s", ROLE_PROBE,
-		    DIR_HIGHER_IS_BETTER,
-		    (double)ok / ((double)(t1 - t0) / NS_PER_SEC));
+		bench_add_rate(b, id, title, "reads/s", ROLE_PROBE, (double)ok,
+		    t0, t1);
 	}
 }

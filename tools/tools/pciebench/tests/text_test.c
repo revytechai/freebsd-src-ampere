@@ -57,15 +57,60 @@ main(void)
 	    "BAR streaming read bandwidth", UNAVAILABLE_NOT_READABLE,
 	    "the device is not in power state D0 and a read of it may not be "
 	    "answered, so the tool leaves it alone and says so, wide");
+	b.dropped = 3;
 	f = open_memstream(&text, &len);
 	report_text(f, &b, &o, &h);
 	fclose(f);
 	CHECK(strstr(text, "BAR random read latency") != NULL);
+	CHECK(strstr(text, "lower is better") != NULL);
+	CHECK(strstr(text, "must not move") != NULL);
+	CHECK(strstr(text, "3 values could not be kept") != NULL);
+	CHECK(strstr(text, "fewer runs") != NULL);
+	CHECK(strstr(text, "128 CPUs") != NULL);
 	CHECK(strstr(text, "not available (not readable)") != NULL);
 	CHECK(strstr(text, "wide") != NULL);
 	CHECK(longest_line(text) <= REPORT_WIDTH_LIMIT);
 	free(text);
 	bench_free(&b);
+
+	/* One CPU is not "1 CPUs". */
+	h.ncpu = 1;
+	bench_init(&b, 1);
+	f = open_memstream(&text, &len);
+	report_text(f, &b, &o, &h);
+	fclose(f);
+	CHECK(strstr(text, "1 CPU\n") != NULL);
+	free(text);
+	bench_free(&b);
+
+	/* The list: one BAR a line, none over the width, and a device that is
+	 * not a display device says so with a dash. */
+	{
+		struct devlist dl;
+		struct devinfo devs[2];
+
+		memset(devs, 0, sizeof(devs));
+		devs[0].display = true;
+		devs[0].class = 3;
+		devs[0].nbar = BARS_MAX;
+		for (int i = 0; i < BARS_MAX; i++)
+			devs[0].bar[i] = (struct bar){ .reg = 16 + 4 * i,
+			    .prefetchable = true, .enabled = i != 2,
+			    .length = 262144ULL << i };
+		devs[1].class = 6;
+		dl.dev = devs;
+		dl.n = 2;
+		f = open_memstream(&text, &len);
+		list_text(f, &dl);
+		fclose(f);
+		CHECK(longest_line(text) <= REPORT_WIDTH_LIMIT);
+		CHECK(strstr(text, "256 KiB") != NULL);
+		CHECK(strstr(text, "reg16:") != NULL);
+		CHECK(strstr(text, "subclass") != NULL);
+		CHECK(strstr(text, "decoding off") != NULL);
+		CHECK(strstr(text, "   -\n") != NULL);
+		free(text);
+	}
 
 	size_format(262144, size, sizeof(size));
 	CHECK_STR(size, "256 KiB");

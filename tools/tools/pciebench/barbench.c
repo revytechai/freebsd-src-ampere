@@ -21,6 +21,8 @@
 
 #include <dev/pci/pcireg.h>
 
+#include <sys/param.h>
+
 #include <errno.h>
 #include <stdio.h>
 #include <string.h>
@@ -56,14 +58,13 @@
 #define	CAP_PTR_MASK		0xfc
 
 static const struct {
-	enum bar_attr	attr;
 	const char	*tag;		/* in the id of the measure */
 	const char	*asked;		/* as the tool and the mapping say it */
 	int		value;
 } attrs[] = {
-	{ BAR_ATTR_WRITE_COMBINING, "wc", "write-combining",
+	{ "wc", "write-combining",
 	    VM_MEMATTR_WRITE_COMBINING },
-	{ BAR_ATTR_UNCACHEABLE, "uc", "uncacheable", VM_MEMATTR_UNCACHEABLE },
+	{ "uc", "uncacheable", VM_MEMATTR_UNCACHEABLE },
 };
 
 const char *
@@ -202,10 +203,10 @@ ids(char *id_stream, char *id_rand, size_t len, const char *selstr, int reg,
     const char *tag)
 {
 
-	snprintf(id_stream, len, "bar.pci%s.reg%d.%s.stream_bw", selstr, reg,
-	    tag);
-	snprintf(id_rand, len, "bar.pci%s.reg%d.%s.random_latency", selstr, reg,
-	    tag);
+	snprintf(id_stream, len, "bar." SEL_PREFIX "%s.reg%d.%s.stream_bw",
+	    selstr, reg, tag);
+	snprintf(id_rand, len, "bar." SEL_PREFIX "%s.reg%d.%s.random_latency",
+	    selstr, reg, tag);
 }
 
 static void
@@ -271,7 +272,8 @@ one_attr(struct bench *b, int fd, const struct options *o,
 	pbm.pbm_flags = 0;		/* read-only: no write flag */
 	pbm.pbm_memattr = attrs[ai].value;
 	if (ioctl(fd, PCIOCBARMMAP, &pbm) != 0) {
-		snprintf(why, sizeof(why), "PCIOCBARMMAP: %s", strerror(errno));
+		snprintf(why, sizeof(why), "PCIOCBARMMAP: %s; the kernel "
+		    "refused the mapping, see dmesg", strerror(errno));
 		mark_both(b, id_s, id_r, UNAVAILABLE_MAP_REFUSED, why);
 		return;
 	}
@@ -281,13 +283,12 @@ one_attr(struct bench *b, int fd, const struct options *o,
 	nwin = bar->length / span;
 	p = (const volatile uint64_t *)(uintptr_t)((uintptr_t)pbm.pbm_map_base +
 	    (uintptr_t)pbm.pbm_bar_off +
-	    (uintptr_t)((uint64_t)(b->run % (int)nwin) * span));
+	    (uintptr_t)(((uint64_t)b->run % nwin) * span));
 	t0 = now_ns();
 	sink = stream_sum(p, span / STREAM_LOAD_BYTES);
 	t1 = now_ns();
-	bench_add(b, id_s, "BAR streaming read bandwidth", "MiB/s", ROLE_PROBE,
-	    DIR_HIGHER_IS_BETTER,
-	    ((double)span / BYTES_PER_MIB) / ((double)(t1 - t0) / NS_PER_SEC));
+	bench_add_rate(b, id_s, "BAR streaming read bandwidth", "MiB/s",
+	    ROLE_PROBE, (double)span / UNIT_BYTES_PER_MIB, t0, t1);
 	t0 = now_ns();
 	sink += random_read(p, span / STREAM_LOAD_BYTES, o->rand_loads);
 	t1 = now_ns();
@@ -323,7 +324,7 @@ bar_run(struct bench *b, int fd, const struct options *o)
 			if (!bar->prefetchable)
 				continue;
 			found++;
-			for (size_t a = 0; a < BAR_ATTR_COUNT; a++) {
+			for (size_t a = 0; a < nitems(attrs); a++) {
 				if (readable) {
 					one_attr(b, fd, o, di, bar, a);
 					continue;
@@ -337,6 +338,10 @@ bar_run(struct bench *b, int fd, const struct options *o)
 	}
 	if (found == 0)
 		bench_unavailable(b, "bar.none", "BAR reads",
-		    UNAVAILABLE_NO_DEVICE,
-		    "no display device with a prefetchable memory BAR");
+		    UNAVAILABLE_NO_DEVICE, o->have_dev ?
+		    "that device is not a display device with a prefetchable "
+		    "memory BAR; BAR reads cover display devices only, see "
+		    "--list" :
+		    "no display device with a prefetchable memory BAR; see "
+		    "--list");
 }

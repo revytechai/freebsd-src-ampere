@@ -55,9 +55,20 @@ fill(struct bench *b)
 		s->available = true;
 		strlcpy(s->text[s->nvalues++], "auto", SYSCTL_TEXT_MAX);
 	}
-	bench_unavailable(b, "bar.pci0:12:3:0.reg16.uc.stream_bw",
-	    "BAR streaming read bandwidth", UNAVAILABLE_MAP_REFUSED,
-	    "PCIOCBARMMAP: Device busy");
+	bench_add(b, "bar.pci0:12:3:0.reg16.wc.random_latency", "latency",
+	    "ns", ROLE_PROBE, DIR_LOWER_IS_BETTER, 700.0);
+	/* One measure that has no value for each reason there is. */
+	for (int code = UNAVAILABLE_NONE; code < UNAVAILABLE_COUNT; code++) {
+		char id[MEASURE_ID_MAX];
+
+		snprintf(id, sizeof(id), "unavailable.%d", code);
+		bench_unavailable(b, id, "no value", (enum unavailable_code)code,
+		    unavailable_word((enum unavailable_code)code));
+	}
+	/* One that failed in a later run, after it had given values. */
+	bench_unavailable(b, "cfg.read.w4", "Configuration reads",
+	    UNAVAILABLE_ERROR, "a run failed");
+	b->dropped = 2;
 	memset(&m, 0, sizeof(m));
 	m.sel = d.sel;
 	m.reg = 0x10;

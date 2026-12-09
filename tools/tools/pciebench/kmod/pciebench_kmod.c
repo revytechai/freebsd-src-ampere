@@ -175,7 +175,7 @@ pb_add_inputs(struct sysctl_oid_list *l)
 	    "Map and unmap pairs that time the cost of the mapping; 0 leaves it out");
 	SYSCTL_ADD_PROC(&pb_ctx, l, OID_AUTO, "run",
 	    CTLTYPE_INT | CTLFLAG_RW | CTLFLAG_MPSAFE, NULL, 0, pb_sysctl_run,
-	    "I", "Write 1 to run one measurement of the BAR named above");
+	    "I", "Write 1 to measure the BAR named above; status says why not");
 }
 
 static void

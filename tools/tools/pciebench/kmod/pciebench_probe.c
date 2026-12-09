@@ -34,9 +34,12 @@
 #include <dev/pci/pcireg.h>
 #include <dev/pci/pcivar.h>
 
+#include <sys/signalvar.h>
+
 #include "pciebench_kmod.h"
 #include "selector.h"
 #include "stream.h"
+#include "sysnum.h"
 
 /* One mapping of the BAR: its address and its size. */
 struct pb_map {
@@ -50,7 +53,7 @@ pb_now_ns(void)
 	struct timespec ts;
 
 	nanouptime(&ts);
-	return ((uint64_t)ts.tv_sec * PB_NS_PER_SEC + (uint64_t)ts.tv_nsec);
+	return ((uint64_t)ts.tv_sec * UNIT_NS_PER_SEC + (uint64_t)ts.tv_nsec);
 }
 
 /* A rate, in KiB per second, of bytes moved in a time; 0 for no time. */
@@ -60,7 +63,7 @@ pb_kibps(uint64_t bytes, uint64_t ns)
 
 	if (ns == 0)
 		return (0);
-	return (bytes / PB_KIB * PB_NS_PER_SEC / ns);
+	return (bytes / UNIT_BYTES_PER_KIB * UNIT_NS_PER_SEC / ns);
 }
 
 static void
@@ -71,75 +74,102 @@ pb_fail(const char *why)
 }
 
 /*
- * The physical address and length of the BAR that was asked for, after the
- * checks that make a read safe: a display device, a prefetchable memory BAR,
- * memory decoding on, power state D0.  Configuration reads only.
+ * Is a read of the device safe now: memory decoding is on and it is in power
+ * state D0.  Configuration reads only; the topology lock is held.  Said again
+ * before each phase of loads, because a driver can change either at any time.
+ */
+static bool
+pb_device_ok(device_t dev)
+{
+
+	if ((pci_read_config(dev, PCIR_COMMAND, 2) & PCIM_CMD_MEMEN) == 0) {
+		pb_fail("refused: memory decoding is off");
+		return (false);
+	}
+	if (pci_get_powerstate(dev) != PCI_POWERSTATE_D0) {
+		pb_fail("refused: device is not in power state D0");
+		return (false);
+	}
+	return (true);
+}
+
+/*
+ * The device, and the physical address and length of the BAR, that were asked
+ * for, after the checks that make a read safe: a display device, a
+ * prefetchable memory BAR, memory decoding on, power state D0.  The topology
+ * lock is held, and stays held for the whole run, so that the device cannot be
+ * detached under the loads.
  */
 static int
-pb_find_bar(vm_paddr_t *pa, vm_size_t *len)
+pb_find_bar(device_t *devp, vm_paddr_t *pa, vm_size_t *len)
 {
 	uint32_t domain, barval;
 	uint8_t bus, slot, func;
 	device_t dev;
 	rman_res_t start, count, xstart;
-	int error;
 
+	bus_topo_assert();
 	if (!sel_fields_parse(pb.device, &domain, &bus, &slot, &func)) {
 		pb_fail("refused: device is not domain:bus:slot:function");
 		return (EINVAL);
 	}
-	error = 0;
-	bus_topo_lock();
 	dev = pci_find_dbsf(domain, bus, slot, func);
 	if (dev == NULL) {
 		pb_fail("refused: no such device");
-		error = ENODEV;
-	} else if (pci_get_class(dev) != PCIC_DISPLAY) {
+		return (ENODEV);
+	}
+	if (pci_get_class(dev) != PCIC_DISPLAY) {
 		pb_fail("refused: not a display device");
-		error = EINVAL;
-	} else if ((pci_read_config(dev, PCIR_COMMAND, 2) &
-	    PCIM_CMD_MEMEN) == 0) {
-		pb_fail("refused: memory decoding is off");
-		error = EBUSY;
-	} else if (pci_get_powerstate(dev) != PCI_POWERSTATE_D0) {
-		pb_fail("refused: device is not in power state D0");
-		error = EBUSY;
-	} else if (pb.bar < PCIR_BAR(0) || pb.bar > PCIR_BAR(5) ||
+		return (EINVAL);
+	}
+	if (pb.bar < PCIR_BAR(0) || pb.bar > PCIR_BAR(5) ||
 	    (pb.bar % sizeof(uint32_t)) != 0) {
 		pb_fail("refused: bar is not a BAR register");
-		error = EINVAL;
-	} else {
-		barval = pci_read_config(dev, pb.bar, 4);
-		if (PCI_BAR_IO(barval) ||
-		    (barval & PCIM_BAR_MEM_PREFETCH) == 0) {
-			pb_fail("refused: not a prefetchable memory BAR");
-			error = EINVAL;
-		} else if (bus_get_resource(dev, SYS_RES_MEMORY, pb.bar,
-		    &start, &count) != 0 || count == 0) {
-			pb_fail("refused: the BAR has no resource");
-			error = ENXIO;
-		} else if (bus_translate_resource(dev, SYS_RES_MEMORY, start,
-		    &xstart) != 0) {
-			pb_fail("refused: the BAR address cannot be translated");
-			error = ENXIO;
-		} else {
-			*pa = (vm_paddr_t)xstart;
-			*len = (vm_size_t)count;
-		}
+		return (EINVAL);
 	}
-	bus_topo_unlock();
-	return (error);
+	if (!pb_device_ok(dev))
+		return (EBUSY);
+	barval = pci_read_config(dev, pb.bar, 4);
+	if (PCI_BAR_IO(barval) || (barval & PCIM_BAR_MEM_PREFETCH) == 0) {
+		pb_fail("refused: not a prefetchable memory BAR");
+		return (EINVAL);
+	}
+	if (bus_get_resource(dev, SYS_RES_MEMORY, pb.bar, &start, &count) != 0 ||
+	    count == 0) {
+		pb_fail("refused: the BAR has no resource");
+		return (ENXIO);
+	}
+	if (bus_translate_resource(dev, SYS_RES_MEMORY, start, &xstart) != 0) {
+		pb_fail("refused: the BAR address cannot be translated");
+		return (ENXIO);
+	}
+	*devp = dev;
+	*pa = (vm_paddr_t)xstart;
+	*len = (vm_size_t)count;
+	return (0);
+}
+
+/* A sysctl of the kernel that is a number of one, four or eight bytes. */
+static bool
+pb_read_sysctl(const char *name, uint64_t *out)
+{
+	uint64_t raw = 0;
+	size_t len = sizeof(raw);
+	char buf[PB_SYSCTL_NAME_MAX];
+
+	strlcpy(buf, name, sizeof(buf));
+	if (kernel_sysctlbyname(curthread, buf, &raw, &len, NULL, 0, NULL,
+	    0) != 0)
+		return (false);
+	return (sysctl_number(&raw, len, out));
 }
 
 static enum pb_rule
 pb_rule_state(void)
 {
-	uint8_t active = 0;
-	size_t len = sizeof(active);
-	char name[] = PB_ACTIVE_SYSCTL;
+	uint64_t active;
 
-	if (kernel_sysctlbyname(curthread, name, &active, &len, NULL, 0,
-	    NULL, 0) != 0)
+	if (!pb_read_sysctl(PB_ACTIVE_SYSCTL, &active))
 		return (PB_RULE_ABSENT);
 	return (active != 0 ? PB_RULE_ON : PB_RULE_OFF);
 }
@@ -147,12 +177,9 @@ pb_rule_state(void)
 static uint64_t
 pb_fixups(void)
 {
-	uint64_t v = 0;
-	size_t len = sizeof(v);
-	char name[] = PB_FIXUPS_SYSCTL;
+	uint64_t v;
 
-	if (kernel_sysctlbyname(curthread, name, &v, &len, NULL, 0, NULL,
-	    0) != 0)
+	if (!pb_read_sysctl(PB_FIXUPS_SYSCTL, &v))
 		return (0);
 	return (v);
 }
@@ -200,24 +227,37 @@ pb_read_mapping(const struct pb_map *m, void *ram, uint64_t *stream_kibps,
 	*memcpy_kibps = pb_kibps(m->size, t1 - t0);
 }
 
-/* The time of mapping and unmapping the BAR, in picoseconds per pair. */
+/*
+ * The time of mapping and unmapping the BAR, in picoseconds per pair; 0 when
+ * there are no loops.  A signal ends the loops: the error is the signal's.
+ */
 static uint64_t
-pb_map_cost(vm_paddr_t pa, vm_size_t size, vm_memattr_t attr, u_int loops)
+pb_map_cost(vm_paddr_t pa, vm_size_t size, vm_memattr_t attr, u_int loops,
+    int *error)
 {
 	uint64_t t0, t1;
+	u_int done;
 
 	if (loops == 0)
 		return (0);
 	t0 = pb_now_ns();
-	for (u_int i = 0; i < loops; i++) {
-		void *va = pmap_mapdev_attr(pa, size, attr);
+	for (done = 0; done < loops; done++) {
+		void *va;
 
-		if (va == NULL)
-			return (0);
+		if (done % PB_SIGNAL_CHECK_EVERY == 0 &&
+		    (*error = sig_intr()) != 0)
+			break;
+		va = pmap_mapdev_attr(pa, size, attr);
+		if (va == NULL) {
+			*error = ENOMEM;
+			break;
+		}
 		pmap_unmapdev(va, size);
 	}
 	t1 = pb_now_ns();
-	return ((t1 - t0) * PB_PS_PER_NS / loops);
+	if (done == 0)
+		return (0);
+	return ((t1 - t0) * UNIT_PS_PER_NS / done);
 }
 
 /* The control: the same memcpy() between two buffers of RAM. */
@@ -234,10 +274,34 @@ pb_ram_control(void *ram, vm_size_t size)
 	free(ram2, M_PCIEBENCH);
 }
 
-/* One run; the lock is held. */
-int
-pb_run(void)
+/* The results of a run that did not happen are not those of the one before. */
+static void
+pb_clear_results(void)
 {
+
+	pb.bar_length = 0;
+	pb.rule = PB_RULE_ABSENT;
+	pb.wc_stream_kibps = pb.uc_stream_kibps = 0;
+	pb.wc_memcpy_kibps = pb.uc_memcpy_kibps = 0;
+	pb.wc_unaligned_ps = pb.wc_unaligned_fixups = 0;
+	pb.wc_map_ps = pb.uc_map_ps = 0;
+	pb.ram_memcpy_kibps = 0;
+}
+
+/* Is the span times the loops more page operations than a run may make? */
+static bool
+pb_too_much(vm_size_t size)
+{
+
+	return ((uint64_t)(size / PAGE_SIZE) * pb.map_loops >
+	    PB_PAGE_OPS_MAX);
+}
+
+/* One run, with the topology lock and the lock of the module held. */
+static int
+pb_run_locked(void)
+{
+	device_t dev;
 	vm_paddr_t pa;
 	vm_size_t barlen, size;
 	struct pb_map wc, uc;
@@ -245,7 +309,8 @@ pb_run(void)
 	void *ram;
 	int error;
 
-	error = pb_find_bar(&pa, &barlen);
+	pb_clear_results();
+	error = pb_find_bar(&dev, &pa, &barlen);
 	if (error != 0)
 		return (error);
 	size = rounddown2(MIN((vm_size_t)pb.span, barlen), PAGE_SIZE);
@@ -253,10 +318,16 @@ pb_run(void)
 		pb_fail("refused: the BAR is smaller than a page");
 		return (EINVAL);
 	}
+	if (pb_too_much(size)) {
+		snprintf(pb.status, sizeof(pb.status), "refused: span %ju bytes "
+		    "times map_loops %u is more than %u page operations; lower "
+		    "span or map_loops", (uintmax_t)size, pb.map_loops,
+		    PB_PAGE_OPS_MAX);
+		return (EINVAL);
+	}
 	pb.bar_length = barlen;
 	pb.rule = pb_rule_state();
 	ram = malloc(size, M_PCIEBENCH, M_WAITOK | M_ZERO);
-
 	pb_ram_control(ram, size);
 
 	wc.size = uc.size = size;
@@ -271,29 +342,60 @@ pb_run(void)
 		pb_fail("error: the BAR could not be mapped");
 		return (ENOMEM);
 	}
+	/* Decoding and D0 are said again, with the mappings made, before loads. */
+	if (!pb_device_ok(dev)) {
+		error = EBUSY;
+		goto out;
+	}
 	pb_read_mapping(&wc, ram, &pb.wc_stream_kibps, &pb.wc_memcpy_kibps);
 	pb_read_mapping(&uc, ram, &pb.uc_stream_kibps, &pb.uc_memcpy_kibps);
-
-	pb.wc_unaligned_ps = pb.wc_unaligned_fixups = 0;
 	if (pb.unaligned_loads != 0) {
+		if (!pb_device_ok(dev)) {
+			error = EBUSY;
+			goto out;
+		}
 		fix0 = pb_fixups();
 		t0 = pb_now_ns();
 		(void)pb_unaligned(&wc, pb.unaligned_loads);
 		t1 = pb_now_ns();
 		pb.wc_unaligned_fixups = pb_fixups() - fix0;
-		pb.wc_unaligned_ps = (t1 - t0) * PB_PS_PER_NS /
+		pb.wc_unaligned_ps = (t1 - t0) * UNIT_PS_PER_NS /
 		    pb.unaligned_loads;
 	}
+out:
 	pmap_unmapdev(wc.base, size);
 	pmap_unmapdev(uc.base, size);
 	free(ram, M_PCIEBENCH);
-
+	if (error != 0)
+		return (error);
 	pb.wc_map_ps = pb_map_cost(pa, size, VM_MEMATTR_WRITE_COMBINING,
-	    pb.map_loops);
-	pb.uc_map_ps = pb_map_cost(pa, size, VM_MEMATTR_UNCACHEABLE,
-	    pb.map_loops);
+	    pb.map_loops, &error);
+	if (error == 0)
+		pb.uc_map_ps = pb_map_cost(pa, size, VM_MEMATTR_UNCACHEABLE,
+		    pb.map_loops, &error);
+	if (error == EINTR || error == ERESTART) {
+		pb_fail("error: a signal ended the map loops; run again");
+		return (error);
+	}
+	if (error != 0) {
+		pb_fail("error: out of memory in the map loops; lower span");
+		return (error);
+	}
 	pb.runs_done++;
 	strlcpy(pb.status, "ok", sizeof(pb.status));
 	return (0);
 }
 
+int
+pb_run(void)
+{
+	int error;
+
+	bus_topo_lock();
+	error = pb_run_locked();
+	bus_topo_unlock();
+	/* A run that did not finish has no results, not half of them. */
+	if (error != 0)
+		pb_clear_results();
+	return (error);
+}

@@ -25,6 +25,15 @@ kmod_check() {
 	grep -n 'volatile' "$1"/kmod/*.c "$1"/kmod/*.h "$1"/shared/stream.h | \
 	    grep -v 'const volatile' | grep -v '^[^:]*:[0-9]*: *\(/\*\|\*\)'
 	grep -n '__DEVOLATILE' "$1"/kmod/*.c
+	# Every memcpy, and every use of the mapping, is one that is known to read:
+	# a copy whose source is the mapping, a cast to a const volatile pointer,
+	# the unmap, and the map itself.
+	grep -n -E 'memcpy\(' "$1"/kmod/*.c | \
+	    grep -v -E 'memcpy\(ram, m->base|memcpy\(ram2, ram|memcpy\(&v(8|32), &raw' | \
+	    grep -v -E ':[0-9]+:[[:space:]]*(/\*|\*)'
+	grep -n -E '(\.|->)base' "$1"/kmod/*.c | \
+	    grep -v -E 'pmap_mapdev_attr|[ (!]=[=]? NULL|pmap_unmapdev\([a-z]+\.base|(wc|uc)\.base != NULL|memcpy\(ram, m->base|\(const volatile uint64_t \*\)|\(uintptr_t\)m->base|void[ \t]+\*base;' | \
+	    grep -v -E ':[0-9]+:[[:space:]]*(/\*|\*)'
 }
 
 fail=0
@@ -56,6 +65,9 @@ try kmod/pciebench_probe.c 'void f(volatile uint64_t *va) { *va = 0; }'
 try kmod/pciebench_probe.c 'void f(void *va) { bcopy(va, va, 8); }'
 try kmod/pciebench_probe.c 'void f(void *d, void *s) { memcpy(__DEVOLATILE(void *, d), s, 8); }'
 try kmod/pciebench_probe.c 'void f(device_t d) { pci_write_config(d, 4, 0, 2); }'
+try kmod/pciebench_probe.c 'void f(struct pb_map *m, void *r) { memcpy(m->base, r, 8); }'
+try kmod/pciebench_probe.c 'void f(struct pb_map *m) { *(uint64_t *)m->base = 0; }'
+try kmod/pciebench_probe.c 'void f(struct pb_map wc) { *(char *)wc.base = 0; }'
 rm -rf "$tmp"
 [ $fail -eq 0 ] && echo "no_write: ok"
 exit $fail

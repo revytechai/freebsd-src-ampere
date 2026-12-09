@@ -160,6 +160,12 @@ write_measure(struct jsonw *w, const struct measure *m)
 	for (size_t i = 0; i < m->nvalues; i++)
 		jsonw_double(w, m->values[i]);
 	jsonw_array_end(w);
+	jsonw_key(w, "failed_runs");
+	jsonw_u64(w, m->nfailed);
+	if (m->nfailed > 0) {
+		jsonw_key(w, "last_failure");
+		jsonw_string(w, m->reason);
+	}
 	jsonw_object_end(w);
 }
 
@@ -199,6 +205,10 @@ report_json(FILE *out, const struct bench *b, const struct options *o,
 	write_head(&w, PCIEBENCH_SCHEMA_NAME, PCIEBENCH_SCHEMA_VERSION, h);
 	jsonw_key(&w, "runs");
 	jsonw_u64(&w, (uint64_t)o->runs);
+	if (b->dropped > 0) {
+		jsonw_key(&w, "dropped_values");
+		jsonw_u64(&w, b->dropped);
+	}
 	jsonw_key(&w, "options");
 	jsonw_object_begin(&w);
 	jsonw_key(&w, "bar_span_bytes");

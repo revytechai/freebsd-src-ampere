@@ -16,18 +16,19 @@ WARNS?=		6
 CFLAGS+=	-Werror -std=gnu17
 LIBADD+=	m
 
-SCHEMAS=	schema/pciebench.result.schema.json \
-		schema/pciebench.list.schema.json
 TESTDIR=	${.OBJDIR}/tests
 
 # Every test: the source of the test, and the sources of the code it tests.
-TESTS=		stats jsonw version bench devlist stream barsafe text
+TESTS=		stats jsonw version bench devlist devlist_read stream sysnum \
+		barsafe text
 TESTSRC_stats=	stats.c
 TESTSRC_jsonw=	jsonw.c
 TESTSRC_version=	version.c jsonw.c
 TESTSRC_bench=	bench.c devlist.c pcicfg.c
 TESTSRC_devlist=	devlist.c pcicfg.c
+TESTSRC_devlist_read=	devlist.c pcicfg.c
 TESTSRC_stream=	stats.c
+TESTSRC_sysnum=	stats.c
 TESTSRC_text=	report_text.c bench.c devlist.c pcicfg.c stats.c
 TESTSRC_barsafe=	barbench.c bench.c devlist.c stats.c
 

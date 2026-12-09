@@ -14,7 +14,7 @@ import os
 import sys
 
 # The version of each document, as the tool writes it (pciebench.h).
-RESULT_VERSION = "1.0.0"
+RESULT_VERSION = "1.1.0"
 LIST_VERSION = "1.0.0"
 
 # The words that a schema repeats.
@@ -76,7 +76,10 @@ MEASURE_YES = obj({**MEASURE_HEAD, KEY_AVAILABLE: const(True),
                                           "lower_is_better"]},
                    "median": NUMBER, "min": NUMBER, "max": NUMBER,
                    "spread": NUMBER,
-                   "values": array(NUMBER, minItems=1)})
+                   "values": array(NUMBER, minItems=1),
+                   "failed_runs": UINT, "last_failure": STR},
+                  ["id", "title", "role", KEY_AVAILABLE, "unit", "direction",
+                   "median", "min", "max", "spread", "values"])
 MEASURE_NO = obj({**MEASURE_HEAD, KEY_AVAILABLE: const(False),
                   "reason_code": {"enum": ["none", "no device",
                                            "map refused", "not readable",
@@ -85,6 +88,10 @@ MEASURE_NO = obj({**MEASURE_HEAD, KEY_AVAILABLE: const(False),
 COMMON_DEFS = {KEY_VERSION: {"oneOf": [VERSION_OK, VERSION_BAD]},
                "selector": SELECTOR, "bar": BAR, KEY_DEVICE: DEVICE,
                "host": HOST}
+
+
+# Top-level members a document may leave out (added after 1.0).
+OPTIONAL_TOP = ("dropped_values",)
 
 
 def head(name):
@@ -106,7 +113,8 @@ def document(name, version, description, properties, extra_defs):
            "description": description + "  Additive changes bump the minor "
            "version; any other change is a new major version.",
            "type": "object", "additionalProperties": False,
-           "required": list(props), "properties": props,
+           "required": [k for k in props if k not in OPTIONAL_TOP],
+           "properties": props,
            "$defs": {**COMMON_DEFS, **extra_defs}}
     return doc
 
@@ -115,6 +123,7 @@ DEVICES = {"devices": array(ref(KEY_DEVICE))}
 RESULT = document(
     "pciebench.result", RESULT_VERSION, "The result of a pciebench run.",
     {"runs": {"type": TYPE_INTEGER, "minimum": 1},
+     "dropped_values": UINT,
      "options": obj({
          "bar_span_bytes": UINT, "random_loads": UINT, "cfg_passes": UINT,
          "ram_bytes": UINT, "ram_copies": UINT, "exec_count": UINT}),

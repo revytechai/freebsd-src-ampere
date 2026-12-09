@@ -123,10 +123,10 @@ options_default(struct options *o)
 
 	*o = (struct options){
 		.runs = DEFAULT_RUNS,
-		.bar_span = DEFAULT_BAR_SPAN_MIB * BYTES_PER_MIB,
+		.bar_span = DEFAULT_BAR_SPAN_MIB * UNIT_BYTES_PER_MIB,
 		.rand_loads = DEFAULT_RAND_LOADS,
 		.cfg_passes = DEFAULT_CFG_PASSES,
-		.ram_bytes = DEFAULT_RAM_MIB * BYTES_PER_MIB,
+		.ram_bytes = DEFAULT_RAM_MIB * UNIT_BYTES_PER_MIB,
 		.ram_copies = DEFAULT_RAM_COPIES,
 		.exec_count = DEFAULT_EXEC_COUNT,
 		.do_cfg = true, .do_bar = true, .do_ram = true, .do_exec = true,
@@ -146,7 +146,7 @@ options_parse(struct options *o, int argc, char **argv)
 			break;
 		case OPT_BAR_SPAN:
 			o->bar_span = count_arg("--bar-span", optarg,
-			    COUNT_MAX) * BYTES_PER_MIB;
+			    COUNT_MAX) * UNIT_BYTES_PER_MIB;
 			break;
 		case OPT_RANDOM_LOADS:
 			o->rand_loads = count_arg("--random-loads", optarg,
@@ -158,7 +158,7 @@ options_parse(struct options *o, int argc, char **argv)
 			break;
 		case OPT_RAM_MIB:
 			o->ram_bytes = count_arg("--ram-mib", optarg,
-			    COUNT_MAX) * BYTES_PER_MIB;
+			    COUNT_MAX) * UNIT_BYTES_PER_MIB;
 			break;
 		case OPT_RAM_COPIES:
 			o->ram_copies = (int)count_arg("--ram-copies", optarg,

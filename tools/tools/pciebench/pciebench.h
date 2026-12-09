@@ -16,12 +16,13 @@
 #include <stdio.h>
 
 #include "bench.h"
+#include "shared/units.h"
 #include "version.h"
 
 /* The version of the tool and of the schema of its JSON, as strings. */
 #define	PCIEBENCH_VERSION	"1.0.0"
 #define	PCIEBENCH_SCHEMA_NAME	"pciebench.result"
-#define	PCIEBENCH_SCHEMA_VERSION	"1.0.0"
+#define	PCIEBENCH_SCHEMA_VERSION	"1.1.0"
 #define	PCIEBENCH_LIST_SCHEMA_NAME	"pciebench.list"
 #define	PCIEBENCH_LIST_SCHEMA_VERSION	"1.0.0"
 
@@ -34,8 +35,6 @@
 #define	DEFAULT_RAM_COPIES	4
 #define	DEFAULT_EXEC_COUNT	300
 
-#define	BYTES_PER_MIB		(1024ULL * 1024ULL)
-#define	NS_PER_SEC		1000000000.0
 /* The bytes of configuration space that every PCI function has. */
 #define	CFG_SPACE_BYTES		256
 
@@ -57,19 +56,12 @@ struct options {
 	bool		list;
 };
 
-/* The attributes a user mapping of a BAR is asked for. */
-enum bar_attr {
-	BAR_ATTR_WRITE_COMBINING,
-	BAR_ATTR_UNCACHEABLE,
-	BAR_ATTR_COUNT,
-};
-
 struct hostinfo {
 	char	hostname[256];
 	char	machine[64];
 	char	osrelease[64];
 	char	kern_ident[64];
-	char	kern_version[256];
+	char	kern_version[1024];
 	int	ncpu;
 	char	started[32];	/* ISO 8601, UTC */
 };

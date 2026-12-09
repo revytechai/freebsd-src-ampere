@@ -50,6 +50,7 @@ enum unavailable_code {
 	UNAVAILABLE_TOO_SMALL,		/* the BAR is smaller than the span */
 	UNAVAILABLE_SKIPPED,		/* switched off by an option */
 	UNAVAILABLE_ERROR,		/* a call failed */
+	UNAVAILABLE_COUNT,		/* the number of codes: keep last */
 };
 
 struct measure {
@@ -62,6 +63,7 @@ struct measure {
 	size_t			nvalues;
 	enum unavailable_code	unavailable;
 	char			reason[REASON_MAX];
+	size_t			nfailed;	/* runs with no value, after some had */
 };
 
 /* What the kernel granted for a mapping that was asked for as an attribute. */
@@ -100,6 +102,7 @@ struct bench {
 	struct sysctl_obs	*sc;
 	size_t		nsc;
 	size_t		sccap;
+	size_t		dropped;	/* values that could not be kept */
 	int		run;	/* the run in progress, counted from 0 */
 	int		runs;
 	struct devlist	devs;
@@ -123,5 +126,12 @@ const char	*direction_word(enum measure_direction d);
 const char	*sysctl_kind_word(enum sysctl_kind k);
 /* Monotonic time in nanoseconds. */
 uint64_t	now_ns(void);
+/*
+ * Add the rate of units done between two times as a value of a measure; a
+ * clock that did not advance is no measurement, and the measure says so.
+ */
+void	bench_add_rate(struct bench *b, const char *id, const char *title,
+	    const char *unit, enum measure_role role, double units,
+	    uint64_t t0, uint64_t t1);
 
 #endif	/* _PCIEBENCH_BENCH_H_ */

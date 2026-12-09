@@ -17,11 +17,15 @@
 #include <sys/systm.h>
 #include <sys/malloc.h>
 
+#include "units.h"
+
 /* The version of the module, as the string and the parts. */
-#define	PB_VERSION		"1.0.0"
 #define	PB_VERSION_MAJOR	1
 #define	PB_VERSION_MINOR	0
 #define	PB_VERSION_PATCH	0
+#define	PB_VERSION		__XSTRING(PB_VERSION_MAJOR) "."		\
+				__XSTRING(PB_VERSION_MINOR) "."		\
+				__XSTRING(PB_VERSION_PATCH)
 
 /* The defaults of the inputs. */
 #define	PB_SPAN_DEFAULT		(4U * 1024 * 1024)
@@ -30,14 +34,17 @@
 #define	PB_SPAN_MAX		(64U * 1024 * 1024)
 #define	PB_LOADS_MAX		(1U << 24)
 #define	PB_MAP_LOOPS_MAX	(1U << 20)
+/* The page operations (map or unmap, per page) one run may make in all. */
+#define	PB_PAGE_OPS_MAX		(1U << 22)
+/* The loops between two looks at the signals of the thread. */
+#define	PB_SIGNAL_CHECK_EVERY	64
+/* The longest name of a sysctl that is read. */
+#define	PB_SYSCTL_NAME_MAX	96
 /* The text of a selector and of the status. */
 #define	PB_SEL_MAX		32
 #define	PB_STATUS_MAX		128
 /* The unaligned loop reads at this offset from an aligned address. */
 #define	PB_UNALIGNED_OFFSET	1
-#define	PB_KIB			1024ULL
-#define	PB_PS_PER_NS		1000ULL
-#define	PB_NS_PER_SEC		1000000000ULL
 /* The sysctls of pcie_device_mappings: the count of emulated accesses, and
  * whether the mappings are on. */
 #define	PB_FIXUPS_SYSCTL	"machdep.pcie_device_mappings.align_fixups"

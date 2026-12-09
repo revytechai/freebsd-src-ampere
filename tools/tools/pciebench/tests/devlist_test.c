@@ -26,6 +26,19 @@ main(void)
 	CHECK(!sel_equal(&s, &t));
 
 	/* What is not four decimal fields is refused, and so is a field too wide. */
+	/* What the tool prints, the prefix and the formatted selector, parses. */
+	{
+		char printed[SEL_TEXT_MAX + 8];
+
+		snprintf(printed, sizeof(printed), SEL_PREFIX "%s", buf);
+		CHECK(sel_parse(printed, &t));
+		CHECK(sel_equal(&s, &t));
+	}
+	/* The form that --list and the measure ids print is accepted. */
+	CHECK(sel_parse("pci0:12:3:0", &t));
+	CHECK(sel_equal(&s, &t));
+	CHECK(!sel_parse("pci", &t));
+	CHECK(!sel_parse("pcix0:12:3:0", &t));
 	CHECK(!sel_parse("", &t));
 	CHECK(!sel_parse("0:12:3", &t));
 	CHECK(!sel_parse("0:12:3:0:1", &t));

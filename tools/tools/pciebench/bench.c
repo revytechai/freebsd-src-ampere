@@ -10,6 +10,7 @@
 #include <time.h>
 
 #include "bench.h"
+#include "shared/units.h"
 
 /* The room that the arrays start with, and double from. */
 #define	GROW_START	16
@@ -23,6 +24,9 @@ static const char *const unavailable_words[] = {
 	[UNAVAILABLE_SKIPPED] = "skipped",
 	[UNAVAILABLE_ERROR] = "error",
 };
+
+_Static_assert(sizeof(unavailable_words) / sizeof(unavailable_words[0]) ==
+    UNAVAILABLE_COUNT, "a word for every code of enum unavailable_code");
 
 const char *
 unavailable_word(enum unavailable_code c)
@@ -67,7 +71,22 @@ now_ns(void)
 	struct timespec ts;
 
 	clock_gettime(CLOCK_MONOTONIC, &ts);
-	return ((uint64_t)ts.tv_sec * 1000000000ULL + (uint64_t)ts.tv_nsec);
+	return ((uint64_t)ts.tv_sec * UNIT_NS_PER_SEC + (uint64_t)ts.tv_nsec);
+}
+
+void
+bench_add_rate(struct bench *b, const char *id, const char *title,
+    const char *unit, enum measure_role role, double units, uint64_t t0,
+    uint64_t t1)
+{
+
+	if (t1 <= t0) {
+		bench_unavailable(b, id, title, UNAVAILABLE_ERROR,
+		    "the clock did not advance during the measure");
+		return;
+	}
+	bench_add(b, id, title, unit, role, DIR_HIGHER_IS_BETTER,
+	    units / ((double)(t1 - t0) / (double)UNIT_NS_PER_SEC));
 }
 
 void
@@ -140,8 +159,12 @@ bench_add(struct bench *b, const char *id, const char *title,
 {
 	struct measure *m = measure_get(b, id, title);
 
-	if (m == NULL || m->nvalues >= RUNS_MAX)
+	if (m == NULL || m->nvalues >= RUNS_MAX) {
+		b->dropped++;
 		return;
+	}
+	/* A measure with values is not unavailable, whatever an earlier run said. */
+	m->unavailable = UNAVAILABLE_NONE;
 	strlcpy(m->unit, unit, sizeof(m->unit));
 	m->role = role;
 	m->direction = direction;
@@ -154,8 +177,10 @@ bench_unavailable(struct bench *b, const char *id, const char *title,
 {
 	struct measure *m = measure_get(b, id, title);
 
-	if (m == NULL || m->nvalues > 0)
+	if (m == NULL)
 		return;
+	/* A run that fails is counted, whenever it comes; the last reason stays. */
+	m->nfailed++;
 	m->unavailable = code;
 	strlcpy(m->reason, reason, sizeof(m->reason));
 }
