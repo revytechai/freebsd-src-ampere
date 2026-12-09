@@ -95,7 +95,141 @@ and the read path is
 .Fn generic_pcie_read_config
 in
 .Pa sys/dev/pci/pci_host_generic.c .
-.Ss 3. Tests
+.Ss 3. Alignment fault emulation
+On Device memory every unaligned access, and every
+.Ql DC ZVA ,
+takes an alignment fault.
+A window of a device that is memory-like, such as the video memory of a GPU,
+is accessed by code that does not keep its accesses aligned, for example
+.Fn memset
+and
+.Fn memcpy .
+The kernel therefore has a memory attribute of its own for such a window,
+.Dv VM_MEMATTR_DEVICE_BULK :
+a Device-nGnRE mapping, identical on the bus to the
+.Dv VM_MEMATTR_DEVICE
+that
+.Fn bus_space
+uses, and different only in the attribute index of its translation table
+entry.
+The kernel emulates the faulting kernel-mode instruction as naturally aligned
+accesses and resumes after it, when its target is wholly such a mapping, where
+.Va machdep.pcie_device_mappings.enable
+is 1.
+The default, \-1 (auto), leaves the emulation off.
+A strict register mapping, which is every Device mapping that is not of this
+attribute, is never emulated: an unaligned access to a register is a driver
+bug, and it panics as it always did.
+.Pp
+The knob is a loader tunable, read once at boot:
+.Dl machdep.pcie_device_mappings.enable="1"
+in
+.Pa /boot/loader.conf
+turns the emulation on; it cannot be changed after the boot, because a mapping
+that was made keeps the attribute it has.
+.Va machdep.pcie_device_mappings.active
+shows the state in effect, and
+.Va machdep.pcie_device_mappings.align_fixups
+counts the emulated instructions.
+.Pp
+Emulated: the general-purpose register
+.Ql LDR
+and
+.Ql STR
+(unsigned immediate, unscaled, pre-index, post-index and register offset),
+including the sign-extending forms,
+.Ql LDP ,
+.Ql STP ,
+.Ql LDNP ,
+.Ql STNP ,
+.Ql LDPSW
+(each word is sign-extended to 64 bits), and
+.Ql DC ZVA .
+.Pp
+Not emulated, and so the kernel panics with the usual alignment fault
+report, which is the failure that the emulation is there to avoid: a vector,
+atomic or exclusive access, a prefetch
+.Ql ( PRFM
+or
+.Ql PRFUM ) ,
+which makes no access that can fault, a load that changes one of x18 to x28
+(the exception return does not load those registers back, so the change would
+be lost), an unprivileged or an unallocated form, an access whose address
+is not one of the bytes that the faulting instruction reaches, and an access
+that is not wholly a Device mapping of a bulk window.
+The translation table entry of the kernel is read for the first byte, the last
+byte, the faulting address and every page boundary of the access, before
+anything is touched: it must be valid, carry the attribute of a bulk window
+and, for a write, be writable.
+.Ql DC ZVA
+is emulated only when the zeroing block size, in bytes, is a power of two of at
+least eight.
+.Pp
+When the emulation declines an access, the console says so, at most once a
+second and before the usual report, with the faulting address, the program
+counter and the check that refused it, on one line:
+.Bd -literal -offset indent
+alignment fault at 0xffff000123456789 (pc 0xffff0000004a1b2c) not emulated: part of the access is not a Device mapping of a bulk window; see pcie_device_mappings(4)
+.Ed
+.Pp
+The checks, in the words the console uses, and what to do about each: a driver
+that gets one should make its accesses to the device naturally aligned.
+.Bl -tag -width indent -compact
+.It the instruction is not at a kernel address
+The faulting program counter is not in the kernel.
+.It not a load or store that is emulated
+A vector, atomic, exclusive or other instruction: use plain loads and stores.
+.It a form with no emulation
+An unprivileged or unallocated form: use plain loads and stores.
+.It a prefetch makes no access that can fault
+A prefetch cannot be the instruction that faulted.
+.It the exception return would drop a change of x18 to x28
+The access loads into, or writes back to, one of those registers: load into
+another one.
+.It the DC ZVA block is not a power of two of at least eight bytes
+The zeroing block size of the machine cannot be emulated.
+.It the fault address is not inside the decoded access
+The faulting address is not one of the bytes that the instruction reaches.
+.It the access wraps around the address space
+The last byte of the access is below its first.
+.It part of the access is not a Device mapping of a bulk window
+Some byte of the access, or a page it crosses, is a strict register mapping,
+Normal memory, or not mapped.
+A driver that gets this one on a window that it fills or copies with
+.Fn memset
+or
+.Fn memcpy
+should map the window as write-combining, which gets the attribute of a bulk
+window where the machine needs it, or make the access aligned.
+.El
+.Pp
+The code is in
+.Pa sys/arm64/arm64/align_fixup.c
+(the glue between the trap frame and the emulator),
+.Pa sys/arm64/arm64/align_fixup_fields.h
+(the instruction fields),
+.Pa sys/arm64/arm64/align_fixup_insn.h
+(the aligned pieces of an access and the fields of a table entry),
+.Pa sys/arm64/arm64/align_fixup_emul.h
+(the decoder and the emulator) and
+.Pa sys/arm64/arm64/align_fixup_refusal.h
+(the reasons and the console words).
+.Fn align_abort
+in
+.Pa sys/arm64/arm64/trap.c
+calls the glue, just before the report of an alignment fault that panics, and
+.Pa sys/arm64/include/md_var.h
+declares it.
+The attribute is in
+.Pa sys/arm64/include/vm.h ,
+its entry in the register that holds the attributes is in
+.Pa sys/arm64/arm64/locore.S ,
+and
+.Fn pmap_kernel_pte
+in
+.Pa sys/arm64/arm64/pmap.c
+reads the entry.
+.Ss 4. Tests
 The tests are in
 .Pa tests/sys/pci
 and
@@ -105,6 +239,10 @@ and run on every architecture:
 .It
 the byte lanes and the read path of section 2, with two host bridges that read
 differently;
+.It
+the decoder and the emulator of section 3, the reason that it gives for
+declining an access, the words of the console against this page, and the test
+of a table entry for a bulk window;
 .It
 the registration of made-up platforms, found with no edit of the framework:
 several bridges of one claimed table in different segments and bus ranges, a
