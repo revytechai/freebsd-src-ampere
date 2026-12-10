@@ -235,6 +235,9 @@ pci_host_acpi_get_bridge_props(device_t dev,
 	r = pcie_bridge_resolve(&id);
 	sc->base.ecam_read_mode = pcie_ecam_read_mode(r.props.ecam_read);
 	pcie_bridge_sysctls(dev, &id, &r, sc->base.ecam_read_mode);
+	/* A bridge that its platforms leave as asked keeps its windows so. */
+	pcie_bridge_windows_attach(dev, acpi_get_handle(dev), &r,
+	    &sc->base.windows);
 }
 
 static int

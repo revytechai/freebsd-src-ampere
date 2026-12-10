@@ -241,6 +241,8 @@ int	pcie_change_attr(uint64_t (*kextract)(uint64_t va),
 int	pcie_keep_range(vm_paddr_t pa, vm_size_t size);
 /* Release one entry with exactly these bounds: 0, EINVAL or ENOENT. */
 int	pcie_release_range(vm_paddr_t pa, vm_size_t size);
+/* Does a platform claim this machine?  After pcie_device_mappings_init(). */
+bool	pcie_machine_claimed(void);
 /* Decide it all, once, before the first mapping of a window is made. */
 void	pcie_device_mappings_init(void);
 /*

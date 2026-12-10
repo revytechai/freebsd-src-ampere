@@ -46,6 +46,7 @@
 #include <dev/pci/pcireg.h>
 #include <dev/pci/pcib_private.h>
 #include <dev/pci/pci_host_generic.h>
+#include <dev/pci/pcie_device_mappings.h>
 
 #include <machine/bus.h>
 #include <machine/intr.h>
@@ -247,14 +248,26 @@ err_resource:
 	return (error);
 }
 
+static int
+pci_host_generic_release_window(uint64_t pa, uint64_t size)
+{
+
+	return (pcie_release_range(pa, size));
+}
+
 int
 pci_host_generic_core_detach(device_t dev)
 {
+	struct generic_pcie_core_softc *sc;
 	int error;
 
+	sc = device_get_softc(dev);
 	error = bus_generic_detach(dev);
 	if (error != 0)
 		return (error);
+	/* The windows that this bridge kept as asked are the rule's again. */
+	pcie_bridge_windows_release(&sc->windows,
+	    pci_host_generic_release_window);
 
 	return (pci_host_generic_core_free(dev));
 }

@@ -116,6 +116,13 @@ pcie_machdep_ram_map(uint64_t *words __unused, u_int max __unused)
 	return (0);
 }
 
+bool
+pcie_machine_claimed(void)
+{
+
+	return (pcie_machine.nclaims != 0);
+}
+
 int
 pcie_device_mappings_active(void)
 {

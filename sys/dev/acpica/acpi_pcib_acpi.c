@@ -44,6 +44,7 @@
 #include <dev/pci/pcireg.h>
 #include <dev/pci/pcivar.h>
 #include <dev/pci/pcib_private.h>
+#include <dev/pci/pcie_bridge_windows.h>
 #include <dev/pci/pcie_device_mappings.h>
 #include "pcib_if.h"
 
@@ -66,6 +67,8 @@ struct acpi_hpcib_softc {
 
     ACPI_BUFFER		ap_prt;		/* interrupt routing table */
     struct pcib_host_resources ap_host_res;
+    /* The windows of this bridge that are kept as asked; it never detaches. */
+    struct pcie_bridge_windows ap_windows;
 };
 
 static int		acpi_pcib_acpi_probe(device_t bus);
@@ -303,6 +306,7 @@ acpi_pcib_acpi_bridge_props(device_t dev, struct acpi_hpcib_softc *sc)
 	}
 	r = pcie_bridge_resolve(&id);
 	pcie_bridge_sysctls(dev, &id, &r, mode);
+	pcie_bridge_windows_attach(dev, sc->ap_handle, &r, &sc->ap_windows);
 }
 
 static int
