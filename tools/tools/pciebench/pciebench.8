@@ -4,7 +4,7 @@
 .\" Copyright (c) 2026 REVYTECH, Inc.
 .\" Copyright (c) 2026 Mark LaPointe
 .\"
-.Dd December 9, 2026
+.Dd December 10, 2026
 .Dt PCIEBENCH 8
 .Os
 .Sh NAME
@@ -236,6 +236,37 @@ See
 The words, after both passes of that mapping, that did not read back as
 written.
 It must be 0.
+.It Li bar.pci Ns Ar D:B:S:F Ns Li .reg Ns Ar R Ns Li .{dev,wc,uc}.alias_readback_matches
+After the stores of that mapping, the same window is mapped again, read-only,
+and read: 1 if it holds what was written, 0 if it does not.
+A kernel may give the read-only mapping another attribute than the mapping
+that wrote (the one that cannot write may be the Normal non-cacheable one, the
+other is Device), and the two must still see one memory; one barrier orders the
+stores before the loads.
+The measure is a control, higher is better; it is not available, with the
+reason, when the second mapping is refused or its loads fault.
+.It Li bar.pci Ns Ar D:B:S:F Ns Li .reg Ns Ar R Ns Li .rw.libc_memcpy_aligned_kibps , bar.pci Ns Ar D:B:S:F Ns Li .reg Ns Ar R Ns Li .rw.libc_memcpy_offset1_kibps , bar.pci Ns Ar D:B:S:F Ns Li .reg Ns Ar R Ns Li .rw.libc_memset_kibps
+Only for a BAR that
+.Fl -allow-write
+names, and only through a mapping that can be written that the kernel gave a
+Device attribute (on any other the measures are not available, with the reason
+.Dq not run: Normal-attribute stores are the erratum case ) :
+the C library's
+.Xr memcpy 3
+of a page at an aligned offset and at offset one of the last window, and
+.Xr memset 3
+of a page of zeros, in KiB per second.
+The tail of the unaligned copy and the cache-line zeroing of the fill are
+accesses that a Device mapping refuses; on a kernel that does not serve them a
+shape that faults is not available, with the reason
+.Dq faulted
+and the address, which is the result that a kernel serving the access
+changes into a rate.
+.It Li bar.pci Ns Ar D:B:S:F Ns Li .reg Ns Ar R Ns Li .rw.libc_copy_fixups_user
+The accesses that the kernel served for the program during those three, where
+it counts them (the
+.Va align_fixups_user
+sysctl); the measure is left out on a kernel that does not.
 .It Li ram.copy
 A control: memcpy between two large buffers, in MiB per second.
 It must not move between kernels.
@@ -295,12 +326,17 @@ aligned sixteen-byte stores
 .Pq a store of two registers ,
 each timed and then read back, and the words that do not hold the pattern are
 counted.
-No
+None of those stores is made with
 .Xr memcpy 3
 or
-.Xr memset 3
-touches the mapping, because their tails are unaligned and a Device mapping
-refuses an unaligned access.
+.Xr memset 3 ,
+because their tails are unaligned and a Device mapping refuses an unaligned
+access.
+What the C library does to a window is a measure of its own, the
+.Li libc_*
+measures above, which is made after the stores of every attribute went through,
+through a mapping that can write and that the kernel gave a Device attribute,
+and which records a fault with its address as a result.
 A store or a load that faults is a result: the measures are not available with
 the reason
 .Dq faulted ,

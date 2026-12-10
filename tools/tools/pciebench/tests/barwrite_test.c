@@ -41,6 +41,10 @@
 #define	KINDS		2
 /* The read-write row asks for one read-write mapping per run, and never stores. */
 #define	RW_READ_ROW	1
+/* After the stores of every attribute went through, the copies map the window once more. */
+#define	COPY_ROW	1
+/* The bytes at the start of the last window that the copies of the C library overwrite. */
+#define	COPY_TOUCHED	4104
 #define	PAGE		4096
 #define	EXIT_TEST_SETUP	2
 
@@ -122,6 +126,20 @@ reset(void)
 	rw_requests = ro_requests = 0;
 	late_fault = short_map = grant_device = false;
 	normal_rw_requests = 0;
+}
+
+/* The last window holds the pattern of the last pass beyond what the copies wrote. */
+static bool
+tail_holds_pattern(void)
+{
+	const uint64_t *w = (const uint64_t *)(const void *)(ram +
+	    LAST_WINDOW * SPAN);
+
+	for (uint64_t i = COPY_TOUCHED / WRITE_BYTES_8; i < SPAN / WRITE_BYTES_8;
+	    i++)
+		if (w[i] != write_pattern(i, WRITE_PATTERN_SEED_16))
+			return (false);
+	return (true);
 }
 
 static const struct measure *
@@ -238,7 +256,7 @@ test_only_the_last_window_is_written(void)
 	options(&o, "0:13:1:0:20");
 	bench_init(&b, 1);
 	run(&b, &d, &o);
-	CHECK(rw_requests == WRITE_ATTRS + RW_READ_ROW);
+	CHECK(rw_requests == WRITE_ATTRS + RW_READ_ROW + COPY_ROW);
 	CHECK(normal_rw_requests == 0);
 	for (int a = 0; a < WRITE_ATTRS; a++) {
 		for (int k = 0; k < KINDS; k++) {
@@ -265,9 +283,7 @@ test_only_the_last_window_is_written(void)
 	/* The first windows are as they were; the last holds the pattern of
 	 * the last pass (sixteen-byte stores). */
 	CHECK(all_zero(ram, LAST_WINDOW * SPAN));
-	CHECK(write_mismatches((const uint64_t *)(const void *)(ram +
-	    LAST_WINDOW * SPAN), SPAN / WRITE_BYTES_8,
-	    WRITE_PATTERN_SEED_16) == 0);
+	CHECK(tail_holds_pattern());
 	bench_free(&b);
 }
 
@@ -290,8 +306,8 @@ test_a_normal_attribute_is_never_stored_through(void)
 	options(&o, "0:13:1:0:20");
 	bench_init(&b, 1);
 	run(&b, &d, &o);
-	CHECK(rw_requests == WRITE_ATTRS + RW_READ_ROW);
-	CHECK(normal_rw_requests == ATTRS + RW_READ_ROW);
+	CHECK(rw_requests == WRITE_ATTRS + RW_READ_ROW + COPY_ROW);
+	CHECK(normal_rw_requests == ATTRS + RW_READ_ROW + COPY_ROW);
 	m = find(&b, "bar.pci0:13:1:0.reg20.dev.write_bw_16");
 	CHECK(m != NULL && m->nvalues == 1);
 	for (size_t i = 0; i < b.nm; i++) {
@@ -306,9 +322,7 @@ test_a_normal_attribute_is_never_stored_through(void)
 		}
 	}
 	/* The words written are the Device pass's: the 16-byte pattern. */
-	CHECK(write_mismatches((const uint64_t *)(const void *)(ram +
-	    LAST_WINDOW * SPAN), SPAN / WRITE_BYTES_8,
-	    WRITE_PATTERN_SEED_16) == 0);
+	CHECK(tail_holds_pattern());
 	bench_free(&b);
 }
 

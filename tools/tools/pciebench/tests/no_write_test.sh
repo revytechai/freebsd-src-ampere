@@ -28,6 +28,20 @@ tool_check() {
 	# that moves bytes: a store of any spelling needs one of them.
 	grep -n -E '[^=!<>]=[^=]|volatile|mem(cpy|set|move)\(|atomic|write_|bar_write_run\(' \
 	    "$1/baraccess.c"
+	# The alias check maps the window read-only and holds no store.
+	grep -n -E 'write_stores_[0-9]+\(|memcpy\(|memset\(|MAP_ACCESS_READ_WRITE|PROT_WRITE' \
+	    "$1/baralias.c"
+	grep -n 'volatile' "$1/baralias.c" | grep -v 'const volatile' | \
+	    grep -v -E ':[0-9]+:[[:space:]]*(/\*|\*)'
+	# The copies of the C library are made from one place, behind the gate of
+	# the write test and a check that the mapping has a Device attribute.
+	if [ "$(grep -c 'bar_copy_run(' "$1/barwrite.c")" != 1 ] ||
+	    [ -n "$(grep -l 'bar_copy_run(' "$1"/*.c | grep -v -E '/(barwrite|barcopy)\.c$')" ]; then
+		echo "bar_copy_run is not called once, from barwrite.c"
+	fi
+	grep -B30 'copy_shape(b, selstr' "$1/barcopy.c" | \
+	    grep -q 'bar_attr_is_device(' || \
+	    echo "barcopy.c: the copies are not behind a check for a Device attribute"
 	# The stores of the write test are called from one place, under the gate.
 	grep -n -E 'write_stores_[0-9]+\(|bar_write_run\(' \
 	    "$1/cfgbench.c" "$1/devlist.c" "$1/pcicfg.c" "$1/pciebench.c" \
@@ -99,6 +113,11 @@ try barbench.c 'void f(struct bench *b, int fd, struct options *o, struct devinf
 try barbench.c 'void f(volatile uint64_t *p) { write_stores_8(p, 8, 1); }'
 try cfgbench.c 'void f(volatile uint64_t *p) { write_stores_16((volatile __uint128_t *)p, 8, 1); }'
 try barbench.c 'int w = PCIIO_BAR_MMAP_RW;'
+try baralias.c 'void f(volatile uint64_t *p) { write_stores_8(p, 8, 1); }'
+try baralias.c 'int f(void) { return (MAP_ACCESS_READ_WRITE); }'
+try baralias.c 'void f(volatile uint64_t *p) { *p = 0; }'
+try barbench.c 'void f(struct bench *b, int fd, const struct devinfo *d, const struct bar *r) { bar_copy_run(b, fd, d, r, 8, "x"); }'
+try cfgbench.c 'void f(struct bench *b, int fd, const struct devinfo *d, const struct bar *r) { bar_copy_run(b, fd, d, r, 8, "x"); }'
 try baraccess.c 'void f(volatile uint64_t *p) { write_stores_8(p, 8, 1); }'
 try baraccess.c 'void f(void *p, const void *s) { memcpy(p, s, 8); }'
 try baraccess.c 'void f(void *p) { *(volatile uint64_t *)p = 0; }'
@@ -118,6 +137,16 @@ try kmod/pciebench_probe.c 'void f(device_t d) { pci_write_config(d, 4, 0, 2); }
 try kmod/pciebench_probe.c 'void f(struct pb_map *m, void *r) { memcpy(m->base, r, 8); }'
 try kmod/pciebench_probe.c 'void f(struct pb_map *m) { *(uint64_t *)m->base = 0; }'
 try kmod/pciebench_probe.c 'void f(struct pb_map wc) { *(char *)wc.base = 0; }'
+# Copies that are not behind the check of the attribute must be refused too.
+rm -rf "$tmp/c"
+mkdir -p "$tmp/c"
+cp -R "$src/kmod" "$src/shared" "$tmp/c/"
+cp "$src"/*.c "$tmp/c/"
+sed 's/bar_attr_is_device(/bar_attr_is_other(/' "$src/barcopy.c" > "$tmp/c/barcopy.c"
+if [ -z "$(tool_check "$tmp/c"; kmod_check "$tmp/c")" ]; then
+	echo "no_write: the check accepts copies with no check of the attribute"
+	fail=1
+fi
 # A gate whose return is taken out must be refused too.
 rm -rf "$tmp/c"
 mkdir -p "$tmp/c"

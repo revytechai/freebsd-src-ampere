@@ -27,6 +27,15 @@
 #include "shared/window.h"
 #include "version.h"
 
+/* The attributes that user mappings are asked for are the kernel's own. */
+#ifndef VM_MEMATTR_WRITE_COMBINING
+#ifdef __aarch64__
+#define	VM_MEMATTR_WRITE_COMBINING	VM_MEMATTR_WRITE_THROUGH
+#else
+#error "pciebench needs VM_MEMATTR_WRITE_COMBINING from <machine/vm.h>"
+#endif
+#endif
+
 /* The version of the tool and of the schema of its JSON, as strings. */
 #define	PCIEBENCH_VERSION	"1.0.0"
 #define	PCIEBENCH_SCHEMA_NAME	"pciebench.result"
@@ -162,6 +171,26 @@ const char	*stream_pass_word(enum stream_pass pass);
 void	bar_measure_window(struct bench *b, const char *selstr, int reg,
 	    const char *tag, const volatile uint64_t *p, uint64_t span,
 	    uint64_t rand_loads, bool first_is_cold);
+/* The tag of the row of a mapping that can write, in the ids of its measures. */
+#define	COPY_TAG	"rw"
+/* The signal a guarded call took, or 0 (guard.c). */
+int	guard_last_signal(void);
+/*
+ * After a window was written through a mapping that can write: map it again,
+ * read-only, and record whether it holds what was written (baralias.c).
+ */
+void	bar_alias_check(struct bench *b, int fd, const struct devinfo *di,
+	    const struct bar *bar, uint64_t span, const char *selstr,
+	    const char *tag, uint64_t seed);
+/*
+ * The copies of the C library into the last window of a BAR, through a mapping
+ * that can write and that the kernel gave a Device attribute (barcopy.c); the
+ * mark says why none was made.
+ */
+void	bar_copy_run(struct bench *b, int fd, const struct devinfo *di,
+	    const struct bar *bar, uint64_t span, const char *selstr);
+void	bar_copy_mark(struct bench *b, const char *selstr, int reg,
+	    enum unavailable_code code, const char *why);
 /* The name the tool gives a memory attribute value (the kernel's own names). */
 const char	*memattr_name(int value);
 void	hostinfo_read(struct hostinfo *h);

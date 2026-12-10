@@ -30,15 +30,6 @@
 #include "pciebench.h"
 #include "shared/stream.h"
 
-/* The attributes that user mappings are asked for are the kernel's own. */
-#ifndef VM_MEMATTR_WRITE_COMBINING
-#ifdef __aarch64__
-#define	VM_MEMATTR_WRITE_COMBINING	VM_MEMATTR_WRITE_THROUGH
-#else
-#error "pciebench needs VM_MEMATTR_WRITE_COMBINING from <machine/vm.h>"
-#endif
-#endif
-
 /* The generator of the random offsets (a 64-bit linear congruential one). */
 #define	LCG_MULTIPLIER		6364136223846793005ULL
 #define	LCG_INCREMENT		1442695040888963407ULL
@@ -70,20 +61,6 @@ static const struct {
 /* The rows that cannot write: the first ones of the table. */
 #define	ATTRS_READ_ONLY		2
 
-bool
-bar_attr_is_device(int memattr)
-{
-
-#ifdef __aarch64__
-	return (memattr == VM_MEMATTR_DEVICE_nGnRnE ||
-	    memattr == VM_MEMATTR_DEVICE_nGnRE ||
-	    memattr == VM_MEMATTR_DEVICE_BULK);
-#else
-	/* The one uncached attribute of x86 (PAT): nothing gathers a store. */
-	return (memattr == VM_MEMATTR_UNCACHEABLE);
-#endif
-}
-
 size_t
 bar_read_only_attr_count(void)
 {
@@ -103,38 +80,6 @@ bar_attr_value(size_t attr)
 {
 
 	return (attrs[attr].value);
-}
-
-const char *
-memattr_name(int value)
-{
-
-#ifdef __aarch64__
-	switch (value) {
-	case VM_MEMATTR_DEVICE_nGnRnE:
-		return ("device-nGnRnE");
-	case VM_MEMATTR_UNCACHEABLE:
-		return ("uncacheable");
-	case VM_MEMATTR_WRITE_BACK:
-		return ("write-back");
-	case VM_MEMATTR_WRITE_THROUGH:
-		return ("write-through (write-combining)");
-	case VM_MEMATTR_DEVICE_nGnRE:
-		return ("device-nGnRE");
-	case VM_MEMATTR_TAGGED:
-		return ("tagged");
-	case VM_MEMATTR_DEVICE_BULK:
-		return ("device-nGnRE-bulk");
-	default:
-		break;
-	}
-#else
-	if (value == VM_MEMATTR_WRITE_COMBINING)
-		return ("write-combining");
-	if (value == VM_MEMATTR_UNCACHEABLE)
-		return ("uncacheable");
-#endif
-	return ("unknown");
 }
 
 /*

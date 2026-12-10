@@ -30,8 +30,6 @@
 #include <sys/param.h>
 
 #include <errno.h>
-#include <setjmp.h>
-#include <signal.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
@@ -41,8 +39,6 @@
 
 /* The bytes written and read back before anything is timed: one page. */
 #define	WRITE_PROBE_BYTES	4096
-/* The room for a selector with the word before it, as the user may type it. */
-#define	WRITE_SEL_ARG_MAX	(SEL_TEXT_MAX + 8)
 
 /* What a guarded call does with the window. */
 enum write_op {
@@ -102,46 +98,13 @@ struct write_job {
 struct write_ids {
 	char	bw[WRITE_WIDTH_COUNT][MEASURE_ID_MAX];
 	char	bad[MEASURE_ID_MAX];
+	char	alias[MEASURE_ID_MAX];
 };
 
 static const uint64_t write_seeds[WRITE_WIDTH_COUNT] = {
 	[WRITE_WIDTH_8] = WRITE_PATTERN_SEED_8,
 	[WRITE_WIDTH_16] = WRITE_PATTERN_SEED_16,
 };
-
-static sigjmp_buf write_jump;
-static volatile uintptr_t write_fault_addr;
-
-static void
-write_fault(int sig __unused, siginfo_t *si, void *ctx __unused)
-{
-
-	write_fault_addr = (uintptr_t)si->si_addr;
-	siglongjmp(write_jump, 1);
-}
-
-bool
-write_guarded(void (*fn)(void *), void *arg, uintptr_t *addr)
-{
-	struct sigaction sa, old_bus, old_segv;
-	bool ok = true;
-
-	memset(&sa, 0, sizeof(sa));
-	sa.sa_sigaction = write_fault;
-	sa.sa_flags = SA_SIGINFO;
-	sigemptyset(&sa.sa_mask);
-	sigaction(SIGBUS, &sa, &old_bus);
-	sigaction(SIGSEGV, &sa, &old_segv);
-	if (sigsetjmp(write_jump, 1) == 0)
-		fn(arg);
-	else
-		ok = false;
-	sigaction(SIGBUS, &old_bus, NULL);
-	sigaction(SIGSEGV, &old_segv, NULL);
-	if (!ok && addr != NULL)
-		*addr = write_fault_addr;
-	return (ok);
-}
 
 static void
 write_do(void *arg)
@@ -157,43 +120,6 @@ write_do(void *arg)
 		    j->words / WRITE_WORDS_PER_16, j->seed);
 }
 
-bool
-write_target_parse(const char *arg, struct write_target *t)
-{
-	char sel[WRITE_SEL_ARG_MAX];
-	const char *colon;
-	char *end;
-	unsigned long reg;
-	size_t n;
-
-	if (arg == NULL || (colon = strrchr(arg, ':')) == NULL)
-		return (false);
-	n = (size_t)(colon - arg);
-	if (n == 0 || n >= sizeof(sel))
-		return (false);
-	memcpy(sel, arg, n);
-	sel[n] = '\0';
-	if (!sel_parse(sel, &t->sel) || colon[1] < '0' || colon[1] > '9')
-		return (false);
-	reg = strtoul(colon + 1, &end, 10);
-	if (*end != '\0' || reg < PCIR_BAR(0) || reg > PCIR_BAR(BARS_MAX - 1) ||
-	    reg % sizeof(uint32_t) != 0)
-		return (false);
-	t->reg = (int)reg;
-	return (true);
-}
-
-bool
-write_target_allowed(const struct options *o, const struct pcisel *sel,
-    int reg)
-{
-
-	for (size_t i = 0; i < o->nallow; i++)
-		if (o->allow[i].reg == reg && sel_equal(&o->allow[i].sel, sel))
-			return (true);
-	return (false);
-}
-
 static void
 write_ids(struct write_ids *w, const char *selstr, int reg, const char *tag)
 {
@@ -206,6 +132,8 @@ write_ids(struct write_ids *w, const char *selstr, int reg, const char *tag)
 		    width[i]);
 	bar_measure_id(w->bad, sizeof(w->bad), selstr, reg, tag,
 	    "write_readback_mismatches");
+	bar_measure_id(w->alias, sizeof(w->alias), selstr, reg, tag,
+	    "alias_readback_matches");
 }
 
 static void
@@ -218,6 +146,8 @@ write_mark(struct bench *b, const struct write_ids *w,
 		    why);
 	bench_unavailable(b, w->bad, "Words that did not read back", code,
 	    why);
+	bench_unavailable(b, w->alias, "Read-only mapping reads what was "
+	    "written", code, why);
 }
 
 /* One guarded pass; false and the reason if it faulted. */
@@ -356,6 +286,8 @@ write_attr(struct bench *b, int fd, const struct devinfo *di,
 	    (uintptr_t)write_window_offset(bar->length, span));
 	if (write_probe(b, &w, p, stop)) {
 		if (write_timed(b, &w, p, span, why, sizeof(why))) {
+			bar_alias_check(b, fd, di, bar, span, selstr,
+			    write_attr_tag(ai), write_seeds[WRITE_WIDTH_16]);
 			next = WRITE_NEXT_GO_ON;
 		} else {
 			write_mark(b, &w, UNAVAILABLE_FAULTED, why);
@@ -401,6 +333,29 @@ write_span(const struct options *o, const struct bar *bar)
 	return (span);
 }
 
+/*
+ * The copies of the C library follow the stores: made only into a BAR whose
+ * stores went through, said again when none were made.
+ */
+static void
+copies_after(struct bench *b, int fd, const struct devinfo *di,
+    const struct bar *bar, uint64_t span, const char *selstr,
+    const char *refusal)
+{
+	const struct bar_ref *old = write_stopped(b, &di->sel, bar->reg);
+	char msg[REASON_MAX];
+
+	if (refusal != NULL) {
+		snprintf(msg, sizeof(msg), "nothing was written: %s", refusal);
+		bar_copy_mark(b, selstr, bar->reg, UNAVAILABLE_NOT_WRITABLE,
+		    msg);
+	} else if (old != NULL) {
+		bar_copy_mark(b, selstr, bar->reg, old->code, old->reason);
+	} else {
+		bar_copy_run(b, fd, di, bar, span, selstr);
+	}
+}
+
 void
 bar_write_run(struct bench *b, int fd, const struct options *o,
     const struct devinfo *di, const struct bar *bar, const char *refusal)
@@ -434,42 +389,5 @@ bar_write_run(struct bench *b, int fd, const struct options *o,
 			write_stop(b, &di->sel, &stop);
 		}
 	}
-}
-
-/* Is there, in the list, a display device with this prefetchable BAR? */
-static bool
-write_target_found(const struct bench *b, const struct options *o,
-    const struct write_target *t)
-{
-
-	if (o->have_dev && !sel_equal(&o->dev, &t->sel))
-		return (true);		/* left out by --device, not by mistake */
-	for (size_t d = 0; d < b->devs.n; d++) {
-		const struct devinfo *di = &b->devs.dev[d];
-
-		if (!di->display || !sel_equal(&di->sel, &t->sel))
-			continue;
-		for (size_t i = 0; i < di->nbar; i++)
-			if (di->bar[i].reg == t->reg && di->bar[i].prefetchable)
-				return (true);
-	}
-	return (false);
-}
-
-void
-bar_write_unmatched(struct bench *b, const struct options *o)
-{
-	char selstr[SEL_TEXT_MAX], id[MEASURE_ID_MAX];
-
-	for (size_t i = 0; i < o->nallow; i++) {
-		if (write_target_found(b, o, &o->allow[i]))
-			continue;
-		sel_format(&o->allow[i].sel, selstr, sizeof(selstr));
-		snprintf(id, sizeof(id), "bar." SEL_PREFIX "%s.reg%d.write",
-		    selstr, o->allow[i].reg);
-		bench_unavailable(b, id, "BAR stores", UNAVAILABLE_NO_DEVICE,
-		    "--allow-write names no prefetchable memory BAR of a display "
-		    "device; nothing was written; run --list and copy the "
-		    "selector and the register of the BAR from it");
-	}
+	copies_after(b, fd, di, bar, span, selstr, refusal);
 }
