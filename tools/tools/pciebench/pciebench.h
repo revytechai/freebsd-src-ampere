@@ -30,7 +30,7 @@
 /* The version of the tool and of the schema of its JSON, as strings. */
 #define	PCIEBENCH_VERSION	"1.0.0"
 #define	PCIEBENCH_SCHEMA_NAME	"pciebench.result"
-#define	PCIEBENCH_SCHEMA_VERSION	"2.2.0"
+#define	PCIEBENCH_SCHEMA_VERSION	"2.3.0"
 #define	PCIEBENCH_LIST_SCHEMA_NAME	"pciebench.list"
 #define	PCIEBENCH_LIST_SCHEMA_VERSION	"1.1.0"
 
@@ -98,6 +98,8 @@ struct hostinfo {
 /* The id of a measure of one attribute of one BAR: bar.pciSEL.regN.TAG.NAME. */
 void	bar_measure_id(char *buf, size_t len, const char *selstr, int reg,
 	    const char *tag, const char *name);
+/* The request flags that make a mapping of this access; 0 is read-only. */
+int	bar_access_flags(enum map_access access);
 /* One PCIOCBARMMAP request; 0, or -1 with errno.  flags 0 is read-only. */
 int	bar_mmap(int fd, const struct pcisel *sel, int reg, int flags,
 	    int memattr, struct pci_bar_mmap *pbm);
@@ -119,8 +121,12 @@ int	bar_mmap(int fd, const struct pcisel *sel, int reg, int flags,
 #endif
 /* Is this one of the Device attributes (the only ones a store may go through)? */
 bool	bar_attr_is_device(int memattr);
-/* The attributes that BAR mappings are asked for, in the order they are read. */
-size_t	bar_attr_count(void);
+/*
+ * The attributes that a mapping that cannot write is asked for, in the order
+ * they are read; the row of a mapping that can write is not one of them, and
+ * is never written through.
+ */
+size_t	bar_read_only_attr_count(void);
 const char	*bar_attr_tag(size_t attr);
 int	bar_attr_value(size_t attr);
 /*

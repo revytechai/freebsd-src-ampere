@@ -1,7 +1,7 @@
 {
   "$schema": "https://json-schema.org/draft/2020-12/schema",
-  "$id": "pciebench.result/2.2.0",
-  "title": "pciebench.result 2.2.0",
+  "$id": "pciebench.result/2.3.0",
+  "title": "pciebench.result 2.3.0",
   "description": "The result of a pciebench run.  Additive changes bump the minor version; any other change is a new major version.",
   "type": "object",
   "additionalProperties": false,
@@ -142,6 +142,12 @@
           },
           "asked": {
             "type": "string"
+          },
+          "access": {
+            "enum": [
+              "read-only",
+              "read-write"
+            ]
           },
           "asked_value": {
             "type": "integer",

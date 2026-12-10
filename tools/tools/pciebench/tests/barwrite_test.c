@@ -39,6 +39,8 @@
 #define	ATTRS		2
 #define	WRITE_ATTRS	(ATTRS + 1)		/* Device, wc, uc */
 #define	KINDS		2
+/* The read-write row asks for one read-write mapping per run, and never stores. */
+#define	RW_READ_ROW	1
 #define	PAGE		4096
 #define	EXIT_TEST_SETUP	2
 
@@ -211,7 +213,7 @@ test_nothing_is_written_without_the_option(void)
 		options(&o, other_targets[i]);
 		bench_init(&b, 1);
 		run(&b, &d, &o);
-		CHECK(rw_requests == 0);
+		CHECK(rw_requests == RW_READ_ROW);
 		CHECK(ro_requests > 0);
 		CHECK(count_with(&b, "write_") == 0);
 		CHECK(all_zero(ram, BAR_BYTES));
@@ -236,7 +238,7 @@ test_only_the_last_window_is_written(void)
 	options(&o, "0:13:1:0:20");
 	bench_init(&b, 1);
 	run(&b, &d, &o);
-	CHECK(rw_requests == WRITE_ATTRS);
+	CHECK(rw_requests == WRITE_ATTRS + RW_READ_ROW);
 	CHECK(normal_rw_requests == 0);
 	for (int a = 0; a < WRITE_ATTRS; a++) {
 		for (int k = 0; k < KINDS; k++) {
@@ -288,8 +290,8 @@ test_a_normal_attribute_is_never_stored_through(void)
 	options(&o, "0:13:1:0:20");
 	bench_init(&b, 1);
 	run(&b, &d, &o);
-	CHECK(rw_requests == WRITE_ATTRS);
-	CHECK(normal_rw_requests == ATTRS);
+	CHECK(rw_requests == WRITE_ATTRS + RW_READ_ROW);
+	CHECK(normal_rw_requests == ATTRS + RW_READ_ROW);
 	m = find(&b, "bar.pci0:13:1:0.reg20.dev.write_bw_16");
 	CHECK(m != NULL && m->nvalues == 1);
 	for (size_t i = 0; i < b.nm; i++) {
@@ -325,7 +327,7 @@ test_a_fault_is_a_result_and_stops_the_writes(void)
 	bench_init(&b, ATTRS);
 	run(&b, &d, &o);
 	/* wc faulted at the probe; uc, and the next run, ask for nothing. */
-	CHECK(rw_requests == 1);
+	CHECK(rw_requests == RW_READ_ROW + 1);
 	m = find(&b, "bar.pci0:13:1:0.reg20.dev.write_bw_8");
 	CHECK(m != NULL && m->unavailable == UNAVAILABLE_FAULTED);
 	if (m != NULL)
@@ -337,7 +339,7 @@ test_a_fault_is_a_result_and_stops_the_writes(void)
 		CHECK(strstr(m->reason, "faulted at address") != NULL);
 	b.run = 1;
 	run(&b, &d, &o);
-	CHECK(rw_requests == 1);
+	CHECK(rw_requests == 2 * RW_READ_ROW + 1);
 	CHECK(all_zero(ram, BAR_BYTES));
 	bench_free(&b);
 }
@@ -357,7 +359,7 @@ test_a_fault_half_way_leaves_no_half_measure(void)
 	options(&o, "0:13:1:0:20");
 	bench_init(&b, 1);
 	run(&b, &d, &o);
-	CHECK(rw_requests == 1);
+	CHECK(rw_requests == RW_READ_ROW + 1);
 	CHECK(count_with(&b, "reg20.dev.write_bw_8") == 1);
 	m = find(&b, "bar.pci0:13:1:0.reg20.dev.write_bw_8");
 	CHECK(m != NULL && m->nvalues == 0 &&
@@ -403,7 +405,7 @@ test_a_driver_that_owns_the_device_is_never_written_to(void)
 	options(&o, "0:13:1:0:20");
 	bench_init(&b, 1);
 	run(&b, &d, &o);
-	CHECK(rw_requests == 0);
+	CHECK(rw_requests == RW_READ_ROW);
 	m = find(&b, "bar.pci0:13:1:0.reg20.dev.write_bw_16");
 	CHECK(m != NULL && m->unavailable == UNAVAILABLE_NOT_WRITABLE);
 	if (m != NULL)
@@ -425,7 +427,7 @@ test_a_target_that_is_not_a_display_bar_is_said(void)
 	options(&o, "0:5:0:0:20");		/* no such device */
 	bench_init(&b, 1);
 	run(&b, &d, &o);
-	CHECK(rw_requests == 0);
+	CHECK(rw_requests == RW_READ_ROW);
 	m = find(&b, "bar.pci0:5:0:0.reg20.write");
 	CHECK(m != NULL && m->unavailable == UNAVAILABLE_NO_DEVICE);
 	if (m != NULL)

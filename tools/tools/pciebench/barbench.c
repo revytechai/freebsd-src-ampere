@@ -45,19 +45,30 @@
 #define	LCG_SEED		0x9e3779b97f4a7c15ULL
 /* The bits of the generator that are used: the high ones are the better. */
 #define	LCG_SHIFT		17
-/* The depth of the capability walk, so that a loop in the list ends. */
-#define	CAP_WALK_MAX		48
-#define	CAP_PTR_MASK		0xfc
 
+/*
+ * The rows of the reads, in the order they take their windows: a mapping that
+ * cannot write, as write-combining and as uncacheable, and then one that can,
+ * as write-combining, which is read and never written.  The rows that cannot
+ * write come first: they are the attributes the write test and the other
+ * callers know (bar_read_only_attr_count), and the rw row follows them.
+ */
 static const struct {
 	const char	*tag;		/* in the id of the measure */
 	const char	*asked;		/* as the tool and the mapping say it */
 	int		value;
+	enum map_access	access;
 } attrs[] = {
-	{ "wc", "write-combining",
-	    VM_MEMATTR_WRITE_COMBINING },
-	{ "uc", "uncacheable", VM_MEMATTR_UNCACHEABLE },
+	{ "wc", "write-combining", VM_MEMATTR_WRITE_COMBINING,
+	    MAP_ACCESS_READ_ONLY },
+	{ "uc", "uncacheable", VM_MEMATTR_UNCACHEABLE,
+	    MAP_ACCESS_READ_ONLY },
+	{ "rw", "write-combining", VM_MEMATTR_WRITE_COMBINING,
+	    MAP_ACCESS_READ_WRITE },
 };
+
+/* The rows that cannot write: the first ones of the table. */
+#define	ATTRS_READ_ONLY		2
 
 bool
 bar_attr_is_device(int memattr)
@@ -74,10 +85,10 @@ bar_attr_is_device(int memattr)
 }
 
 size_t
-bar_attr_count(void)
+bar_read_only_attr_count(void)
 {
 
-	return (nitems(attrs));
+	return (ATTRS_READ_ONLY);
 }
 
 const char *
@@ -124,87 +135,6 @@ memattr_name(int value)
 		return ("uncacheable");
 #endif
 	return ("unknown");
-}
-
-/* A configuration read of a device that is gone or powered off is all ones. */
-#define	CFG_ALL_ONES_16		0xffff
-
-/*
- * The power state of the device: true when the Power Management capability
- * says D0, or when the device has none (it is then always on); false when it
- * says anything else, or when the capability list cannot be read.
- */
-static bool
-power_is_d0(int fd, const struct pcisel *sel, char *why, size_t len)
-{
-	uint32_t status, ptr, id, next, pmcs;
-
-	if (!pci_cfg_read(fd, sel, PCIR_STATUS, sizeof(uint16_t), &status)) {
-		snprintf(why, len, "the status register cannot be read");
-		return (false);
-	}
-	if ((status & PCIM_STATUS_CAPPRESENT) == 0)
-		return (true);
-	if (!pci_cfg_read(fd, sel, PCIR_CAP_PTR, sizeof(uint8_t), &ptr)) {
-		snprintf(why, len, "the power state is not known");
-		return (false);
-	}
-	for (int hop = 0; hop < CAP_WALK_MAX; hop++) {
-		ptr &= CAP_PTR_MASK;
-		if (ptr == 0)
-			return (true);
-		if (!pci_cfg_read(fd, sel, (int)ptr + PCICAP_ID,
-		    sizeof(uint8_t), &id) || !pci_cfg_read(fd, sel,
-		    (int)ptr + PCICAP_NEXTPTR, sizeof(uint8_t), &next)) {
-			snprintf(why, len, "the power state is not known");
-			return (false);
-		}
-		if (id != PCIY_PMG) {
-			ptr = next;
-			continue;
-		}
-		if (!pci_cfg_read(fd, sel, (int)ptr + PCIR_POWER_STATUS,
-		    sizeof(uint16_t), &pmcs)) {
-			snprintf(why, len, "the power state is not known");
-			return (false);
-		}
-		if ((pmcs & PCIM_PSTAT_DMASK) != PCIM_PSTAT_D0) {
-			snprintf(why, len, "the device is not in power state D0");
-			return (false);
-		}
-		return (true);
-	}
-	snprintf(why, len, "the capability list does not end");
-	return (false);
-}
-
-/*
- * Is a read of the BAR safe: the device answers (a read of all ones is a
- * device that is gone or off), memory decoding is on, and it is in D0 (a
- * device in a lower power state may not answer, and a read that is not
- * answered is an error on the bus).  Only configuration reads; any doubt is
- * a no.
- */
-bool
-bar_readable(int fd, const struct pcisel *sel, char *why, size_t len)
-{
-	uint32_t vendor, cmd;
-
-	if (!pci_cfg_read(fd, sel, PCIR_VENDOR, sizeof(uint16_t), &vendor) ||
-	    vendor == CFG_ALL_ONES_16) {
-		snprintf(why, len, "the device does not answer");
-		return (false);
-	}
-	if (!pci_cfg_read(fd, sel, PCIR_COMMAND, sizeof(uint16_t), &cmd) ||
-	    cmd == CFG_ALL_ONES_16) {
-		snprintf(why, len, "the command register cannot be read");
-		return (false);
-	}
-	if ((cmd & PCIM_CMD_MEMEN) == 0) {
-		snprintf(why, len, "memory decoding is off");
-		return (false);
-	}
-	return (power_is_d0(fd, sel, why, len));
 }
 
 /*
@@ -295,17 +225,19 @@ mark_all(struct bench *b, const struct bar_ids *i, enum unavailable_code code,
 
 static void
 record_mapping(struct bench *b, const struct pcisel *sel, int reg,
-    const char *asked, int asked_value, int granted)
+    const char *asked, int asked_value, enum map_access access, int granted)
 {
 	struct mapping m;
 
 	for (size_t i = 0; i < b->nmap; i++)
 		if (sel_equal(&b->map[i].sel, sel) && b->map[i].reg == reg &&
-		    b->map[i].asked_value == asked_value)
+		    b->map[i].asked_value == asked_value &&
+		    b->map[i].access == access)
 			return;
 	memset(&m, 0, sizeof(m));
 	m.sel = *sel;
 	m.reg = reg;
+	m.access = access;
 	strlcpy(m.asked, asked, sizeof(m.asked));
 	m.asked_value = asked_value;
 	m.granted_value = granted;
@@ -361,6 +293,17 @@ bar_measure_window(struct bench *b, const char *selstr, int reg,
 	(void)sink;
 }
 
+/*
+ * The rows that take a window of their own in a turn: all of them when the BAR
+ * has a window for each, the ones that cannot write when it has only those.
+ */
+static size_t
+turn_width(uint64_t nwin)
+{
+
+	return (nwin >= nitems(attrs) ? nitems(attrs) : ATTRS_READ_ONLY);
+}
+
 static void
 one_attr(struct bench *b, int fd, const struct options *o,
     const struct devinfo *di, const struct bar *bar, size_t ai)
@@ -370,6 +313,7 @@ one_attr(struct bench *b, int fd, const struct options *o,
 	char selstr[SEL_TEXT_MAX];
 	char why[REASON_MAX];
 	uint64_t span, nwin;
+	size_t turn;
 	const volatile uint64_t *p;
 
 	sel_format(&di->sel, selstr, sizeof(selstr));
@@ -383,33 +327,45 @@ one_attr(struct bench *b, int fd, const struct options *o,
 		return;
 	}
 	nwin = bar->length / span;
-	if (nwin < nitems(attrs)) {
+	if (nwin < ATTRS_READ_ONLY) {
 		char have[SIZE_TEXT_MAX];
 
 		size_format(span, have, sizeof(have));
 		snprintf(why, sizeof(why), "the BAR holds %ju window of %s "
 		    "and there are %zu attributes, each of which needs a "
 		    "window of its own; reduce --bar-span or read a larger "
-		    "BAR", (uintmax_t)nwin, have, nitems(attrs));
+		    "BAR", (uintmax_t)nwin, have, (size_t)ATTRS_READ_ONLY);
 		mark_all(b, &i, UNAVAILABLE_TOO_SMALL, why);
 		return;
 	}
-	/* Read-only: no write flag. */
-	if (bar_mmap(fd, &di->sel, bar->reg, 0, attrs[ai].value, &pbm) != 0) {
+	turn = turn_width(nwin);
+	if (ai >= turn) {
+		snprintf(why, sizeof(why), "the BAR holds %ju windows and the "
+		    "row of a mapping that can write needs a third, of its own; "
+		    "reduce --bar-span or read a larger BAR", (uintmax_t)nwin);
+		mark_all(b, &i, UNAVAILABLE_TOO_SMALL, why);
+		return;
+	}
+	/* Whether the flags say write is the row's own: the loads never store. */
+	if (bar_mmap(fd, &di->sel, bar->reg, bar_access_flags(attrs[ai].access),
+	    attrs[ai].value, &pbm) != 0) {
 		snprintf(why, sizeof(why), "PCIOCBARMMAP: %s; the kernel "
-		    "refused the mapping, see dmesg", strerror(errno));
+		    "refused %s, see dmesg", strerror(errno),
+		    attrs[ai].access == MAP_ACCESS_READ_WRITE ?
+		    "a mapping that can be written through (this row needs a "
+		    "BAR the kernel will map for writing, which takes root)" :
+		    "the mapping");
 		mark_all(b, &i, UNAVAILABLE_MAP_REFUSED, why);
 		return;
 	}
 	record_mapping(b, &di->sel, bar->reg, attrs[ai].asked,
-	    attrs[ai].value, pbm.pbm_memattr);
+	    attrs[ai].value, attrs[ai].access, pbm.pbm_memattr);
 	/* Each attribute of each run takes the next window in turn. */
 	p = (const volatile uint64_t *)(uintptr_t)((uintptr_t)pbm.pbm_map_base +
 	    (uintptr_t)pbm.pbm_bar_off + (uintptr_t)(bar_window_index(
-	    (uint64_t)b->run, ai, nitems(attrs), nwin) * span));
+	    (uint64_t)b->run, ai, turn, nwin) * span));
 	bar_measure_window(b, selstr, bar->reg, attrs[ai].tag, p, span,
-	    o->rand_loads, bar_window_fresh((uint64_t)b->run, ai,
-	    nitems(attrs), nwin));
+	    o->rand_loads, bar_window_fresh((uint64_t)b->run, ai, turn, nwin));
 	munmap(pbm.pbm_map_base, pbm.pbm_map_length);
 }
 

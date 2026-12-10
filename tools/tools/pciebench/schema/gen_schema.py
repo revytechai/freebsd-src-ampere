@@ -14,7 +14,7 @@ import os
 import sys
 
 # The version of each document, as the tool writes it (pciebench.h).
-RESULT_VERSION = "2.2.0"
+RESULT_VERSION = "2.3.0"
 LIST_VERSION = "1.1.0"
 COMPARE_VERSION = "1.2.0"
 DEVPERF_VERSION = "1.1.0"
@@ -147,8 +147,11 @@ RESULT = document(
      "measures": array(ref("measure")),
      "mappings": array(obj({
          KEY_DEVICE: ref("selector"), "reg": UINT,
-         "asked": STR, "asked_value": UINT,
-         "granted": STR, "granted_value": UINT})),
+         "asked": STR, "access": {"enum": ["read-only", "read-write"]},
+         "asked_value": UINT,
+         "granted": STR, "granted_value": UINT},
+         [KEY_DEVICE, "reg", "asked", "asked_value", "granted",
+          "granted_value"])),
      "sysctls": array(obj({
          "name": STR,
          "kind": {"enum": ["u64", "bool", TYPE_STRING]},

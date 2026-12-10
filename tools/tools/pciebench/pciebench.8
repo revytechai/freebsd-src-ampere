@@ -197,6 +197,21 @@ kernel may give another attribute than the one that was asked for.
 .It Li bar.pci Ns Ar D:B:S:F Ns Li .reg Ns Ar R Ns Li .{wc,uc}.random_latency
 The same, as random loads each of which depends on the value of the one
 before, in nanoseconds per load.
+.It Li bar.pci Ns Ar D:B:S:F Ns Li .reg Ns Ar R Ns Li .rw.stream_bw_first , bar.pci Ns Ar D:B:S:F Ns Li .reg Ns Ar R Ns Li .rw.stream_bw_second , bar.pci Ns Ar D:B:S:F Ns Li .reg Ns Ar R Ns Li .rw.random_latency
+The same three measures through a mapping that can be written through
+.Pq Dv PCIIO_BAR_MMAP_RW ,
+asked for as write-combining, and only ever read: the cost of a read through a
+mapping that may write, which a kernel may give another attribute than the one
+of a mapping that may not.
+The row takes a window of its own, the third of a turn; on a BAR with only two
+windows its measures are listed as not available, with the reason
+.Dq too small ,
+and the two read-only rows are measured as before.
+Every mapping is reported with its access,
+.Li read-only
+or
+.Li read-write ,
+beside what was asked and what the kernel granted.
 .It Li bar.pci Ns Ar D:B:S:F Ns Li .reg Ns Ar R Ns Li .{dev,wc,uc}.write_bw_8 , bar.pci Ns Ar D:B:S:F Ns Li .reg Ns Ar R Ns Li .{dev,wc,uc}.write_bw_16
 Only for a BAR that
 .Fl -allow-write

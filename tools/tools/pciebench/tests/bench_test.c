@@ -84,6 +84,21 @@ main(void)
 	CHECK(a == c);
 	CHECK(b.nsc == 1);
 
+	/* A mapping whose access is no access is not kept, and is counted. */
+	{
+		struct mapping m;
+		size_t dropped = b.dropped;
+
+		memset(&m, 0, sizeof(m));
+		m.access = MAP_ACCESS_COUNT;
+		bench_add_mapping(&b, &m);
+		CHECK(b.nmap == 0);
+		CHECK(b.dropped == dropped + 1);
+		m.access = MAP_ACCESS_READ_WRITE;
+		bench_add_mapping(&b, &m);
+		CHECK(b.nmap == 1);
+	}
+
 	CHECK_STR(role_word(ROLE_PROBE), "probe");
 	CHECK_STR(direction_word(DIR_LOWER_IS_BETTER), "lower_is_better");
 	CHECK_STR(sysctl_kind_word(SYSCTL_KIND_BOOL), "bool");

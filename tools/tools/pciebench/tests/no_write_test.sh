@@ -23,6 +23,11 @@ tool_check() {
 	grep -n -E 'PCIOCWRITE|PCIOCBARIO|PCIIO_BAR_MMAP_RW|PROT_WRITE|PCIOCATTACHED' \
 	    "$1/cfgbench.c" "$1/barbench.c" "$1/devlist.c" "$1/pcicfg.c" \
 	    "$1/pciebench.c"
+	# The file that names the flag of a mapping that can write holds no store.
+	# It has no assignment at all (only comparisons), no volatile and no call
+	# that moves bytes: a store of any spelling needs one of them.
+	grep -n -E '[^=!<>]=[^=]|volatile|mem(cpy|set|move)\(|atomic|write_|bar_write_run\(' \
+	    "$1/baraccess.c"
 	# The stores of the write test are called from one place, under the gate.
 	grep -n -E 'write_stores_[0-9]+\(|bar_write_run\(' \
 	    "$1/cfgbench.c" "$1/devlist.c" "$1/pcicfg.c" "$1/pciebench.c" \
@@ -94,6 +99,11 @@ try barbench.c 'void f(struct bench *b, int fd, struct options *o, struct devinf
 try barbench.c 'void f(volatile uint64_t *p) { write_stores_8(p, 8, 1); }'
 try cfgbench.c 'void f(volatile uint64_t *p) { write_stores_16((volatile __uint128_t *)p, 8, 1); }'
 try barbench.c 'int w = PCIIO_BAR_MMAP_RW;'
+try baraccess.c 'void f(volatile uint64_t *p) { write_stores_8(p, 8, 1); }'
+try baraccess.c 'void f(void *p, const void *s) { memcpy(p, s, 8); }'
+try baraccess.c 'void f(void *p) { *(volatile uint64_t *)p = 0; }'
+try baraccess.c 'void f(void *p) { *(uint64_t *)p = 0; }'
+try baraccess.c 'void f(void *p, void *s) { memmove(p, s, 8); }'
 try kmod/pciebench_probe.c 'void f(void *va) { memset(__DEVOLATILE(void *, va), 0, 8); }'
 try kmod/pciebench_probe.c 'void f(volatile uint64_t *va) { *va = 0; }'
 try kmod/pciebench_probe.c 'void f(volatile uint64_t *va) { write_stores_8(va, 8, 1); }'

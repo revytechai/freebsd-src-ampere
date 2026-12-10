@@ -67,7 +67,7 @@ static size_t
 write_attr_count(void)
 {
 
-	return (bar_attr_count() + 1);
+	return (bar_read_only_attr_count() + 1);
 }
 
 static const char *

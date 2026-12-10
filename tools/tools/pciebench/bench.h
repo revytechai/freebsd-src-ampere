@@ -69,10 +69,18 @@ struct measure {
 	size_t			nfailed;	/* runs with no value, after some had */
 };
 
+/* Whether a mapping can be written through: the kernel keys its attribute on it. */
+enum map_access {
+	MAP_ACCESS_READ_ONLY,
+	MAP_ACCESS_READ_WRITE,
+	MAP_ACCESS_COUNT,		/* the number of accesses: keep last */
+};
+
 /* What the kernel granted for a mapping that was asked for as an attribute. */
 struct mapping {
 	struct pcisel	sel;
 	int		reg;
+	enum map_access	access;
 	char		asked[MEASURE_UNIT_MAX];
 	int		asked_value;
 	int		granted_value;
@@ -138,6 +146,8 @@ struct sysctl_obs	*bench_sysctl(struct bench *b, const char *name,
 	    enum sysctl_kind kind);
 const char	*unavailable_word(enum unavailable_code c);
 const char	*role_word(enum measure_role r);
+/* The word of an access in the report: "read-only", "read-write". */
+const char	*map_access_word(enum map_access a);
 const char	*direction_word(enum measure_direction d);
 const char	*sysctl_kind_word(enum sysctl_kind k);
 /* Monotonic time in nanoseconds. */

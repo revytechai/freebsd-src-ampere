@@ -20,6 +20,8 @@
 #define	WINDOW_WORDS	64
 #define	TEST_LOADS	16
 #define	ATTRS		2
+/* The rows of the reads: the two attributes, and the one that can write. */
+#define	ROWS		(ATTRS + 1)
 
 bool
 pci_cfg_read(int fd __unused, const struct pcisel *sel __unused, int reg,
@@ -198,14 +200,14 @@ test_too_few_windows(void)
 {
 	struct bench b;
 	struct devinfo d;
-	static const char *const attr[] = { "wc", "uc" };
+	static const char *const attr[] = { "wc", "uc", "rw" };
 	static const char *const kind[] = { "stream_bw_first",
 	    "stream_bw_second", "random_latency" };
 	char id[MEASURE_ID_MAX];
 
 	run_with_windows(&b, &d, ATTRS - 1);
-	CHECK(b.nm == ATTRS * 3);
-	for (size_t a = 0; a < ATTRS; a++) {
+	CHECK(b.nm == ROWS * 3);
+	for (size_t a = 0; a < ROWS; a++) {
 		for (size_t k = 0; k < 3; k++) {
 			const struct measure *m;
 
@@ -226,8 +228,12 @@ test_too_few_windows(void)
 	/* With a window for each attribute the BAR is tried (and the mapping
 	 * of the made-up device is refused by the kernel, not by the rule). */
 	run_with_windows(&b, &d, ATTRS);
-	for (size_t i = 0; i < b.nm; i++)
+	for (size_t i = 0; i < b.nm; i++) {
+		/* The row of a mapping that can write needs a third window. */
+		if (strstr(b.m[i].id, ".rw.") != NULL)
+			continue;
 		CHECK(b.m[i].unavailable != UNAVAILABLE_TOO_SMALL);
+	}
 	bench_free(&b);
 }
 

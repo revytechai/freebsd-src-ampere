@@ -188,10 +188,29 @@ bench_unavailable(struct bench *b, const char *id, const char *title,
 	strlcpy(m->reason, reason, sizeof(m->reason));
 }
 
+const char *
+map_access_word(enum map_access a)
+{
+
+	switch (a) {
+	case MAP_ACCESS_READ_ONLY:
+		return ("read-only");
+	case MAP_ACCESS_READ_WRITE:
+		return ("read-write");
+	default:
+		return ("invalid");
+	}
+}
+
 void
 bench_add_mapping(struct bench *b, const struct mapping *m)
 {
 
+	/* A mapping whose access is no access is not kept, and is counted. */
+	if ((unsigned)m->access >= MAP_ACCESS_COUNT) {
+		b->dropped++;
+		return;
+	}
 	if (!grow((void **)&b->map, b->nmap, &b->mapcap, sizeof(*b->map)))
 		return;
 	b->map[b->nmap++] = *m;

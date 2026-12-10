@@ -121,8 +121,9 @@ report_text(FILE *out, const struct bench *b, const struct options *o,
 		fprintf(out, "  none\n");
 	for (size_t i = 0; i < b->nmap; i++) {
 		sel_format(&b->map[i].sel, selstr, sizeof(selstr));
-		fprintf(out, "  pci%s reg %d: asked %s, got %s\n", selstr,
-		    b->map[i].reg, b->map[i].asked, b->map[i].granted);
+		fprintf(out, "  pci%s reg %d: asked %s, access %s,\n"
+		    "      got %s\n", selstr, b->map[i].reg, b->map[i].asked,
+		    map_access_word(b->map[i].access), b->map[i].granted);
 	}
 	fprintf(out, "\nSysctls of the Device mappings of PCIe windows, "
 	    "after each run:\n");

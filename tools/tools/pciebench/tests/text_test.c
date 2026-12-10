@@ -58,6 +58,14 @@ main(void)
 	    "the device is not in power state D0 and a read of it may not be "
 	    "answered, so the tool leaves it alone and says so, wide");
 	b.dropped = 3;
+	{
+		struct mapping m = { .reg = 20, .asked_value = 3,
+		    .granted_value = 6, .access = MAP_ACCESS_READ_WRITE };
+
+		strlcpy(m.asked, "write-combining", sizeof(m.asked));
+		strlcpy(m.granted, "device-nGnRE-bulk", sizeof(m.granted));
+		bench_add_mapping(&b, &m);
+	}
 	f = open_memstream(&text, &len);
 	report_text(f, &b, &o, &h);
 	fclose(f);
@@ -69,6 +77,8 @@ main(void)
 	CHECK(strstr(text, "128 CPUs") != NULL);
 	CHECK(strstr(text, "not available (not readable)") != NULL);
 	CHECK(strstr(text, "wide") != NULL);
+	CHECK(strstr(text, "asked write-combining, access read-write,\n"
+	    "      got device-nGnRE-bulk") != NULL);
 	CHECK(longest_line(text) <= REPORT_WIDTH_LIMIT);
 	free(text);
 	bench_free(&b);

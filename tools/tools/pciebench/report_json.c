@@ -245,6 +245,8 @@ report_json(FILE *out, const struct bench *b, const struct options *o,
 		jsonw_u64(&w, (uint64_t)b->map[i].reg);
 		jsonw_key(&w, "asked");
 		jsonw_string(&w, b->map[i].asked);
+		jsonw_key(&w, "access");
+		jsonw_string(&w, map_access_word(b->map[i].access));
 		jsonw_key(&w, "asked_value");
 		jsonw_u64(&w, (uint64_t)b->map[i].asked_value);
 		jsonw_key(&w, "granted");

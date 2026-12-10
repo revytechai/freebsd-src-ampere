@@ -9,8 +9,8 @@
 PROG=		pciebench
 .MAIN:		all
 SRCS=		pciebench.c bench.c devlist.c pcicfg.c stats.c jsonw.c version.c \
-		cfgbench.c barbench.c barwrite.c ctlbench.c sysobs.c hostinfo.c \
-		report_text.c report_json.c
+		cfgbench.c barbench.c barready.c baraccess.c barwrite.c \
+		ctlbench.c sysobs.c hostinfo.c report_text.c report_json.c
 MAN=		pciebench.8
 WARNS?=		6
 CFLAGS+=	-Werror -std=gnu17
@@ -22,7 +22,7 @@ TESTDIR=	${.OBJDIR}/tests
 # test of a header alone (keepplan, window) lists stats.c, which it does not
 # use: the rule below needs one source to link.
 TESTS=		stats jsonw version bench devlist devlist_read stream sysnum \
-		barsafe barpass barwrite writepat keepplan seriesnames window holdtab text cfg
+		barsafe barpass barrw barwrite writepat keepplan seriesnames window holdtab text cfg
 TESTSRC_stats=	stats.c
 TESTSRC_jsonw=	jsonw.c
 TESTSRC_version=	version.c jsonw.c
@@ -33,10 +33,11 @@ TESTSRC_stream=	stats.c
 TESTSRC_sysnum=	stats.c
 TESTSRC_text=	report_text.c bench.c devlist.c pcicfg.c stats.c
 TESTSRC_cfg=	cfgbench.c bench.c devlist.c
-TESTSRC_barsafe=	barbench.c barwrite.c report_text.c bench.c devlist.c stats.c
-TESTSRC_barpass=	barbench.c barwrite.c report_text.c bench.c devlist.c stats.c
-TESTSRC_barwrite=	barwrite.c barbench.c report_text.c bench.c devlist.c stats.c
-TESTSRC_writepat=	barwrite.c barbench.c report_text.c bench.c devlist.c stats.c
+TESTSRC_barsafe=	barbench.c barready.c baraccess.c barwrite.c report_text.c bench.c devlist.c stats.c
+TESTSRC_barpass=	barbench.c barready.c baraccess.c barwrite.c report_text.c bench.c devlist.c stats.c
+TESTSRC_barrw=	barbench.c barready.c baraccess.c barwrite.c report_text.c bench.c devlist.c stats.c
+TESTSRC_barwrite=	barwrite.c barbench.c barready.c baraccess.c report_text.c bench.c devlist.c stats.c
+TESTSRC_writepat=	barwrite.c barbench.c barready.c baraccess.c report_text.c bench.c devlist.c stats.c
 TESTSRC_seriesnames=	stats.c
 TESTSRC_keepplan=	stats.c
 TESTSRC_window=	stats.c

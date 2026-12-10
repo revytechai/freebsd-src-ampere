@@ -75,7 +75,12 @@ fill(struct bench *b)
 	strlcpy(m.asked, "write-combining", sizeof(m.asked));
 	m.asked_value = 3;
 	m.granted_value = 6;
+	m.access = MAP_ACCESS_READ_WRITE;
 	strlcpy(m.granted, "device-nGnRE-bulk", sizeof(m.granted));
+	bench_add_mapping(b, &m);
+	m.access = MAP_ACCESS_READ_ONLY;
+	m.granted_value = 1;
+	strlcpy(m.granted, "uncacheable", sizeof(m.granted));
 	bench_add_mapping(b, &m);
 }
 
