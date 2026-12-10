@@ -8,8 +8,9 @@
 # running, so that the kernel probe of the same kernel is loaded: A, B,
 # A-nodebug or B-nodebug.  Both are one word of letters, digits, dot, dash and
 # underscore.  Run as root.  The directory PERF_HOME (default: where this file
-# is) holds bin/pciebench, kmods/<TAG>/pciebench_kmod.ko and results/.  It reads
-# devices and writes only files under results/.  Nothing is waited for: the
+# is) holds bin/pciebench, kmods/<TAG>/pciebench_kmod.ko and results/.  Apart
+# from the write tests below it only reads devices, and it writes files under
+# results/.  Nothing is waited for: the
 # load and the uptime are recorded in meta.json, and the run goes on.  The
 # number of runs is the default of run_perf.py.  The run passes --writes, so the
 # write tests run: a pattern is written into the last window of every display BAR

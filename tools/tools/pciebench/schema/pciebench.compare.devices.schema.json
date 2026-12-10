@@ -1,7 +1,7 @@
 {
   "$schema": "https://json-schema.org/draft/2020-12/schema",
-  "$id": "pciebench.compare.devices/1.0.0",
-  "title": "pciebench.compare.devices 1.0.0",
+  "$id": "pciebench.compare.devices/1.1.0",
+  "title": "pciebench.compare.devices 1.1.0",
   "description": "The comparison of two kernels device by device that compare.py --json prints.  Additive changes bump the minor version; any other change is a new major version.",
   "type": "object",
   "additionalProperties": false,
@@ -35,6 +35,69 @@
         "fail",
         "no_device_in_both"
       ]
+    },
+    "mode": {
+      "enum": [
+        "fix",
+        "kept"
+      ]
+    },
+    "costs": {
+      "type": "array",
+      "items": {
+        "$ref": "#/$defs/cost"
+      }
+    },
+    "kernel_maps": {
+      "$ref": "#/$defs/kernel_maps"
+    },
+    "granted": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "side",
+          "device",
+          "bar",
+          "keep",
+          "wc",
+          "uc"
+        ],
+        "properties": {
+          "side": {
+            "enum": [
+              "base",
+              "series"
+            ]
+          },
+          "device": {
+            "type": "string"
+          },
+          "bar": {
+            "type": "integer",
+            "minimum": 0
+          },
+          "keep": {
+            "enum": [
+              "off",
+              "on"
+            ]
+          },
+          "wc": {
+            "type": "string"
+          },
+          "uc": {
+            "type": "string"
+          }
+        }
+      }
+    },
+    "kept_missing": {
+      "type": "array",
+      "items": {
+        "type": "string"
+      }
     },
     "boots": {
       "type": "object",
@@ -187,6 +250,12 @@
         "id": {
           "type": "string"
         },
+        "class": {
+          "enum": [
+            "unchanged_by_fix",
+            "changed_by_fix"
+          ]
+        },
         "unit": {
           "type": "string"
         },
@@ -228,8 +297,144 @@
             "faster",
             "slower",
             "changed",
-            "lost"
+            "lost",
+            "not judged"
           ]
+        },
+        "note": {
+          "type": "string"
+        }
+      }
+    },
+    "cost": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "id",
+        "class",
+        "unit",
+        "direction",
+        "base",
+        "series",
+        "spread_base",
+        "spread_series",
+        "factor",
+        "delta_percent",
+        "verdict"
+      ],
+      "properties": {
+        "id": {
+          "type": "string"
+        },
+        "class": {
+          "enum": [
+            "unchanged_by_fix",
+            "changed_by_fix"
+          ]
+        },
+        "unit": {
+          "type": "string"
+        },
+        "direction": {
+          "enum": [
+            "higher_is_better",
+            "lower_is_better",
+            "neutral"
+          ]
+        },
+        "base": {
+          "$ref": "#/$defs/side"
+        },
+        "series": {
+          "$ref": "#/$defs/side"
+        },
+        "spread_base": {
+          "type": "number"
+        },
+        "spread_series": {
+          "type": "number"
+        },
+        "factor": {
+          "type": [
+            "number",
+            "null"
+          ]
+        },
+        "delta_percent": {
+          "type": [
+            "number",
+            "null"
+          ]
+        },
+        "verdict": {
+          "enum": [
+            "same",
+            "faster",
+            "slower",
+            "changed"
+          ]
+        }
+      }
+    },
+    "kernel_maps": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "state",
+        "changes",
+        "only_base_bytes",
+        "only_series_bytes"
+      ],
+      "properties": {
+        "state": {
+          "enum": [
+            "compared",
+            "not compared"
+          ]
+        },
+        "changes": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "additionalProperties": false,
+            "required": [
+              "start",
+              "end",
+              "from",
+              "to",
+              "allowed"
+            ],
+            "properties": {
+              "start": {
+                "type": "integer",
+                "minimum": 0
+              },
+              "end": {
+                "type": "integer",
+                "minimum": 0
+              },
+              "from": {
+                "type": "string"
+              },
+              "to": {
+                "type": "string"
+              },
+              "allowed": {
+                "type": "boolean"
+              }
+            }
+          }
+        },
+        "only_base_bytes": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "only_series_bytes": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "reason": {
+          "type": "string"
         }
       }
     },

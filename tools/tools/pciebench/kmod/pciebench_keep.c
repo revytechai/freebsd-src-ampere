@@ -155,7 +155,8 @@ pb_hold_set(enum pb_keep want)
 	vm_size_t len;
 	int error;
 
-	if (!pb_have_keep()) {
+	/* Releasing what a kernel without kept ranges never held is no error. */
+	if (want == PB_KEEP_ON && !pb_have_keep()) {
 		strlcpy(pb.status, PB_KEEP_ABSENT_STATUS, sizeof(pb.status));
 		return (EOPNOTSUPP);
 	}
@@ -164,8 +165,8 @@ pb_hold_set(enum pb_keep want)
 	if (error == 0 && want == PB_KEEP_ON) {
 		switch (hold_add(pb_held, nitems(pb_held), pa, len)) {
 		case HOLD_FULL:
-			strlcpy(pb.status, "error: too many BARs are held",
-			    sizeof(pb.status));
+			strlcpy(pb.status, "error: too many BARs are held; set "
+			    "hold to off for one of them first", sizeof(pb.status));
 			error = ENOSPC;
 			break;
 		case HOLD_ADDED:
@@ -178,10 +179,16 @@ pb_hold_set(enum pb_keep want)
 			break;
 		}
 	} else if (error == 0) {
-		if (hold_remove(pb_held, nitems(pb_held), pa, len) ==
-		    HOLD_REMOVED && (error = pb_release_bar(pa, len)) != 0)
-			pb_release_status(pb.status, sizeof(pb.status), 0, error,
-			    pb_errno_word(error));
+		/* The entry stays until the release has worked. */
+		if (hold_has(pb_held, nitems(pb_held), pa, len)) {
+			error = pb_release_bar(pa, len);
+			if (error == 0)
+				(void)hold_remove(pb_held, nitems(pb_held), pa,
+				    len);
+			else
+				pb_release_status(pb.status, sizeof(pb.status),
+				    0, error, pb_errno_word(error));
+		}
 	}
 	if (error == 0)
 		strlcpy(pb.status, "ok", sizeof(pb.status));

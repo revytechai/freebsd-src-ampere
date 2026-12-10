@@ -13,6 +13,7 @@
 .Sh SYNOPSIS
 .Nm
 .Op Fl -json
+.Op Fl -kept
 .Ar base-dir ...
 .Fl -
 .Ar series-dir ...
@@ -54,6 +55,32 @@ A device is slower, or lost, if any of its measures is.
 A measure with no direction (a count of emulated accesses) is shown as
 .Dq changed
 and is not part of the verdict of a device.
+.Pp
+The measures are of two classes, named in the JSON by
+.Dq class .
+Those that the fix changes by its nature (a store into a window, the first read
+pass over a window the device has not served lately, an unaligned access, the
+scroll of the console:
+.Li changed_by_fix )
+are never part of the verdict.
+They are listed under
+.Dq Cost of the Device mappings ,
+always, with the median of each kernel, the factor (how many times slower the
+other kernel is: 1 is the same, 2 is twice as slow, below 1 is faster) and the
+spread of each kernel, so that the cost is read and decided on and never
+hidden.
+Every other measure (configuration reads of each device, aligned reads, second
+passes, latency, the cost of a mapping, the devices that have a driver, the
+controls:
+.Li unchanged_by_fix )
+must not be slower.
+.Pp
+The configuration reads of a whole boot (the totals
+.Li cfg.read.w1 , w2 , w4 )
+cover every device that the boot found, and are
+.Dq not judged
+when the two kernels find different devices; they are printed with that note.
+The reads of each device are judged.
 A device that is new under the other kernel, or whose identity differs without
 the other kernel losing it (it did not answer under the base kernel), is listed
 and not judged.
@@ -65,7 +92,36 @@ The first line of the output is the verdict:
 .Dl PASS: no device that worked before is slower
 .Dl FAIL: <device> (<identity>) <measure> slower <difference>; <device> ... lost; ...
 .Pp
-The lines below it list the devices and the detail of every measure.
+The lines below it list the devices and the detail of every measure, then the
+costs, then the kernel maps.
+.Pp
+The kernel maps
+.Pq Pa kernel_maps.txt ,
+the sysctl vm.pmap.kernel_maps of a boot, are compared by address between the
+first boot of each kernel.
+Every range that both kernels map and whose attribute differs is listed with
+the old and the new attribute.
+That is allowed only for a range that was write-combining
+.Pq Li WT
+or uncacheable
+.Pq Li UC
+and became Device
+.Pq Li DEV-BULK , DEV ;
+any other change fails the comparison.
+Ranges that only one kernel has are counted and not judged.
+.Pp
+With
+.Fl -kept
+the kernel under test is judged on the figures it took with the ranges of the
+BARs kept, which give the attributes that were asked for: the values of the
+module taken with
+.Va keep
+on, and the tool's run inside the kept ranges
+.Pq Pa pciebench-kept.json ,
+on every measure, costs included.
+A series boot with no run inside the kept ranges fails.
+If this fails, the plumbing of the series costs something, and not the
+attribute.
 With one directory, or several without
 .Fl - ,
 the older table of every measure is printed instead.
@@ -82,7 +138,11 @@ patch.
 .It 0
 A pass.
 .It 1
-A device that worked under the base kernel is slower or lost.
+A device that worked under the base kernel is slower or lost on a measure that
+the fix does not change, a range of the kernel maps changed attribute where it
+was not allowed to, or, with
+.Fl -kept ,
+a series boot has no run inside the kept ranges.
 .It 2
 A directory has no results, a wrong option, or no device is present under both
 kernels.

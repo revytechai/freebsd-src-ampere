@@ -73,10 +73,31 @@ def write_devices(directory, devices):
         json.dump(doc, out)
 
 
-def write_boot(directory, label, devices, measures, devperf=None):
-    """One boot: the result, its device list and, if given, the devperf document."""
-    write_result(directory, label, measures)
+def write_boot(directory, label, devices, measures, devperf=None, kmod=None,
+               kept=None, maps=None):
+    """One boot: the result, its device list and, if given, the devperf
+    document, the kernel module result, the measures of the run inside the kept
+    ranges (as the result of that run) and the text of the kernel maps."""
+    write_result(directory, label, measures, kmod=kmod)
     write_devices(directory, devices)
     if devperf is not None:
         with open(os.path.join(directory, "devperf.json"), "w") as out:
             json.dump(devperf, out)
+    if kept is not None:
+        write_result(os.path.join(directory, "kept-tmp"), label, kept)
+        os.replace(os.path.join(directory, "kept-tmp", "pciebench.json"),
+                   os.path.join(directory, "pciebench-kept.json"))
+        os.remove(os.path.join(directory, "kept-tmp", "meta.json"))
+        os.rmdir(os.path.join(directory, "kept-tmp"))
+    if maps is not None:
+        with open(os.path.join(directory, "kernel_maps.txt"), "w") as out:
+            out.write(maps)
+
+
+def kernel_maps(*ranges):
+    """The text of sysctl vm.pmap.kernel_maps for (start, end, mode) ranges."""
+    lines = ["", "Kernel map:"]
+    for start, end, mode in ranges:
+        lines.append("0x%016x-0x%016x rw-sX--- %6s 0 0 0 0 1" % (start, end,
+                                                                 mode))
+    return "\n".join(lines) + "\n"

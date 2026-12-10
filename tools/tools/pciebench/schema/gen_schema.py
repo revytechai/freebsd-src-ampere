@@ -16,7 +16,7 @@ import sys
 # The version of each document, as the tool writes it (pciebench.h).
 RESULT_VERSION = "2.2.0"
 LIST_VERSION = "1.1.0"
-COMPARE_VERSION = "1.0.0"
+COMPARE_VERSION = "1.1.0"
 DEVPERF_VERSION = "1.1.0"
 
 # The words that a schema repeats.
@@ -167,13 +167,36 @@ SIDE = obj({"median": NUMBER_ONLY, "within": NUMBER_ONLY,
             "across": NUMBER_ONLY, "spread": NUMBER_ONLY,
             "boots": {"type": TYPE_INTEGER, "minimum": 1}, "unit": STR,
             "direction": DIRECTIONS, "role": ROLE})
-COMPARED = obj({"id": STR, "unit": STR,
+MEASURE_CLASSES = {"enum": ["unchanged_by_fix", "changed_by_fix"]}
+COMPARED = obj({"id": STR, "class": MEASURE_CLASSES, "unit": STR,
                 "direction": DIRECTIONS,
                 "role": ROLE, "base": ref("side"),
                 "series": {"oneOf": [ref("side"), {"type": "null"}]},
                 "delta_percent": NUMBER,
                 "verdict": {"enum": [VERDICT_SAME, VERDICT_FASTER,
-                                     VERDICT_SLOWER, "changed", VERDICT_LOST]}})
+                                     VERDICT_SLOWER, "changed", VERDICT_LOST,
+                                     "not judged"]},
+                "note": STR},
+               ["id", "unit", "direction", "role", "base", "series",
+                "delta_percent", "verdict"])
+COST = obj({"id": STR, "class": MEASURE_CLASSES, "unit": STR,
+            "direction": DIRECTIONS, "base": ref("side"),
+            "series": ref("side"), "spread_base": NUMBER_ONLY,
+            "spread_series": NUMBER_ONLY, "factor": NUMBER,
+            "delta_percent": NUMBER,
+            "verdict": {"enum": [VERDICT_SAME, VERDICT_FASTER, VERDICT_SLOWER,
+                                 "changed"]}})
+GRANTED = obj({"side": {"enum": ["base", "series"]}, "device": STR,
+               "bar": UINT, "keep": {"enum": ["off", "on"]}, "wc": STR,
+               "uc": STR})
+MAP_CHANGE = obj({"start": UINT, "end": UINT, "from": STR, "to": STR,
+                  "allowed": BOOL})
+KERNEL_MAPS = obj({"state": {"enum": ["compared", "not compared"]},
+                   "changes": array(MAP_CHANGE),
+                   "only_base_bytes": UINT, "only_series_bytes": UINT,
+                   "reason": STR},
+                  ["state", "changes", "only_base_bytes",
+                   "only_series_bytes"])
 COMPARED_DEVICE = obj({
     "selector": STR,
     "state": {"enum": ["both", "only under the base", "only under the series",
@@ -196,11 +219,17 @@ COMPARE = {
         "schema": obj({"name": const("pciebench.compare.devices"),
                        KEY_VERSION: ref(KEY_VERSION)}),
         "status": {"enum": ["pass", "fail", "no_device_in_both"]},
+        "mode": {"enum": ["fix", "kept"]},
+        "costs": array(ref("cost")),
+        "kernel_maps": ref("kernel_maps"),
+        "granted": array(GRANTED),
+        "kept_missing": array(STR),
         "boots": obj({"base": UINT, "series": UINT}),
         "devices": array(ref("compared_device")),
         "controls": array(ref("compared"))},
     KEY_DEFS: {KEY_VERSION: {"oneOf": [VERSION_OK, VERSION_BAD]},
-              "side": SIDE, "compared": COMPARED,
+              "side": SIDE, "compared": COMPARED, "cost": COST,
+              "kernel_maps": KERNEL_MAPS,
               "compared_device": COMPARED_DEVICE}}
 
 

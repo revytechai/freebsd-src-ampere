@@ -12,11 +12,17 @@
 # better or worse by the direction of the measure.  Exit 0, or 2 for a
 # directory with no results.
 #
-#   compare.py [--json] BASE-DIR... -- SERIES-DIR...
+#   compare.py [--json] [--kept] BASE-DIR... -- SERIES-DIR...
 #
 # Device by device (devcompare.py): the first line is PASS or FAIL, the exit
 # status is 0 for a pass, 1 when a device that worked under both kernels is
-# slower beyond the spread, 2 for no results or no device in both.
+# slower beyond the spread on a measure that the fix does not change, or a
+# range of the kernel maps changed attribute that was not asked as
+# write-combining or uncacheable, 2 for no results or no device in both.  What
+# the fix changes by its nature (first-pass reads, stores into windows,
+# unaligned accesses, the console) is a table of costs, never a verdict.  With
+# --kept the series is judged on its figures taken with the ranges of the BARs
+# kept (the attributes that were asked for), on every measure.
 import json
 import os
 import sys
@@ -24,10 +30,12 @@ import sys
 import devcompare
 
 USAGE = ("usage: compare.py DIR [DIR ...] [--json]\n"
-         "       compare.py [--json] BASE-DIR... -- SERIES-DIR...\n")
+         "       compare.py [--json] [--kept] BASE-DIR... -- SERIES-DIR...\n")
 GROUP_SEPARATOR = "--"
 SCHEMA_NAME = "pciebench.compare"
 SCHEMA_VERSION = {"string": "1.0.0", "major": 1, "minor": 0, "patch": 0}
+FLAG_KEPT = "--kept"
+FLAG_JSON = "--json"
 NEUTRAL = devcompare.NEUTRAL
 STATE_OK = "ok"
 STATE_UNAVAILABLE = "unavailable"
@@ -172,12 +180,13 @@ def main_groups(argv, out):
     head, series = argv[:sep], argv[sep + 1:]
     flags = [a for a in head if a.startswith("--")]
     base = [a for a in head if not a.startswith("--")]
-    if (not base or not series or any(f != "--json" for f in flags) or
+    if (not base or not series or
+            any(f not in (FLAG_JSON, FLAG_KEPT) for f in flags) or
             any(a.startswith("--") for a in series)):
         sys.stderr.write(USAGE)
         return 2
-    return devcompare.main_devices(base, series, "--json" in flags, out,
-                                   sys.stderr)
+    return devcompare.main_devices(base, series, FLAG_JSON in flags, out,
+                                   sys.stderr, FLAG_KEPT in flags)
 
 
 def main(argv, out):
