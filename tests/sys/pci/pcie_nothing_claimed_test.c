@@ -24,6 +24,9 @@
 #include <dev/pci/pcie_device_mappings.h>
 #include <dev/pci/pcie_ecam_knob.h>
 
+/* Every mapping of these tests can write, unless a test says it cannot. */
+#define	ACC_RW	PCIE_ACCESS_READ_WRITE
+
 /* The framework's own entry: it claims nothing and detects nothing. */
 static const struct pcie_platform none_platform = { .name = "none" };
 PCIE_PLATFORM(none_platform);
@@ -73,7 +76,7 @@ ATF_TC_BODY(nothing_claimed_is_stock, tc)
 	for (attr = 0; attr <= WB + 1; attr++)
 		for (window_page = 0; window_page < 2; window_page++)
 			ATF_CHECK_EQ(pcie_memattr_decide(res.active,
-			    &amd64_like, attr, window_page != 0, never_asked,
+			    &amd64_like, attr, ACC_RW, window_page != 0, never_asked,
 			    NULL), attr);
 	/* No bridge keeps a window, and the read knob asks nothing. */
 	ATF_CHECK(!pcie_bridge_wants_keep(m.nclaims != 0, r.props.windows));

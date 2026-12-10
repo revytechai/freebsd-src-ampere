@@ -23,6 +23,9 @@
 #include <dev/pci/pcie_change_attr.h>
 #include <dev/pci/pcie_device_mappings.h>
 
+/* Every mapping of these tests can write, unless a test says it cannot. */
+#define	ACC_RW	PCIE_ACCESS_READ_WRITE
+
 /* Distinct stand-ins for the attributes that the policy tells apart. */
 #define	UC	1
 #define	WC	2
@@ -93,7 +96,7 @@ fake_rule(uint64_t pa, int attr)
 {
 
 	rule_asked++;
-	return (pcie_memattr_policy(&attrs, attr, pa >= RAM_BASE &&
+	return (pcie_memattr_policy(&attrs, attr, ACC_RW, pa >= RAM_BASE &&
 	    pa < WINDOW_PA, false));
 }
 

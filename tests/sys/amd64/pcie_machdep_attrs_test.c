@@ -38,7 +38,8 @@ PCIE_ATTRS_TESTS(amd64_table_has_three_distinct_values,
     .write_combining = VM_MEMATTR_WRITE_COMBINING,
     .write_back = VM_MEMATTR_WRITE_BACK,
     .device = VM_MEMATTR_UNCACHEABLE, .device_bulk = VM_MEMATTR_UNCACHEABLE,
-    .device_np = VM_MEMATTR_UNCACHEABLE })
+    .device_np = VM_MEMATTR_UNCACHEABLE,
+    .window_read = VM_MEMATTR_UNCACHEABLE })
 
 ATF_TP_ADD_TCS(tp)
 {
