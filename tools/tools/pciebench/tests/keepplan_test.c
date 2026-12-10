@@ -51,11 +51,49 @@ test_words(void)
 	CHECK(k == PB_KEEP_ON);
 }
 
+#define	STATUS_ROOM	160
+#define	SHORT_ROOM	24
+#define	ERR_BUSY	16
+#define	ERR_NOENT	2
+#define	WORD_NOENT	"no such kept range"
+
+/* A release that fails after a measure that failed says both, in that order. */
+static void
+test_release_status(void)
+{
+	char status[STATUS_ROOM], small[SHORT_ROOM];
+
+	/* Released: nothing is said. */
+	strlcpy(status, "ok", sizeof(status));
+	pb_release_status(status, sizeof(status), 0, 0, "");
+	CHECK_STR(status, "ok");
+	/* The measure was fine and the release failed: the release is the cause. */
+	strlcpy(status, "ok", sizeof(status));
+	pb_release_status(status, sizeof(status), 0, ERR_NOENT, WORD_NOENT);
+	CHECK(strstr(status, "could not be released") != NULL);
+	CHECK(strstr(status, WORD_NOENT) != NULL);
+	CHECK(strstr(status, "ok") == NULL);
+	/* The measure failed first: its reason stays, and the release is added. */
+	strlcpy(status, "refused: device is not in power state D0",
+	    sizeof(status));
+	pb_release_status(status, sizeof(status), ERR_BUSY, ERR_NOENT,
+	    WORD_NOENT);
+	CHECK(strncmp(status, "refused: device is not in power state D0",
+	    strlen("refused: device is not in power state D0")) == 0);
+	CHECK(strstr(status, "and the kept range could not be released") != NULL);
+	/* A status that has no room is cut, never overrun. */
+	strlcpy(small, "refused: busy", sizeof(small));
+	pb_release_status(small, sizeof(small), ERR_BUSY, ERR_NOENT, WORD_NOENT);
+	CHECK(strlen(small) < sizeof(small));
+	CHECK(strncmp(small, "refused: busy", strlen("refused: busy")) == 0);
+}
+
 int
 main(void)
 {
 
 	test_plan();
 	test_words();
+	test_release_status();
 	return (CHECK_DONE());
 }

@@ -40,6 +40,7 @@ enum long_only {
 	OPT_DEVICE,
 	OPT_JSON,
 	OPT_LIST,
+	OPT_ALLOW_WRITE,
 };
 
 static const struct option longopts[] = {
@@ -58,6 +59,7 @@ static const struct option longopts[] = {
 	{ "device", required_argument, NULL, OPT_DEVICE },
 	{ "json", no_argument, NULL, OPT_JSON },
 	{ "list", no_argument, NULL, OPT_LIST },
+	{ "allow-write", required_argument, NULL, OPT_ALLOW_WRITE },
 	{ "help", no_argument, NULL, 'h' },
 	{ "version", no_argument, NULL, 'V' },
 	{ NULL, 0, NULL, 0 },
@@ -72,12 +74,14 @@ usage(FILE *out)
 	    "                 [--bar-span MiB] [--random-loads N] [--cfg-passes N]\n"
 	    "                 [--ram-mib N] [--ram-copies N] [--exec-count N]\n"
 	    "                 [--no-cfg] [--no-bar] [--no-ram] [--no-exec]\n"
+	    "                 [--allow-write D:B:S:F:REG]...\n"
 	    "       pciebench --version\n"
 	    "\n"
 	    "Reads PCIe configuration space and the prefetchable BARs of display\n"
 	    "devices, and times RAM and fork/exec as controls.  Every measure only\n"
 	    "reads.  Needs root: /dev/pci must be opened for reading and writing\n"
-	    "for the configuration reads, and no write is ever made.\n"
+	    "for the configuration reads.  No write is ever made, except into a\n"
+	    "BAR that --allow-write names (see pciebench(8), WRITES).\n"
 	    "  --list           list the devices and their memory BARs, map nothing\n"
 	    "  --json           one JSON document (schema %s %s; every version is\n"
 	    "                   an object with string, major, minor and patch)\n"
@@ -96,13 +100,19 @@ usage(FILE *out)
 	    "  --ram-copies N   copies per run (default %d)\n"
 	    "  --exec-count N   fork and exec per run (default %d)\n"
 	    "  --no-cfg, --no-bar, --no-ram, --no-exec   leave a group out\n"
+	    "  --allow-write D:B:S:F:REG\n"
+	    "                   write a pattern into the last window of this BAR\n"
+	    "                   (a prefetchable BAR of a display device that no\n"
+	    "                   driver but the display stub owns), read it back and\n"
+	    "                   time the stores; repeat for more BARs, at most %d.\n"
+	    "                   Without it nothing is written\n"
 	    "  -V, --version    print the version\n"
 	    "Exit status: 0 on success, 64 on a wrong option, 69 when /dev/pci\n"
 	    "cannot be opened, 1 on other errors.\n",
 	    PCIEBENCH_SCHEMA_NAME, PCIEBENCH_SCHEMA_VERSION, RUNS_MAX,
 	    DEFAULT_RUNS, DEFAULT_MIN_BAR_MIB, DEFAULT_BAR_SPAN_MIB,
 	    (uintmax_t)DEFAULT_RAND_LOADS, DEFAULT_CFG_PASSES, DEFAULT_RAM_MIB,
-	    DEFAULT_RAM_COPIES, DEFAULT_EXEC_COUNT);
+	    DEFAULT_RAM_COPIES, DEFAULT_EXEC_COUNT, WRITE_TARGETS_MAX);
 }
 
 /* A positive count within a limit, or the end of the program. */
@@ -231,6 +241,19 @@ options_parse(struct options *o, int argc, char **argv)
 		case OPT_LIST:
 			o->list = true;
 			break;
+		case OPT_ALLOW_WRITE:
+			if (o->nallow == WRITE_TARGETS_MAX)
+				errx(EX_USAGE, "--allow-write: at most %d "
+				    "BARs", WRITE_TARGETS_MAX);
+			if (!write_target_parse(optarg, &o->allow[o->nallow]))
+				errx(EX_USAGE, "--allow-write: expected "
+				    "domain:bus:slot:function:register in "
+				    "decimal, for example 0:13:1:0:20, where "
+				    "the register is the BAR offset that "
+				    "--list prints (16, 20, ... 36), got "
+				    "\"%s\"", optarg);
+			o->nallow++;
+			break;
 		case 'V':
 			printf("pciebench %s\n", PCIEBENCH_VERSION);
 			exit(EXIT_SUCCESS);
@@ -248,6 +271,9 @@ options_parse(struct options *o, int argc, char **argv)
 		usage(stderr);
 		exit(EX_USAGE);
 	}
+	if (o->nallow > 0 && !o->do_bar)
+		errx(EX_USAGE, "--allow-write writes into BARs and --no-bar "
+		    "leaves them out: use one or the other");
 }
 
 int

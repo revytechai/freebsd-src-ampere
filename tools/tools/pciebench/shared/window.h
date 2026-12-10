@@ -8,9 +8,11 @@
 /*
  * Which window of a BAR each attribute reads, for the tool and the kernel
  * module alike.  A device may answer the first read of a window more slowly
- * than the second, so every attribute of every run reads a window that no
- * earlier pass touched: its first pass is cold, and the attributes are not
- * told apart by which of them came first.
+ * than the second, so the windows are taken in turn, one for each attribute of
+ * each run, and a first pass is cold while the window it reads is one that no
+ * earlier pass touched.  Once the turn has gone round (or when it is not known)
+ * a window is read again and its first pass is not cold; bar_window_fresh says
+ * which.  The attributes are not told apart by which of them came first.
  */
 
 #ifndef _PCIEBENCH_WINDOW_H_
@@ -25,7 +27,10 @@
 #include <stdint.h>
 #endif
 
-/* The number of the window attribute attr reads in run run; nwin is not 0. */
+/*
+ * The number of the window attribute attr reads in run run, of nwin windows
+ * (the turn starts over after the last); no window at all is window 0.
+ */
 static inline uint64_t
 bar_window_index(uint64_t run, size_t attr, size_t nattrs, uint64_t nwin)
 {

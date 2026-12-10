@@ -24,6 +24,8 @@ static const char *const unavailable_words[] = {
 	[UNAVAILABLE_SKIPPED] = "skipped",
 	[UNAVAILABLE_ERROR] = "error",
 	[UNAVAILABLE_NOT_COLD] = "not cold",
+	[UNAVAILABLE_NOT_WRITABLE] = "not writable",
+	[UNAVAILABLE_FAULTED] = "faulted",
 };
 
 _Static_assert(sizeof(unavailable_words) / sizeof(unavailable_words[0]) ==

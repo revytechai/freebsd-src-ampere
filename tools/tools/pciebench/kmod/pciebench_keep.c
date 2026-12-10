@@ -27,11 +27,19 @@
 
 #include "pciebench_kmod.h"
 
+/*
+ * One condition for every use of the series' interface in this file: the page
+ * table entry of a mapping, the names of the attributes and the kept ranges.
+ */
+#if defined(__aarch64__) && defined(VM_MEMATTR_DEVICE_BULK)
+#define	PB_KERNEL_HAS_KEPT_RANGES	1
+#endif
+
 bool
 pb_have_keep(void)
 {
 
-#ifdef VM_MEMATTR_DEVICE_BULK
+#ifdef PB_KERNEL_HAS_KEPT_RANGES
 	return (true);
 #else
 	return (false);
@@ -45,7 +53,7 @@ pb_have_keep(void)
 void
 pb_granted(const void *base, char *word, size_t len)
 {
-#ifdef VM_MEMATTR_DEVICE_BULK
+#ifdef PB_KERNEL_HAS_KEPT_RANGES
 	pt_entry_t pte = pmap_kernel_pte((vm_offset_t)base);
 	const char *name = NULL;
 
@@ -59,11 +67,15 @@ pb_granted(const void *base, char *word, size_t len)
 #endif
 }
 
-/* Keep the range of the BAR for the run: 0 or an errno, status says why. */
+/*
+ * Keep the range of the BAR for the run: 0 or an errno, status says why.  A
+ * kernel without kept ranges never gets here (the plan and the input refuse
+ * it first); the stub is for the compiler.
+ */
 int
 pb_keep_bar(vm_paddr_t pa, vm_size_t barlen)
 {
-#ifdef VM_MEMATTR_DEVICE_BULK
+#ifdef PB_KERNEL_HAS_KEPT_RANGES
 	int error = arm64_pcie_keep_range(pa, barlen);
 
 	if (error != 0)
@@ -74,26 +86,20 @@ pb_keep_bar(vm_paddr_t pa, vm_size_t barlen)
 #else
 	(void)pa;
 	(void)barlen;
-	strlcpy(pb.status, PB_KEEP_ABSENT_STATUS, sizeof(pb.status));
 	return (EOPNOTSUPP);
 #endif
 }
 
 /*
- * Release the range of the BAR: 0, or an errno with the status saying so (the
- * range is then still kept, and the run fails rather than say it went well).
+ * Release the range of the BAR: 0, or an errno (the range is then still kept).
+ * The caller says so in the status, after the measure's own, with
+ * pb_release_status.
  */
 int
 pb_release_bar(vm_paddr_t pa, vm_size_t barlen)
 {
-#ifdef VM_MEMATTR_DEVICE_BULK
-	int error = arm64_pcie_release_range(pa, barlen);
-
-	if (error != 0)
-		snprintf(pb.status, sizeof(pb.status), "error: the kept range "
-		    "of the BAR could not be released (error %d: %s)", error,
-		    pb_errno_word(error));
-	return (error);
+#ifdef PB_KERNEL_HAS_KEPT_RANGES
+	return (arm64_pcie_release_range(pa, barlen));
 #else
 	(void)pa;
 	(void)barlen;

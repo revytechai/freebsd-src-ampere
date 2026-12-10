@@ -17,14 +17,17 @@
 #include <sys/systm.h>
 #include <sys/malloc.h>
 
+#include <sys/bus.h>
+
 #include <vm/vm.h>
 
 #include "keepplan.h"
 #include "units.h"
+#include "writepat.h"
 
 /* The version of the module, as the string and the parts. */
 #define	PB_VERSION_MAJOR	2
-#define	PB_VERSION_MINOR	0
+#define	PB_VERSION_MINOR	1
 #define	PB_VERSION_PATCH	0
 #define	PB_VERSION		__XSTRING(PB_VERSION_MAJOR) "."		\
 				__XSTRING(PB_VERSION_MINOR) "."		\
@@ -74,6 +77,7 @@ struct pb_state {
 	u_int		unaligned_loads;
 	u_int		map_loops;
 	enum pb_keep	keep;
+	enum pb_write	allow_write;
 	/* The results; a rate is in KiB per second, a time in picoseconds. */
 	char		status[PB_STATUS_MAX];
 	uint64_t	bar_length;
@@ -86,6 +90,11 @@ struct pb_state {
 	uint64_t	wc_unaligned_ps, wc_unaligned_fixups;
 	uint64_t	wc_map_ps, uc_map_ps;
 	uint64_t	ram_memcpy_kibps;
+	/* The write test, only when allow_write is on; see pciebench_write.c. */
+	char		write_status[PB_STATUS_MAX];
+	uint64_t	write_mismatches;
+	uint64_t	wc_write8_kibps, wc_write16_kibps;
+	uint64_t	uc_write8_kibps, uc_write16_kibps;
 	u_int		runs_done;
 	/* 1: the window of the mapping was read by no earlier run on its BAR. */
 	u_int		wc_windows_fresh, uc_windows_fresh;
@@ -93,6 +102,11 @@ struct pb_state {
 
 extern struct pb_state pb;
 MALLOC_DECLARE(M_PCIEBENCH);
+
+/* The stores of the write test; pciebench_write.c. */
+void	pb_write_clear(void);
+void	pb_write_run(device_t dev, vm_paddr_t pa, vm_size_t barlen,
+	    vm_size_t size);
 
 /* What the kernel says about the mappings of a window; pciebench_keep.c. */
 bool	pb_have_keep(void);

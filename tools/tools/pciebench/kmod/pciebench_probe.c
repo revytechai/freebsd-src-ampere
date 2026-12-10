@@ -297,6 +297,7 @@ pb_clear_results(void)
 
 	pb.bar_length = 0;
 	pb.rule = PB_RULE_ABSENT;
+	pb_write_clear();
 	pb.wc_windows_fresh = pb.uc_windows_fresh = 0;
 	pb.wc_stream_first_kibps = pb.wc_stream_second_kibps = 0;
 	pb.uc_stream_first_kibps = pb.uc_stream_second_kibps = 0;
@@ -387,7 +388,7 @@ out:
 	return (error);
 }
 
-/* The loads and the map loops of one run, the range kept if it was asked. */
+/* The loads and the map loops of one run; the caller keeps the range around it. */
 static int
 pb_measure(device_t dev, vm_paddr_t pa, vm_size_t barlen, vm_size_t size)
 {
@@ -402,6 +403,7 @@ pb_measure(device_t dev, vm_paddr_t pa, vm_size_t barlen, vm_size_t size)
 	free(ram, M_PCIEBENCH);
 	if (error != 0)
 		return (error);
+	pb_write_run(dev, pa, barlen, size);
 	pb.wc_map_ps = pb_map_cost(pa, size, VM_MEMATTR_WRITE_COMBINING,
 	    pb.map_loops, &error);
 	if (error == 0)
@@ -437,8 +439,10 @@ pb_run_locked(void)
 	/* Each attribute reads a window of its own: the BAR must hold two. */
 	size = bar_window_size(pb.span, barlen, PB_ATTRS, PAGE_SIZE);
 	if (size < PAGE_SIZE) {
-		pb_fail("refused: the BAR is smaller than a page for each "
-		    "mapping");
+		snprintf(pb.status, sizeof(pb.status), "refused: the BAR is %ju "
+		    "bytes; each of the %d mappings needs a window of its own of "
+		    "at least a page (%d bytes); name a larger BAR with bar",
+		    (uintmax_t)barlen, PB_ATTRS, PAGE_SIZE);
 		return (EINVAL);
 	}
 	if (pb_too_much(size)) {
@@ -456,9 +460,12 @@ pb_run_locked(void)
 	if (plan.do_keep && (error = pb_keep_bar(pa, barlen)) != 0)
 		return (error);
 	error = pb_measure(dev, pa, barlen, size);
-	if (plan.do_keep && (released = pb_release_bar(pa, barlen)) != 0 &&
-	    error == 0)
-		error = released;
+	if (plan.do_keep && (released = pb_release_bar(pa, barlen)) != 0) {
+		pb_release_status(pb.status, sizeof(pb.status), error, released,
+		    pb_errno_word(released));
+		if (error == 0)
+			error = released;
+	}
 	return (error);
 }
 

@@ -2,12 +2,18 @@
 # The sources that touch a device must have no way to write to one.
 #
 # The tool: no PCIOCWRITE, no PCIOCBARIO (it can write), no write flag on a BAR
-# mapping, no PROT_WRITE.
+# mapping, no PROT_WRITE; except barwrite.c, the one file that stores into a
+# window, which only barbench.c calls, only for a BAR that --allow-write named
+# (the call stands right under write_target_allowed).
 # The kernel module: no write of configuration space, no change of the power
 # state or of decoding, no memset, bzero or bcopy, no atomic that stores; every
 # volatile pointer is "const volatile" (a store through it does not compile);
 # and __DEVOLATILE, which takes the const away, is not used at all (the mapping
 # is a void pointer that only the unmap and the source of a copy see).
+#
+# The kernel module likewise has one file that stores into a window,
+# kmod/pciebench_write.c, called once, by the probe, and it returns at once
+# unless debug.pciebench.allow_write is on.
 #
 # The check is run against copies of the module with a store put in, and must
 # refuse each.  usage: no_write_test.sh SRCDIR
@@ -17,13 +23,33 @@ tool_check() {
 	grep -n -E 'PCIOCWRITE|PCIOCBARIO|PCIIO_BAR_MMAP_RW|PROT_WRITE|PCIOCATTACHED' \
 	    "$1/cfgbench.c" "$1/barbench.c" "$1/devlist.c" "$1/pcicfg.c" \
 	    "$1/pciebench.c"
+	# The stores of the write test are called from one place, under the gate.
+	grep -n -E 'write_stores_[0-9]+\(|bar_write_run\(' \
+	    "$1/cfgbench.c" "$1/devlist.c" "$1/pcicfg.c" "$1/pciebench.c" \
+	    "$1/ctlbench.c" "$1/sysobs.c" "$1/hostinfo.c"
+	grep -n -E 'write_stores_[0-9]+\(' "$1/barbench.c"
+	if [ "$(grep -c 'bar_write_run(' "$1/barbench.c")" != 1 ] ||
+	    ! grep -B3 'bar_write_run(' "$1/barbench.c" | \
+	    grep -q 'write_target_allowed('; then
+		echo "barbench.c: bar_write_run is not called once, under write_target_allowed"
+	fi
 }
 
 kmod_check() {
 	grep -n -E 'pci_write_config|bus_write_|bus_space_write|pci_set_powerstate|pci_enable_|pci_disable_|pci_release_|memset\(|bzero\(|bcopy\(|memmove\(|atomic_(store|set|clear|add|subtract|swap|cmpset|fcmpset)' \
 	    "$1"/kmod/*.c "$1"/shared/*.h
+	# Only the write file stores into a window: the volatile pointers and the
+	# stores of the pattern.
 	grep -n 'volatile' "$1"/kmod/*.c "$1"/kmod/*.h "$1"/shared/stream.h | \
-	    grep -v 'const volatile' | grep -v '^[^:]*:[0-9]*: *\(/\*\|\*\)'
+	    grep -v 'const volatile' | grep -v 'pciebench_write\.c' | \
+	    grep -v '^[^:]*:[0-9]*: *\(/\*\|\*\)'
+	grep -n -E 'write_stores_[0-9]+\(|__uint128_t' "$1"/kmod/*.c | \
+	    grep -v 'pciebench_write\.c'
+	if [ "$(grep -c 'pb_write_run(' "$1/kmod/pciebench_probe.c")" != 1 ] ||
+	    ! grep -A25 '^pb_write_run' "$1/kmod/pciebench_write.c" | \
+	    grep -A2 'allow_write != PB_WRITE_ON' | grep -q 'return'; then
+		echo "kmod: pb_write_run is not called once, or does not return unless allowed"
+	fi
 	grep -n '__DEVOLATILE' "$1"/kmod/*.c
 	# Every memcpy, and every use of the mapping, is one that is known to read:
 	# a copy whose source is the mapping, a cast to a const volatile pointer,
@@ -59,15 +85,33 @@ try() {
 	fi
 }
 try cfgbench.c 'int w = PCIOCWRITE;'
+try pciebench.c 'int w = PCIIO_BAR_MMAP_RW;'
+try barbench.c 'void f(struct bench *b, int fd, struct options *o, struct devinfo *d, struct bar *r) { bar_write_run(b, fd, o, d, r, NULL); }'
+try barbench.c 'void f(volatile uint64_t *p) { write_stores_8(p, 8, 1); }'
+try cfgbench.c 'void f(volatile uint64_t *p) { write_stores_16((volatile __uint128_t *)p, 8, 1); }'
 try barbench.c 'int w = PCIIO_BAR_MMAP_RW;'
 try kmod/pciebench_probe.c 'void f(void *va) { memset(__DEVOLATILE(void *, va), 0, 8); }'
 try kmod/pciebench_probe.c 'void f(volatile uint64_t *va) { *va = 0; }'
+try kmod/pciebench_probe.c 'void f(volatile uint64_t *va) { write_stores_8(va, 8, 1); }'
+try kmod/pciebench_probe.c 'void f(void *va) { pb_write_run(NULL, 0, 0, 0); }'
+try kmod/pciebench_probe.c 'void f(__uint128_t *va) { *va = 0; }'
 try kmod/pciebench_probe.c 'void f(void *va) { bcopy(va, va, 8); }'
 try kmod/pciebench_probe.c 'void f(void *d, void *s) { memcpy(__DEVOLATILE(void *, d), s, 8); }'
 try kmod/pciebench_probe.c 'void f(device_t d) { pci_write_config(d, 4, 0, 2); }'
 try kmod/pciebench_probe.c 'void f(struct pb_map *m, void *r) { memcpy(m->base, r, 8); }'
 try kmod/pciebench_probe.c 'void f(struct pb_map *m) { *(uint64_t *)m->base = 0; }'
 try kmod/pciebench_probe.c 'void f(struct pb_map wc) { *(char *)wc.base = 0; }'
+# A gate whose return is taken out must be refused too.
+rm -rf "$tmp/c"
+mkdir -p "$tmp/c"
+cp -R "$src/kmod" "$src/shared" "$tmp/c/"
+cp "$src"/*.c "$tmp/c/"
+sed 's/^\(.*allow_write != PB_WRITE_ON.*\)$/\1 {}/; /^\t\treturn;$/d' \
+    "$src/kmod/pciebench_write.c" > "$tmp/c/kmod/pciebench_write.c"
+if [ -z "$(tool_check "$tmp/c"; kmod_check "$tmp/c")" ]; then
+	echo "no_write: the check accepts a gate with no return"
+	fail=1
+fi
 rm -rf "$tmp"
 [ $fail -eq 0 ] && echo "no_write: ok"
 exit $fail

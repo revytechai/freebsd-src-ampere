@@ -51,6 +51,8 @@ enum unavailable_code {
 	UNAVAILABLE_SKIPPED,		/* switched off by an option */
 	UNAVAILABLE_ERROR,		/* a call failed */
 	UNAVAILABLE_NOT_COLD,		/* the window was read before */
+	UNAVAILABLE_NOT_WRITABLE,	/* the BAR is not a window to write */
+	UNAVAILABLE_FAULTED,		/* a store or a load faulted */
 	UNAVAILABLE_COUNT,		/* the number of codes: keep last */
 };
 
@@ -93,6 +95,17 @@ struct sysctl_obs {
 	char			text[RUNS_MAX][SYSCTL_TEXT_MAX];
 };
 
+/* A BAR of a device: for the places a run has found it must not write to. */
+struct bar_ref {
+	struct pcisel		sel;
+	int			reg;
+	enum unavailable_code	code;		/* why no more is written */
+	char			reason[REASON_MAX];
+};
+
+/* The most BARs that one invocation may be allowed to write to. */
+#define	WRITE_TARGETS_MAX	8
+
 struct bench {
 	struct measure	*m;
 	size_t		nm;
@@ -107,6 +120,8 @@ struct bench {
 	int		run;	/* the run in progress, counted from 0 */
 	int		runs;
 	struct devlist	devs;
+	struct bar_ref	stopped[WRITE_TARGETS_MAX];	/* no more writes here */
+	size_t		nstopped;
 };
 
 void	bench_init(struct bench *b, int runs);

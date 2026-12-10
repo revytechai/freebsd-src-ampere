@@ -148,6 +148,7 @@ devlist_read_once(int fd, struct devlist *dl, bool *changed)
 			d->class = conf[i].pc_class;
 			d->subclass = conf[i].pc_subclass;
 			d->hdrtype = conf[i].pc_hdr & PCIM_HDRTYPE;
+			strlcpy(d->driver, conf[i].pd_name, sizeof(d->driver));
 			d->display = d->class == PCIC_DISPLAY;
 			if (d->display && d->hdrtype == PCIM_HDRTYPE_NORMAL)
 				read_bars(fd, d);

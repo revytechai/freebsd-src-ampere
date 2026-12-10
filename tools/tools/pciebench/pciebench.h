@@ -23,7 +23,7 @@
 /* The version of the tool and of the schema of its JSON, as strings. */
 #define	PCIEBENCH_VERSION	"1.0.0"
 #define	PCIEBENCH_SCHEMA_NAME	"pciebench.result"
-#define	PCIEBENCH_SCHEMA_VERSION	"2.1.0"
+#define	PCIEBENCH_SCHEMA_VERSION	"2.2.0"
 #define	PCIEBENCH_LIST_SCHEMA_NAME	"pciebench.list"
 #define	PCIEBENCH_LIST_SCHEMA_VERSION	"1.1.0"
 
@@ -51,6 +51,12 @@ enum stream_pass {
 /* The bytes of configuration space that every PCI function has. */
 #define	CFG_SPACE_BYTES		256
 
+/* A BAR that --allow-write names: the device and its BAR register. */
+struct write_target {
+	struct pcisel	sel;
+	int		reg;
+};
+
 struct options {
 	int		runs;
 	uint64_t	bar_span;	/* bytes read of a BAR, a power of two */
@@ -68,6 +74,8 @@ struct options {
 	struct pcisel	dev;		/* with --device: only this one */
 	bool		json;
 	bool		list;
+	struct write_target allow[WRITE_TARGETS_MAX];	/* --allow-write */
+	size_t		nallow;
 };
 
 struct hostinfo {
@@ -80,6 +88,33 @@ struct hostinfo {
 	char	started[32];	/* ISO 8601, UTC */
 };
 
+/* The id of a measure of one attribute of one BAR: bar.pciSEL.regN.TAG.NAME. */
+void	bar_measure_id(char *buf, size_t len, const char *selstr, int reg,
+	    const char *tag, const char *name);
+/* One PCIOCBARMMAP request; 0, or -1 with errno.  flags 0 is read-only. */
+int	bar_mmap(int fd, const struct pcisel *sel, int reg, int flags,
+	    int memattr, struct pci_bar_mmap *pbm);
+/* The attributes that BAR mappings are asked for, in the order they are read. */
+size_t	bar_attr_count(void);
+const char	*bar_attr_tag(size_t attr);
+int	bar_attr_value(size_t attr);
+/*
+ * Stores into BARs, only for a BAR that --allow-write names (barwrite.c).
+ * write_target_parse reads "domain:bus:slot:function:register".
+ */
+bool	write_target_parse(const char *arg, struct write_target *t);
+bool	write_target_allowed(const struct options *o, const struct pcisel *sel,
+	    int reg);
+bool	write_guarded(void (*fn)(void *), void *arg, uintptr_t *addr);
+/*
+ * The write test of one BAR of a display device that the caller allowed;
+ * refusal says why nothing may be written, or is NULL.
+ */
+void	bar_write_run(struct bench *b, int fd, const struct options *o,
+	    const struct devinfo *di, const struct bar *bar,
+	    const char *refusal);
+/* Say, for each --allow-write target, that it names no BAR that was found. */
+void	bar_write_unmatched(struct bench *b, const struct options *o);
 /* Is a read of a BAR of this device safe?  If not, why, as a sentence. */
 bool	bar_readable(int fd, const struct pcisel *sel, char *why, size_t len);
 void	cfg_run(struct bench *b, int fd, const struct options *o);

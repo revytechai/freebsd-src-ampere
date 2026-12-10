@@ -27,6 +27,7 @@
 .Op Fl -no-bar
 .Op Fl -no-ram
 .Op Fl -no-exec
+.Op Fl -allow-write Ar domain:bus:slot:function:register
 .Nm
 .Fl V
 .Sh DESCRIPTION
@@ -40,10 +41,16 @@ sysctl tree
 .Va machdep.pcie_device_mappings
 and its manual page of section 4.
 It reads: the tool never writes to a device, a BAR or a configuration
-register.
+register, except into a BAR that
+.Fl -allow-write
+names, which is all that
+.Sx WRITES
+says.
 A test in its source searches the files that touch a device for the known ways
-to write to one, and is itself tried against sources with a write put in; it is
-a search, not a proof.
+to write to one, allows the one file that stores into a window only where
+.Fl -allow-write
+is checked, and is itself tried against sources with a write put in; it is a
+search, not a proof.
 It must be run as root, because
 .Xr pci 4
 refuses configuration reads on a descriptor that was opened read-only.
@@ -115,6 +122,15 @@ The default is 300.
 Leave a group of measures out.
 It is then listed as not available, with the reason
 .Dq skipped .
+.It Fl -allow-write Ar domain:bus:slot:function:register
+Allow the stores of the write test into this BAR, in decimal, with the BAR
+register as
+.Fl -list
+prints it (16, 20, ... 36).
+It may be given for up to eight BARs.
+Without it nothing is written, anywhere.
+See
+.Sx WRITES .
 .It Fl V , Fl -version
 Print the version of the tool.
 .El
@@ -177,6 +193,17 @@ kernel may give another attribute than the one that was asked for.
 .It Li bar.pci Ns Ar D:B:S:F Ns Li .reg Ns Ar R Ns Li .{wc,uc}.random_latency
 The same, as random loads each of which depends on the value of the one
 before, in nanoseconds per load.
+.It Li bar.pci Ns Ar D:B:S:F Ns Li .reg Ns Ar R Ns Li .{wc,uc}.write_bw_8 , bar.pci Ns Ar D:B:S:F Ns Li .reg Ns Ar R Ns Li .{wc,uc}.write_bw_16
+Only for a BAR that
+.Fl -allow-write
+names: aligned eight-byte and sixteen-byte stores of a pattern over the last
+window of the BAR, in MiB per second, through a read-write mapping asked for as
+write-combining and as uncacheable.
+See
+.Sx WRITES .
+.It Li bar.pci Ns Ar D:B:S:F Ns Li .reg Ns Ar R Ns Li .{wc,uc}.write_readback_mismatches
+The words, after both passes, that did not read back as written.
+It must be 0.
 .It Li ram.copy
 A control: memcpy between two large buffers, in MiB per second.
 It must not move between kernels.
@@ -201,6 +228,40 @@ and
 .Va machdep.pcie_device_mappings.enable
 are read after each run, and printed with their values; on a kernel without
 them they are listed as not present.
+.Ss WRITES
+The tool writes to a device in one case only: a BAR that the command line names
+with
+.Fl -allow-write ,
+and only if it is a prefetchable memory BAR of a display device that is
+readable (decoding on, power state D0) and that no driver other than the display
+stub
+.Pq Li vgapci
+or none owns.
+What it writes, and where: the last window of the BAR (the span of
+.Fl -bar-span
+at its end, the farthest from the start of the memory, where firmware keeps its
+frame buffer), through a read-write mapping.
+First one page is written with a pattern and read back.
+If it does not read back, the window is not a writable memory window: the
+measures are not available, with the reason
+.Dq not writable ,
+and nothing more is written to that BAR in the whole invocation.
+Otherwise the window is written with aligned eight-byte stores and then with
+aligned sixteen-byte stores
+.Pq a store of two registers ,
+each timed and then read back, and the words that do not hold the pattern are
+counted.
+No
+.Xr memcpy 3
+or
+.Xr memset 3
+touches the mapping, because their tails are unaligned and a Device mapping
+refuses an unaligned access.
+A store or a load that faults is a result: the measures are not available with
+the reason
+.Dq faulted ,
+the address is in the text, and nothing more is written to that BAR.
+Everything else the tool does, in this and every other mode, reads.
 .Ss JSON
 .Fl -json
 prints one document.
@@ -264,7 +325,9 @@ sysctl tree
 .Va debug.pciebench .
 It refuses a device that is not a display device, a BAR that is not a
 prefetchable memory BAR, a device with memory decoding off or not in power
-state D0, and it never writes to a device: it maps the BAR with
+state D0, and it never writes to a device unless
+.Va allow_write
+is on: it maps the BAR with
 .Fn pmap_mapdev_attr
 and loads from it.
 .Pp
@@ -288,26 +351,29 @@ counts the emulated accesses.
 .It Va debug.pciebench.map_loops
 The map and unmap pairs that time the cost of a mapping; 0 leaves it out.
 .It Va debug.pciebench.keep
-Whether the range of the BAR is kept around the mappings:
+Which attributes the two mappings of a run get:
 .Dq off
-(the default) or
-.Dq on ;
+(the default) measures them as the kernel gives them, which on a kernel with
+.Va machdep.pcie_device_mappings
+is Device for a window that was asked for as write-combining or uncacheable;
+.Dq on
+measures them with the attributes that were asked for (write-through and
+uncacheable on arm64), by keeping the range of the BAR while the run lasts.
+A kept range is what a driver that owns a window tells the kernel so that its
+mappings are left as it asks for them.
 .Va keep_values
 lists the words.
-A kept range is what a driver that owns a window asks of the kernel so that its
-mappings get the attributes it asks for.
-With
+Running both on one kernel, and the base kernel beside them, tells the cost of
+the attributes from the cost of the kernel's plumbing: the base kernel and the
+other kernel with
 .Dq on
-the module keeps the range of the BAR before it maps it and releases it after
-the run, so the write-combining and the uncacheable mapping get the attributes
-that were asked for (the write-through and the uncacheable of a base kernel)
-and not the Device attributes of the series, and the kernel's plumbing is
-measured with those attributes; the two kernels and the two settings can then
-be compared on every measure, and
+must be the same on every measure.
 .Va wc_granted
 and
 .Va uc_granted
-say what each mapping really got.
+say what each mapping really got, so a run with
+.Dq on
+that did not get the attributes asked for can be told from one that did.
 A kernel that has no kept ranges refuses
 .Dq on
 when it is written
@@ -317,7 +383,26 @@ with the status
 set it to
 .Dq off
 to run without.
-A run whose range cannot be released fails, and says so in the status.
+A run whose range cannot be released fails, and the status says so after the
+reason of the measure, if that failed first.
+.It Va debug.pciebench.allow_write
+Whether the write test runs:
+.Dq off
+(the default) or
+.Dq on ;
+.Va allow_write_values
+lists the words.
+Only with
+.Dq on
+does the module store into a window, and then only into the last window of
+the BAR it was asked about (the span, at the end of the BAR), as the tool does
+under
+.Sx WRITES :
+eight- and sixteen-byte stores of a pattern through the write-combining and the
+uncacheable mapping, a page written and read back first, and the readback of the
+rest.
+A device that a driver other than the display stub owns is refused.
+Everything else the module does reads.
 .It Va debug.pciebench.run
 Writing 1 makes one measurement of the BAR above.
 If it fails, the error is only the number; read
@@ -362,6 +447,19 @@ are
 out of the mapping;
 .Va ram_memcpy_kibps
 is the control, the same copy between buffers of RAM;
+.Va write_status
+is
+.Dq not run
+when
+.Va allow_write
+is off, and otherwise
+.Dq ok
+or why the stores did not happen
+.Pq Dq not writable , Dq refused: a driver owns the device ;
+.Va wc_write8_kibps , wc_write16_kibps , uc_write8_kibps , uc_write16_kibps
+are the aligned stores of the write test and
+.Va write_mismatches
+the words that did not read back, all 0 when it did not run;
 .Va wc_unaligned_ps
 is one unaligned load;
 .Va wc_map_ps , uc_map_ps

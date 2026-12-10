@@ -67,6 +67,27 @@ static const struct {
 	{ "uc", "uncacheable", VM_MEMATTR_UNCACHEABLE },
 };
 
+size_t
+bar_attr_count(void)
+{
+
+	return (nitems(attrs));
+}
+
+const char *
+bar_attr_tag(size_t attr)
+{
+
+	return (attrs[attr].tag);
+}
+
+int
+bar_attr_value(size_t attr)
+{
+
+	return (attrs[attr].value);
+}
+
 const char *
 memattr_name(int value)
 {
@@ -218,16 +239,41 @@ stream_pass_word(enum stream_pass pass)
 	}
 }
 
+void
+bar_measure_id(char *buf, size_t len, const char *selstr, int reg,
+    const char *tag, const char *name)
+{
+
+	snprintf(buf, len, "bar." SEL_PREFIX "%s.reg%d.%s.%s", selstr, reg, tag,
+	    name);
+}
+
 static void
 ids(struct bar_ids *ids, const char *selstr, int reg, const char *tag)
 {
+	char name[MEASURE_ID_MAX];
 
-	for (int pass = 0; pass < STREAM_PASSES; pass++)
-		snprintf(ids->pass[pass], sizeof(ids->pass[pass]),
-		    "bar." SEL_PREFIX "%s.reg%d.%s.stream_bw_%s", selstr, reg,
-		    tag, stream_pass_word((enum stream_pass)pass));
-	snprintf(ids->rand, sizeof(ids->rand),
-	    "bar." SEL_PREFIX "%s.reg%d.%s.random_latency", selstr, reg, tag);
+	for (int pass = 0; pass < STREAM_PASSES; pass++) {
+		snprintf(name, sizeof(name), "stream_bw_%s",
+		    stream_pass_word((enum stream_pass)pass));
+		bar_measure_id(ids->pass[pass], sizeof(ids->pass[pass]), selstr,
+		    reg, tag, name);
+	}
+	bar_measure_id(ids->rand, sizeof(ids->rand), selstr, reg, tag,
+	    "random_latency");
+}
+
+int
+bar_mmap(int fd, const struct pcisel *sel, int reg, int flags, int memattr,
+    struct pci_bar_mmap *pbm)
+{
+
+	memset(pbm, 0, sizeof(*pbm));
+	pbm->pbm_sel = *sel;
+	pbm->pbm_reg = reg;
+	pbm->pbm_flags = flags;
+	pbm->pbm_memattr = memattr;
+	return (ioctl(fd, PCIOCBARMMAP, pbm));
 }
 
 static void
@@ -342,12 +388,8 @@ one_attr(struct bench *b, int fd, const struct options *o,
 		mark_all(b, &i, UNAVAILABLE_TOO_SMALL, why);
 		return;
 	}
-	memset(&pbm, 0, sizeof(pbm));
-	pbm.pbm_sel = di->sel;
-	pbm.pbm_reg = bar->reg;
-	pbm.pbm_flags = 0;		/* read-only: no write flag */
-	pbm.pbm_memattr = attrs[ai].value;
-	if (ioctl(fd, PCIOCBARMMAP, &pbm) != 0) {
+	/* Read-only: no write flag. */
+	if (bar_mmap(fd, &di->sel, bar->reg, 0, attrs[ai].value, &pbm) != 0) {
 		snprintf(why, sizeof(why), "PCIOCBARMMAP: %s; the kernel "
 		    "refused the mapping, see dmesg", strerror(errno));
 		mark_all(b, &i, UNAVAILABLE_MAP_REFUSED, why);
@@ -376,6 +418,16 @@ skip_reason(const struct bar *bar, const struct options *o, char *why,
 	size_format(o->min_bar, limit, sizeof(limit));
 	snprintf(why, len, "the BAR is %s, under --min-bar-size %s; pass "
 	    "--min-bar-size 0 to read it", have, limit);
+}
+
+/* The write test of a BAR, when --allow-write named it. */
+static void
+bar_write_if_allowed(struct bench *b, int fd, const struct options *o,
+    const struct devinfo *di, const struct bar *bar, const char *refusal)
+{
+
+	if (write_target_allowed(o, &di->sel, bar->reg))
+		bar_write_run(b, fd, o, di, bar, refusal);
 }
 
 void
@@ -413,6 +465,7 @@ bar_run(struct bench *b, int fd, const struct options *o)
 					mark_all(b, &bi, UNAVAILABLE_SKIPPED,
 					    why);
 				}
+				bar_write_if_allowed(b, fd, o, di, bar, why);
 				continue;
 			}
 			for (size_t a = 0; a < nitems(attrs); a++) {
@@ -425,8 +478,11 @@ bar_run(struct bench *b, int fd, const struct options *o)
 				ids(&bi, selstr, bar->reg, attrs[a].tag);
 				mark_all(b, &bi, UNAVAILABLE_NOT_READABLE, why);
 			}
+			bar_write_if_allowed(b, fd, o, di, bar,
+			    readable ? NULL : why);
 		}
 	}
+	bar_write_unmatched(b, o);
 	if (found == 0)
 		bench_unavailable(b, "bar.none", "BAR reads",
 		    UNAVAILABLE_NO_DEVICE, o->have_dev ?

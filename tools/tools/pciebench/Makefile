@@ -9,7 +9,7 @@
 PROG=		pciebench
 .MAIN:		all
 SRCS=		pciebench.c bench.c devlist.c pcicfg.c stats.c jsonw.c version.c \
-		cfgbench.c barbench.c ctlbench.c sysobs.c hostinfo.c \
+		cfgbench.c barbench.c barwrite.c ctlbench.c sysobs.c hostinfo.c \
 		report_text.c report_json.c
 MAN=		pciebench.8
 WARNS?=		6
@@ -18,9 +18,11 @@ LIBADD+=	m
 
 TESTDIR=	${.OBJDIR}/tests
 
-# Every test: the source of the test, and the sources of the code it tests.
+# Every test: the source of the test, and the sources of the code it tests.  A
+# test of a header alone (keepplan, window) lists stats.c, which it does not
+# use: the rule below needs one source to link.
 TESTS=		stats jsonw version bench devlist devlist_read stream sysnum \
-		barsafe barpass keepplan window text cfg
+		barsafe barpass barwrite keepplan window text cfg
 TESTSRC_stats=	stats.c
 TESTSRC_jsonw=	jsonw.c
 TESTSRC_version=	version.c jsonw.c
@@ -31,8 +33,9 @@ TESTSRC_stream=	stats.c
 TESTSRC_sysnum=	stats.c
 TESTSRC_text=	report_text.c bench.c devlist.c pcicfg.c stats.c
 TESTSRC_cfg=	cfgbench.c bench.c devlist.c
-TESTSRC_barsafe=	barbench.c report_text.c bench.c devlist.c stats.c
-TESTSRC_barpass=	barbench.c report_text.c bench.c devlist.c stats.c
+TESTSRC_barsafe=	barbench.c barwrite.c report_text.c bench.c devlist.c stats.c
+TESTSRC_barpass=	barbench.c barwrite.c report_text.c bench.c devlist.c stats.c
+TESTSRC_barwrite=	barwrite.c barbench.c report_text.c bench.c devlist.c stats.c
 TESTSRC_keepplan=	stats.c
 TESTSRC_window=	stats.c
 
@@ -46,6 +49,7 @@ test: ${PROG}
 	@${TESTDIR}/${t}_test
 .endfor
 	@sh ${.CURDIR}/tests/no_write_test.sh ${.CURDIR}
+	@sh ${.CURDIR}/tests/write_asm_test.sh ${.CURDIR} ${.OBJDIR}
 	@sh ${.CURDIR}/tests/schema_test.sh ${.CURDIR} ${.OBJDIR}
 	@python3 -I -m unittest discover -s ${.CURDIR}/kit/tests
 

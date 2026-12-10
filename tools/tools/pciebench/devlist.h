@@ -47,6 +47,7 @@ struct devinfo {
 	uint8_t		class;
 	uint8_t		subclass;
 	uint8_t		hdrtype;
+	char		driver[PCI_MAXNAMELEN + 1];	/* "none" when unclaimed */
 	bool		display;
 	struct bar	bar[BARS_MAX];
 	size_t		nbar;		/* the memory BARs found; display devices only */

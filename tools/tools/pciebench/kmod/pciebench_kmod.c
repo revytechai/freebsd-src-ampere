@@ -31,6 +31,8 @@ struct pb_state pb = {
 	.span = PB_SPAN_DEFAULT,
 	.map_loops = PB_MAP_LOOPS_DEFAULT,
 	.keep = PB_KEEP_OFF,
+	.allow_write = PB_WRITE_OFF,
+	.write_status = "not run",
 	.status = "idle",
 	.rule = PB_RULE_ABSENT,
 };
@@ -114,6 +116,27 @@ pb_sysctl_keep(SYSCTL_HANDLER_ARGS)
 	return (error);
 }
 
+/* The input that allows the stores of the write test: a word. */
+static int
+pb_sysctl_allow_write(SYSCTL_HANDLER_ARGS)
+{
+	char v[PB_WRITE_WORD_MAX];
+	enum pb_write w;
+	int error;
+
+	sx_xlock(&pb_lock);
+	strlcpy(v, pb_write_word(pb.allow_write), sizeof(v));
+	error = sysctl_handle_string(oidp, v, sizeof(v), req);
+	if (error == 0 && req->newptr != NULL) {
+		if (pb_write_parse(v, &w))
+			pb.allow_write = w;
+		else
+			error = EINVAL;
+	}
+	sx_xunlock(&pb_lock);
+	return (error);
+}
+
 /* An input that is a count, bounded. */
 static int
 pb_sysctl_bounded(SYSCTL_HANDLER_ARGS)
@@ -156,6 +179,16 @@ static const struct {
 	    "memcpy out of the mapping, uncacheable, KiB/s" },
 	{ "ram_memcpy_kibps", &pb.ram_memcpy_kibps,
 	    "memcpy between buffers of RAM, KiB/s (control)" },
+	{ "write_mismatches", &pb.write_mismatches,
+	    "Words of the write test that did not read back; 0 if not run" },
+	{ "wc_write8_kibps", &pb.wc_write8_kibps,
+	    "Aligned 8-byte stores, write-combining, KiB/s; 0 if not run" },
+	{ "wc_write16_kibps", &pb.wc_write16_kibps,
+	    "Aligned 16-byte stores, write-combining, KiB/s; 0 if not run" },
+	{ "uc_write8_kibps", &pb.uc_write8_kibps,
+	    "Aligned 8-byte stores, uncacheable, KiB/s; 0 if not run" },
+	{ "uc_write16_kibps", &pb.uc_write16_kibps,
+	    "Aligned 16-byte stores, uncacheable, KiB/s; 0 if not run" },
 	{ "wc_unaligned_ps", &pb.wc_unaligned_ps,
 	    "Unaligned 8-byte load, write-combining mapping, ps; 0 if not run" },
 	{ "wc_unaligned_fixups", &pb.wc_unaligned_fixups,
@@ -176,14 +209,19 @@ pb_add_results(struct sysctl_oid_list *l)
 	    "Device mappings of PCIe windows at the last run: 0 absent, 1 off, 2 on");
 	SYSCTL_ADD_UINT(&pb_ctx, l, OID_AUTO, "runs", CTLFLAG_RD,
 	    &pb.runs_done, 0, "Runs that finished");
+	SYSCTL_ADD_STRING(&pb_ctx, l, OID_AUTO, "write_status", CTLFLAG_RD,
+	    pb.write_status, sizeof(pb.write_status),
+	    "not run, ok, or why the write test did not store");
 	SYSCTL_ADD_UINT(&pb_ctx, l, OID_AUTO, "wc_windows_fresh", CTLFLAG_RD,
 	    &pb.wc_windows_fresh, 0, "1 when the window of the write-combining "
 	    "mapping was read by no earlier run on this BAR, 0 when it may have "
-	    "been (the first pass is then not cold)");
+	    "been (the first pass is then not cold); means something only when "
+	    "status is ok");
 	SYSCTL_ADD_UINT(&pb_ctx, l, OID_AUTO, "uc_windows_fresh", CTLFLAG_RD,
 	    &pb.uc_windows_fresh, 0, "1 when the window of the uncacheable "
 	    "mapping was read by no earlier run on this BAR, 0 when it may have "
-	    "been (the first pass is then not cold)");
+	    "been (the first pass is then not cold); means something only when "
+	    "status is ok");
 	SYSCTL_ADD_STRING(&pb_ctx, l, OID_AUTO, "wc_granted", CTLFLAG_RD,
 	    pb.wc_granted, sizeof(pb.wc_granted),
 	    "Attribute the write-combining mapping got, as a word, or unknown");
@@ -228,6 +266,14 @@ pb_add_inputs(struct sysctl_oid_list *l)
 	    "without kept ranges");
 	SYSCTL_ADD_CONST_STRING(&pb_ctx, l, OID_AUTO, "keep_values", CTLFLAG_RD,
 	    PB_KEEP_VALUES, "The words that keep accepts");
+	SYSCTL_ADD_PROC(&pb_ctx, l, OID_AUTO, "allow_write",
+	    CTLTYPE_STRING | CTLFLAG_RW | CTLFLAG_MPSAFE, NULL, 0,
+	    pb_sysctl_allow_write, "A",
+	    "Allow the write test: stores into the last window of the BAR, see "
+	    "allow_write_values; off by default, and the module never writes "
+	    "to a device otherwise");
+	SYSCTL_ADD_CONST_STRING(&pb_ctx, l, OID_AUTO, "allow_write_values",
+	    CTLFLAG_RD, PB_WRITE_VALUES, "The words that allow_write accepts");
 	SYSCTL_ADD_PROC(&pb_ctx, l, OID_AUTO, "run",
 	    CTLTYPE_INT | CTLFLAG_RW | CTLFLAG_MPSAFE, NULL, 0, pb_sysctl_run,
 	    "I", "Write 1 to measure the BAR named above; status says why not");

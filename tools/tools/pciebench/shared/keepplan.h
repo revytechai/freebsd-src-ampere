@@ -23,6 +23,7 @@
 #else
 #include <stdbool.h>
 #include <stddef.h>
+#include <stdio.h>
 #include <string.h>
 #endif
 
@@ -82,6 +83,32 @@ pb_keep_plan(bool have_keep, enum pb_keep asked)
 	}
 	plan.do_keep = true;
 	return (plan);
+}
+
+/*
+ * The status after the range was released.  A release that worked says
+ * nothing.  A release that failed after a measure that worked is the reason
+ * the run failed; after a measure that failed first, the reason of that stays
+ * and the release is added to it, so that the status and the error that the
+ * run returns name the same cause.  word says what the release error is.
+ */
+static inline void
+pb_release_status(char *status, size_t len, int measured, int released,
+    const char *word)
+{
+	size_t used;
+
+	if (released == 0)
+		return;
+	if (measured == 0) {
+		snprintf(status, len, "error: the kept range of the BAR could "
+		    "not be released (error %d: %s)", released, word);
+		return;
+	}
+	used = strlen(status);
+	if (used < len)
+		snprintf(status + used, len - used, " (and the kept range "
+		    "could not be released: %s)", word);
 }
 
 #endif	/* _PCIEBENCH_KEEPPLAN_H_ */
