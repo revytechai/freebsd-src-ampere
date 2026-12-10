@@ -109,6 +109,14 @@ and became Device
 .Pq Li DEV-BULK , DEV ;
 any other change fails the comparison.
 Ranges that only one kernel has are counted and not judged.
+The kernel reuses the address of a dynamic range for something else from boot to
+boot, and the sysctl gives no physical address, so the maps of all the boots of
+a kernel are merged first: a range keeps an attribute when every boot has it so,
+and a range whose attribute differs between boots of one kernel is counted
+(unstable) and not judged.
+The disk measures of
+.Xr pciebench-devperf 8
+are matched by controller and namespace, never by the name of the disk.
 .Pp
 With
 .Fl -kept

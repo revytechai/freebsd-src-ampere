@@ -16,7 +16,7 @@ import re
 import statistics
 
 SCHEMA_NAME = "pciebench.compare.devices"
-SCHEMA_VERSION = {"string": "1.1.0", "major": 1, "minor": 1, "patch": 0}
+SCHEMA_VERSION = {"string": "1.2.0", "major": 1, "minor": 2, "patch": 0}
 
 # What the fix changes by its nature, and what it must leave alone.  A measure
 # of the first class is reported as a cost and never fails the comparison; a
@@ -232,6 +232,16 @@ def kmod_entries(doc, keep=KEEP_OFF):
     return out
 
 
+def namespace_labels(dev):
+    """{disk name: "ns<id>"} of a device of a devperf result.  An older result
+    has the names only, and then the namespaces are numbered from 1 in the
+    order listed (one for each controller, which is every disk seen so far)."""
+    facts = dev.get("facts", {})
+    ids = facts.get("namespace_ids", {})
+    return {name: "ns%d" % ids.get(name, i + 1)
+            for i, name in enumerate(facts.get("namespaces", []))}
+
+
 def devperf_entries(doc):
     out = {}
     for m in doc.get("console", {}).get("measures", []):
@@ -241,9 +251,13 @@ def devperf_entries(doc):
                                               m["role"])
     for dev in doc["devices"]:
         sel = selector_text(dev["selector"])
+        labels = namespace_labels(dev)
         for m in dev["measures"]:
             if m["available"] and has_value(m):
                 mid = "devperf.%s%s.%s" % (DEVICE_PREFIX, sel, m["id"])
+                for name, label in labels.items():
+                    mid = mid.replace(".nvme.%s." % name,
+                                      ".nvme.%s." % label)
                 out[mid] = entry(m["median"], m["spread"], m["unit"],
                                  m["direction"], m["role"])
     return out
@@ -499,19 +513,52 @@ def mode_at(ranges, starts, x):
     return None
 
 
+# The mode of a range whose attribute differs between the boots of one kernel.
+UNSTABLE_MODE = "(differs between boots)"
+
+
+def stable_ranges(range_lists):
+    """One map from the maps of several boots of one kernel: a range keeps its
+    attribute when every boot has it so, and is unstable when the boots differ.
+
+    The kernel gives a dynamic range of its address space (a mapping made at
+    run time, a buffer) another attribute from boot to boot as it reuses the
+    address, so those cannot be told from a change of the series.  What every
+    boot of a kernel maps the same way is what the kernel does.
+    """
+    if len(range_lists) == 1:
+        return range_lists[0]
+    points = sorted({p for rl in range_lists for r in rl for p in r[:2]})
+    starts = [[r[0] for r in rl] for rl in range_lists]
+    out = []
+    for lo, hi in zip(points, points[1:]):
+        modes = [mode_at(rl, st, lo) for rl, st in zip(range_lists, starts)]
+        if all(m is None for m in modes):
+            continue
+        mode = modes[0] if len(set(modes)) == 1 else UNSTABLE_MODE
+        if out and out[-1][1] == lo and out[-1][2] == mode:
+            out[-1] = (out[-1][0], hi, mode)
+        else:
+            out.append((lo, hi, mode))
+    return out
+
+
 def map_changes(base_ranges, series_ranges, arch=ARCH_ARM64):
-    """(changes, bytes only in the base, bytes only in the series) between two
-    kernel maps; a change is a range that both have and whose mode differs."""
+    """(changes, bytes only in the base, bytes only in the series, unstable
+    bytes) between two kernel maps; a change is a range that both have, that
+    is stable in both, and whose mode differs."""
     points = sorted({p for r in base_ranges + series_ranges for p in r[:2]})
     base_starts = [r[0] for r in base_ranges]
     series_starts = [r[0] for r in series_ranges]
-    changes, only_base, only_series = [], 0, 0
+    changes, only_base, only_series, unstable = [], 0, 0, 0
     for lo, hi in zip(points, points[1:]):
         old = mode_at(base_ranges, base_starts, lo)
         new = mode_at(series_ranges, series_starts, lo)
         if old is None and new is None:
             continue
-        if old is None:
+        if UNSTABLE_MODE in (old, new):
+            unstable += hi - lo
+        elif old is None:
             only_series += hi - lo
         elif new is None:
             only_base += hi - lo
@@ -524,33 +571,36 @@ def map_changes(base_ranges, series_ranges, arch=ARCH_ARM64):
                                 "to": new})
     for c in changes:
         c["allowed"] = (c["from"], c["to"]) in MAP_CHANGES_ALLOWED[arch]
-    return changes, only_base, only_series
+    return changes, only_base, only_series, unstable
 
 
 def maps_report(base_dirs, series_dirs):
-    """The attribute changes between the kernel maps of the first boot of each
+    """The attribute changes between the kernel maps of the boots of each
     kernel; a base that has none, or a series that has none, is not compared."""
     texts = {}
     for side, dirs in ((SIDE_BASE, base_dirs), (SIDE_SERIES, series_dirs)):
-        found = [t for t in (read_maps(d) for d in dirs) if t is not None]
-        texts[side] = found[0] if found else None
-    if texts[SIDE_BASE] is None or texts[SIDE_SERIES] is None:
-        missing = [s for s in (SIDE_BASE, SIDE_SERIES) if texts[s] is None]
+        texts[side] = [t for t in (read_maps(d) for d in dirs)
+                       if t is not None]
+    if not texts[SIDE_BASE] or not texts[SIDE_SERIES]:
+        missing = [s for s in (SIDE_BASE, SIDE_SERIES) if not texts[s]]
         return {"state": MAPS_NOT_COMPARED, "changes": [],
                 "reason": "no %s in a %s boot" % (MAPS_FILE,
                                                   " or a ".join(missing)),
-                "only_base_bytes": 0, "only_series_bytes": 0}
-    base_ranges = parse_maps(texts[SIDE_BASE])
-    series_ranges = parse_maps(texts[SIDE_SERIES])
-    if not base_ranges or not series_ranges:
-        return {"state": MAPS_NOT_COMPARED, "changes": [],
-                "reason": "no range could be read from the %s maps" % (
-                    SIDE_BASE if not base_ranges else SIDE_SERIES),
-                "only_base_bytes": 0, "only_series_bytes": 0}
-    changes, only_base, only_series = map_changes(
-        base_ranges, series_ranges, maps_arch(texts[SIDE_SERIES]))
+                "only_base_bytes": 0, "only_series_bytes": 0,
+                "unstable_bytes": 0}
+    parsed = {s: [parse_maps(t) for t in texts[s]] for s in texts}
+    for side in (SIDE_BASE, SIDE_SERIES):
+        if not all(parsed[side]):
+            return {"state": MAPS_NOT_COMPARED, "changes": [],
+                    "reason": "no range could be read from the %s maps" % side,
+                    "only_base_bytes": 0, "only_series_bytes": 0,
+                    "unstable_bytes": 0}
+    changes, only_base, only_series, unstable = map_changes(
+        stable_ranges(parsed[SIDE_BASE]), stable_ranges(parsed[SIDE_SERIES]),
+        maps_arch(texts[SIDE_SERIES][0]))
     return {"state": MAPS_COMPARED, "changes": changes,
-            "only_base_bytes": only_base, "only_series_bytes": only_series}
+            "only_base_bytes": only_base, "only_series_bytes": only_series,
+            "unstable_bytes": unstable}
 
 
 def granted_of(directory, side):
@@ -730,9 +780,12 @@ def text_maps(doc, out):
         out.write("\nkernel maps: not compared (%s)\n" % maps["reason"])
         return
     out.write("\nkernel maps: %d range(s) changed attribute; %d byte(s) in "
-              "ranges not in both kernels' maps\n" % (
+              "ranges not in both kernels' maps; %d byte(s) in ranges whose "
+              "attribute differs between boots of one kernel, which are not "
+              "judged\n" % (
                   len(maps["changes"]),
-                  maps["only_base_bytes"] + maps["only_series_bytes"]))
+                  maps["only_base_bytes"] + maps["only_series_bytes"],
+                  maps.get("unstable_bytes", 0)))
     for c in maps["changes"]:
         out.write("  0x%016x-0x%016x %s -> %s%s\n" % (
             c["start"], c["end"], c["from"], c["to"],

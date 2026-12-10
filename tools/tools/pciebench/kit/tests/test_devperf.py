@@ -394,6 +394,44 @@ class NoWriteTest(unittest.TestCase):
                 self.assertNotIn("-w", cmd)
 
 
+class SwappedNames(Fake):
+    """The same host after a reboot in which the disks were numbered the other
+    way round: the controller at pci4:4:0:0 now has nda1."""
+    def __call__(self, cmd):
+        if cmd[0] == "camcontrol":
+            return 0, CAMCONTROL.replace("nda0", "ndaX").replace(
+                "nda1", "nda0").replace("ndaX", "nda1")
+        return super().__call__(cmd)
+
+
+class DiskKeyTest(unittest.TestCase):
+    """A disk is found again by its controller and its namespace, never by the
+    name that the kernel gave it at this boot."""
+    def ids(self, fake):
+        rc, doc = doc_of(["--run", "--runs", "2", "--inventory",
+                          "/nonexistent"], fake)
+        return {devfind.selector_text(d["selector"]):
+                sorted(m["id"] for m in d["measures"])
+                for d in doc["devices"] if d["kind"] == "nvme"}, doc
+
+    def test_the_measure_ids_do_not_depend_on_the_names_of_the_disks(self):
+        first, _ = self.ids(Fake())
+        second, doc = self.ids(SwappedNames())
+        self.assertEqual(first, second)
+        for ids in first.values():
+            self.assertTrue(ids)
+            self.assertTrue(all(i.startswith("nvme.ns1.") for i in ids), ids)
+        # the name is still said, as a fact of the boot
+        nvme = by_selector(doc, "pci4:4:0:0")
+        self.assertEqual(nvme["facts"]["namespaces"], ["nda1"])
+        self.assertEqual(nvme["facts"]["namespace_ids"], {"nda1": 1})
+
+    def test_the_namespace_ids_come_from_the_lun(self):
+        text = CAMCONTROL.replace("lun 1 (pass1", "lun 3 (pass1")
+        self.assertEqual(devfind.nvme_namespace_ids(
+            lambda cmd: (0, text)), {"nda0": 1, "nda1": 3})
+
+
 class RunTest(unittest.TestCase):
     def run_doc(self, fake=None, inventory="/nonexistent"):
         fake = fake or Fake()
@@ -404,10 +442,10 @@ class RunTest(unittest.TestCase):
     def test_the_disks_are_measured_and_only_ever_read(self):
         fake, doc = self.run_doc()
         ids = [m["id"] for m in by_selector(doc, "pci4:4:0:0")["measures"]]
-        self.assertIn("nvme.nda0.sequential_read", ids)
-        self.assertIn("nvme.nda0.transfer_outside", ids)
-        self.assertIn("nvme.nda0.iops_4_kbytes", ids)
-        self.assertIn("nvme.nda0.command_overhead", ids)
+        self.assertIn("nvme.ns1.sequential_read", ids)
+        self.assertIn("nvme.ns1.transfer_outside", ids)
+        self.assertIn("nvme.ns1.iops_4_kbytes", ids)
+        self.assertIn("nvme.ns1.command_overhead", ids)
         for cmd in fake.calls:
             if cmd[0] == "diskinfo":
                 self.assertNotIn("-w", cmd)
@@ -415,7 +453,7 @@ class RunTest(unittest.TestCase):
                 self.assertIn("of=/dev/null", cmd)
                 self.assertTrue(cmd[1].startswith("if=/dev/nda"))
         m = [x for x in by_selector(doc, "pci4:4:0:0")["measures"]
-             if x["id"] == "nvme.nda0.sequential_read"][0]
+             if x["id"] == "nvme.ns1.sequential_read"][0]
         self.assertEqual(len(m["values"]), 3)
 
     def test_the_usb_bus_is_counted_and_timed(self):

@@ -133,8 +133,14 @@ def diskinfo_unit(key):
     return "msec", LOWER
 
 
-def disk_workloads(execute, disk, runs):
-    """(measures, raw output by command) of the read-only workloads of one disk."""
+def disk_workloads(execute, disk, runs, label=None):
+    """(measures, raw output by command) of the read-only workloads of one disk.
+
+    The measures are named by label, the namespace of the controller ("ns1"),
+    so that the same disk has the same ids after the kernel numbers the disks
+    another way; without one the name of the disk is the label.
+    """
+    label = label or disk
     path = "/dev/" + disk
     measures, raw = [], {}
     plan = (("diskinfo -t", ["diskinfo", "-t", path], parse_diskinfo_t),
@@ -142,15 +148,15 @@ def disk_workloads(execute, disk, runs):
             ("diskinfo -c", ["diskinfo", "-c", path], parse_diskinfo_c))
     for name, cmd, parse in plan:
         results, raw[name] = run_each(execute, cmd, runs, parse)
-        got = keyed("nvme.%s" % disk, results,
+        got = keyed("nvme.%s" % label, results,
                     lambda k: diskinfo_unit(k)[0], lambda k: diskinfo_unit(k)[1])
-        measures += got or [unavailable("nvme.%s.%s" % (disk, slug(name)),
+        measures += got or [unavailable("nvme.%s.%s" % (label, slug(name)),
                                         name, "the output of %s had no values "
                                         "this tool knows" % name, REASON_ERROR)]
     dd = ["dd", "if=" + path, "of=/dev/null", "bs=" + DD_BLOCK,
           "count=%d" % DD_MIB]
     results, raw["dd"] = run_each(execute, dd, runs, parse_dd)
-    measures.append(collect("nvme.%s.sequential_read" % disk,
+    measures.append(collect("nvme.%s.sequential_read" % label,
                             "Sequential read of %d MiB, %s" % (DD_MIB, disk),
                             "MiB/s", HIGHER, series(results, "read")))
     return measures, raw

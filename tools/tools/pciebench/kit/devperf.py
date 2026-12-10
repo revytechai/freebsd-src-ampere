@@ -83,10 +83,11 @@ def base_entry(dev):
     return entry
 
 
-def plan_nvme(dev, entry, namespaces):
+def plan_nvme(dev, entry, namespaces, ids):
     controller = "%s%d" % (dev["driver"], dev["unit"])
     disks = namespaces.get(controller, [])
     entry["facts"]["namespaces"] = disks
+    entry["facts"]["namespace_ids"] = {d: ids[d] for d in disks if d in ids}
     for disk in disks:
         entry["workloads"].append(
             "diskinfo -t, -i and -c on /dev/%s; dd of %d MiB from /dev/%s to "
@@ -143,6 +144,7 @@ def pair_candidates(entries):
 
 def build_plan(execute, hosts):
     namespaces = devfind.nvme_namespaces(execute)
+    ids = devfind.nvme_namespace_ids(execute)
     ifnames = devfind.interfaces(execute)
     entries = []
     for dev in devfind.read_devices(execute):
@@ -150,7 +152,7 @@ def build_plan(execute, hosts):
             continue
         entry = base_entry(dev)
         if dev["kind"] == devfind.KIND_NVME:
-            plan_nvme(dev, entry, namespaces)
+            plan_nvme(dev, entry, namespaces, ids)
         elif dev["kind"] == devfind.KIND_NETWORK:
             plan_network(execute, dev, entry, ifnames, hosts)
         elif dev["kind"] == devfind.KIND_USB:
@@ -167,15 +169,21 @@ def pairs_note(pairs):
             for a, b in pairs]
 
 
+def run_nvme(execute, e, runs):
+    """The disk workloads of every namespace of one controller, by namespace."""
+    for disk in e["facts"]["namespaces"]:
+        nsid = e["facts"].get("namespace_ids", {}).get(disk)
+        measures, raw = devwork.disk_workloads(
+            execute, disk, runs, None if nsid is None else "ns%d" % nsid)
+        e["measures"] += measures
+        e["raw"].update({"%s %s" % (disk, k): v for k, v in raw.items()})
+
+
 def run_entries(execute, entries, runs, pairs):
     """Run the workloads of every planned device; fills measures and raw."""
     for e in entries:
         if e["kind"] == devfind.KIND_NVME:
-            for disk in e["facts"]["namespaces"]:
-                measures, raw = devwork.disk_workloads(execute, disk, runs)
-                e["measures"] += measures
-                e["raw"].update({"%s %s" % (disk, k): v
-                                 for k, v in raw.items()})
+            run_nvme(execute, e, runs)
         elif e["kind"] == devfind.KIND_NETWORK:
             for ifname, facts in e["facts"]["interfaces"].items():
                 measures, _, note = devwork.network_workloads(

@@ -27,6 +27,7 @@ TOTAL_ID = "cfg.read.w4"
 KMOD_FIRST = "kmod.13:1:0:0.reg20.wc_stream_first_kibps"
 KMOD_UNALIGNED = "kmod.13:1:0:0.reg20.wc_unaligned_ps"
 CONSOLE = "devperf.console.scroll_lines_per_s"
+NVME = (4, 4, 0, 0, 0x15b7, 0x5045)
 FRAME_BUFFER = (0xffff0000c0000000, 0xffff0000c0100000)
 OTHER_RANGE = (0xffff0000d0000000, 0xffff0000d0010000)
 RAM_RANGE = (0xffff000000000000, 0xffff000080000000)
@@ -236,6 +237,37 @@ class KeptTest(Base):
         self.assertIn("kept", text.splitlines()[0])
 
 
+class DiskNamesTest(Base):
+    """Results of older runs name the disk measures by the disk's name, which
+    the kernel numbers by the order it finds the controllers in."""
+    def devperf(self, disk):
+        return {"devices": [{
+            "selector": {"domain": 4, "bus": 4, "slot": 0, "function": 0},
+            "facts": {"namespaces": [disk]},
+            "measures": [{"id": "nvme.%s.sequential_read" % disk,
+                          "available": True, "median": 3000, "spread": 20,
+                          "unit": "MiB/s", "direction": "higher_is_better",
+                          "role": "probe"}]}]}
+
+    def test_a_disk_that_changed_its_name_is_the_same_disk(self):
+        base = self.boots("A", [GPU, NVME], [[(SECOND, 73, 2)]] * 3,
+                          devperf=[self.devperf("nda0")] * 3)
+        series = self.boots("B", [GPU, NVME], [[(SECOND, 73, 2)]] * 3,
+                            devperf=[self.devperf("nda1")] * 3)
+        rc, text = self.compare(base, series)
+        self.assertEqual(rc, 0, text.splitlines()[0])
+        self.assertIn("devperf.pci4:4:0:0.nvme.ns1.sequential_read", text)
+        self.assertNotIn("nda", text.split("Per measure")[1])
+
+    def test_a_result_with_the_namespace_id_uses_it(self):
+        d = self.devperf("nda1")
+        d["devices"][0]["facts"]["namespace_ids"] = {"nda1": 2}
+        for m in d["devices"][0]["measures"]:
+            m["id"] = "nvme.ns2.sequential_read"
+        entries = devcompare.devperf_entries(d)
+        self.assertIn("devperf.pci4:4:0:0.nvme.ns2.sequential_read", entries)
+
+
 class WindowsTest(Base):
     """A first pass over a window that may have been read before is no cold
     first pass, and is left out; each mapping says for itself."""
@@ -356,6 +388,56 @@ class MapsTest(Base):
                                 [OTHER_RANGE + (new,)])
             self.assertEqual(rc, 1, (old, new))
             self.assertIn("%s -> %s" % (old, new), text.splitlines()[0])
+
+    def three(self, *per_boot):
+        return [fx.kernel_maps(*r) for r in per_boot]
+
+    def compare_boots(self, a, b, *flags):
+        """Compare the base boots with maps a against the series with maps b."""
+        base = self.boots("A", [GPU], [[(SECOND, 73, 2)]] * 3, maps=a)
+        series = self.boots("B", [GPU], [[(SECOND, 73, 2)]] * 3, maps=b)
+        return self.compare(base, series, *flags)
+
+    def test_a_range_that_differs_between_boots_of_one_kernel_is_not_judged(self):
+        """The same kernel gives a dynamic range another attribute from boot to
+        boot (the address is reused): that is not a change of the series."""
+        stable = RAM_RANGE + ("WB",)
+        a = self.three([stable, OTHER_RANGE + ("WB",)],
+                       [stable, OTHER_RANGE + ("DEV",)],
+                       [stable, OTHER_RANGE + ("WB",)])
+        b = self.three([stable, OTHER_RANGE + ("DEV",)],
+                       [stable, OTHER_RANGE + ("WB",)],
+                       [stable, OTHER_RANGE + ("DEV",)])
+        rc, text = self.compare_boots(a, b)
+        self.assertEqual(rc, 0, text.splitlines()[0])
+        self.assertNotIn("NOT ALLOWED", text)
+        self.assertIn("differs between boots", text)
+        rc, js = self.compare_boots(a, b, "--json")
+        self.assertEqual(json.loads(js)["kernel_maps"]["unstable_bytes"],
+                         OTHER_RANGE[1] - OTHER_RANGE[0])
+
+    def test_a_stable_change_is_found_beside_unstable_ranges(self):
+        stable = RAM_RANGE + ("WB",)
+        a = self.three([stable, FRAME_BUFFER + ("WT",), OTHER_RANGE + ("WB",)],
+                       [stable, FRAME_BUFFER + ("WT",), OTHER_RANGE + ("DEV",)],
+                       [stable, FRAME_BUFFER + ("WT",), OTHER_RANGE + ("WB",)])
+        b = self.three([stable, FRAME_BUFFER + ("DEV-BULK",),
+                        OTHER_RANGE + ("DEV",)],
+                       [stable, FRAME_BUFFER + ("DEV-BULK",),
+                        OTHER_RANGE + ("WB",)],
+                       [stable, FRAME_BUFFER + ("DEV-BULK",),
+                        OTHER_RANGE + ("DEV",)])
+        rc, text = self.compare_boots(a, b)
+        self.assertEqual(rc, 0, text.splitlines()[0])
+        self.assertIn("WT -> DEV-BULK", text)
+        self.assertNotIn("NOT ALLOWED", text)
+
+    def test_a_stable_ram_range_that_became_device_still_fails(self):
+        a = self.three(*[[RAM_RANGE + ("WB",)]] * 3)
+        b = self.three(*[[RAM_RANGE + ("DEV",)]] * 3)
+        rc, text = self.compare_boots(a, b)
+        self.assertEqual(rc, 1)
+        self.assertIn("WB -> DEV", text.splitlines()[0])
 
     def test_each_architecture_allows_only_its_own_changes(self):
         # arm64 maps (five counts) never turn write-combining into uncacheable

@@ -175,6 +175,26 @@ def nvme_namespaces(execute):
     return out
 
 
+LUN_AT = re.compile(r"\blun (\d+)\b")
+
+
+def nvme_namespace_ids(execute):
+    """{disk name: namespace id}: the lun that camcontrol shows for the disk.
+
+    A disk is named by the order the kernel found the controllers in, which can
+    change from one boot to the next; the namespace of a controller does not.
+    """
+    rc, text = execute(["camcontrol", "devlist", "-v"])
+    out = {}
+    for line in text.splitlines() if rc == 0 else []:
+        names, lun = CAM_DEVICE.search(line), LUN_AT.search(line)
+        if names and lun:
+            for name in names.group(1).split(","):
+                if re.match(r"^n?da\d+$", name):
+                    out[name] = int(lun.group(1))
+    return out
+
+
 USBUS_AT = re.compile(r"at usbus(\d+)")
 
 

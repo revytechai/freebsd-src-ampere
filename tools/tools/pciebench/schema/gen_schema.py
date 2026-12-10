@@ -16,7 +16,7 @@ import sys
 # The version of each document, as the tool writes it (pciebench.h).
 RESULT_VERSION = "2.2.0"
 LIST_VERSION = "1.1.0"
-COMPARE_VERSION = "1.1.0"
+COMPARE_VERSION = "1.2.0"
 DEVPERF_VERSION = "1.1.0"
 
 # The words that a schema repeats.
@@ -194,6 +194,7 @@ MAP_CHANGE = obj({"start": UINT, "end": UINT, "from": STR, "to": STR,
 KERNEL_MAPS = obj({"state": {"enum": ["compared", "not compared"]},
                    "changes": array(MAP_CHANGE),
                    "only_base_bytes": UINT, "only_series_bytes": UINT,
+                   "unstable_bytes": UINT,
                    "reason": STR},
                   ["state", "changes", "only_base_bytes",
                    "only_series_bytes"])
