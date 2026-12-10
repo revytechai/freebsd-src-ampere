@@ -10,8 +10,7 @@
  * debug.pciebench.allow_write is "on".  What it writes, and where: aligned
  * eight- and sixteen-byte stores of a pattern into the last window of the BAR
  * that was named (the farthest from the start of its memory, where firmware
- * keeps its frame buffer), through the write-combining and the uncacheable
- * mapping in turn, and after each pass a readback that counts the words that do
+ * keeps its frame buffer), through a Device mapping, and after each pass a readback that counts the words that do
  * not hold the pattern.  One page is written and read back first; a window that
  * does not hold it is not a writable memory window and nothing more is
  * written.  A device that a driver other than the display stub owns is not
@@ -37,6 +36,8 @@
 /* The words of the status of the write test. */
 #define	PB_WRITE_STATUS_NOT_RUN		"not run"
 #define	PB_WRITE_STATUS_OK		"ok"
+#define	PB_WRITE_STATUS_KEPT		"not run: Normal-attribute stores are the "\
+					"erratum case, and keep is on"
 #define	PB_WRITE_STATUS_NOT_WRITABLE	"not writable: the window does not hold what was written"
 #define	PB_WRITE_STATUS_MAP		"error: the window could not be mapped; "\
 					"is the BAR larger than one window?"
@@ -97,31 +98,32 @@ pb_write_clear(void)
 	strlcpy(pb.write_status, PB_WRITE_STATUS_NOT_RUN,
 	    sizeof(pb.write_status));
 	pb.write_mismatches = 0;
-	pb.wc_write8_kibps = pb.wc_write16_kibps = 0;
-	pb.uc_write8_kibps = pb.uc_write16_kibps = 0;
+	pb.dev_write8_kibps = pb.dev_write16_kibps = 0;
 }
 
 /*
- * The write test, if it was asked for: the last window of the BAR, in turn
- * through the two attributes.  The topology lock is held, so the device cannot
- * go away under the stores.
+ * The write test, if it was asked for: the last window of the BAR, through a
+ * Device mapping that the module asks for itself, on any kernel.  A store
+ * through a Normal mapping of a window is the case of the erratum and is never
+ * made: not through write-combining, not uncacheable, and no store at all while
+ * the range of the BAR is kept (the mappings are then Normal).  The topology
+ * lock is held, so the device cannot go away under the stores.
  */
 void
 pb_write_run(device_t dev, vm_paddr_t pa, vm_size_t barlen, vm_size_t size)
 {
-	static const vm_memattr_t attr[PB_ATTRS] = { VM_MEMATTR_WRITE_COMBINING,
-	    VM_MEMATTR_UNCACHEABLE };
-	uint64_t *kibps8[PB_ATTRS] = { &pb.wc_write8_kibps,
-	    &pb.uc_write8_kibps };
-	uint64_t *kibps16[PB_ATTRS] = { &pb.wc_write16_kibps,
-	    &pb.uc_write16_kibps };
 	const char *driver;
 	void *base;
-	bool holds = true;
+	bool holds;
 
 	pb_write_clear();
 	if (pb.allow_write != PB_WRITE_ON)
 		return;
+	if (pb.keep == PB_KEEP_ON) {
+		strlcpy(pb.write_status, PB_WRITE_STATUS_KEPT,
+		    sizeof(pb.write_status));
+		return;
+	}
 	driver = device_get_driver(dev) != NULL ?
 	    device_get_driver(dev)->name : "";
 	if (!write_driver_ok(driver)) {
@@ -129,17 +131,16 @@ pb_write_run(device_t dev, vm_paddr_t pa, vm_size_t barlen, vm_size_t size)
 		    "the driver %s owns the device; nothing was written", driver);
 		return;
 	}
-	for (int a = 0; a < PB_ATTRS && holds; a++) {
-		base = pmap_mapdev_attr(pa + write_window_offset(barlen, size),
-		    size, attr[a]);
-		if (base == NULL) {
-			strlcpy(pb.write_status, PB_WRITE_STATUS_MAP,
-			    sizeof(pb.write_status));
-			return;
-		}
-		holds = pb_write_mapping(base, size, kibps8[a], kibps16[a]);
-		pmap_unmapdev(base, size);
+	base = pmap_mapdev_attr(pa + write_window_offset(barlen, size), size,
+	    VM_MEMATTR_DEVICE);
+	if (base == NULL) {
+		strlcpy(pb.write_status, PB_WRITE_STATUS_MAP,
+		    sizeof(pb.write_status));
+		return;
 	}
+	holds = pb_write_mapping(base, size, &pb.dev_write8_kibps,
+	    &pb.dev_write16_kibps);
+	pmap_unmapdev(base, size);
 	if (!holds)
 		strlcpy(pb.write_status, PB_WRITE_STATUS_NOT_WRITABLE,
 		    sizeof(pb.write_status));

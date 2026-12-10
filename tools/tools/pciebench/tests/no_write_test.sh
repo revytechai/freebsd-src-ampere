@@ -28,6 +28,10 @@ tool_check() {
 	    "$1/cfgbench.c" "$1/devlist.c" "$1/pcicfg.c" "$1/pciebench.c" \
 	    "$1/ctlbench.c" "$1/sysobs.c" "$1/hostinfo.c"
 	grep -n -E 'write_stores_[0-9]+\(' "$1/barbench.c"
+	# A store goes through a Device mapping only: the files that store name no
+	# Normal attribute (the erratum case) and ask for the Device one.
+	grep -n -E 'VM_MEMATTR_(WRITE_COMBINING|WRITE_THROUGH|WRITE_BACK|UNCACHEABLE|DEFAULT)' \
+	    "$1/barwrite.c" "$1/kmod/pciebench_write.c"
 	if [ "$(grep -c 'bar_write_run(' "$1/barbench.c")" != 1 ] ||
 	    ! grep -B3 'bar_write_run(' "$1/barbench.c" | \
 	    grep -q 'write_target_allowed('; then
@@ -94,6 +98,9 @@ try kmod/pciebench_probe.c 'void f(void *va) { memset(__DEVOLATILE(void *, va), 
 try kmod/pciebench_probe.c 'void f(volatile uint64_t *va) { *va = 0; }'
 try kmod/pciebench_probe.c 'void f(volatile uint64_t *va) { write_stores_8(va, 8, 1); }'
 try kmod/pciebench_probe.c 'void f(void *va) { pb_write_run(NULL, 0, 0, 0); }'
+try kmod/pciebench_write.c 'int f(void) { return (VM_MEMATTR_WRITE_COMBINING); }'
+try kmod/pciebench_write.c 'int f(void) { return (VM_MEMATTR_UNCACHEABLE); }'
+try barwrite.c 'int f(void) { return (VM_MEMATTR_WRITE_BACK); }'
 try kmod/pciebench_probe.c 'void f(__uint128_t *va) { *va = 0; }'
 try kmod/pciebench_probe.c 'void f(void *va) { bcopy(va, va, 8); }'
 try kmod/pciebench_probe.c 'void f(void *d, void *s) { memcpy(__DEVOLATILE(void *, d), s, 8); }'

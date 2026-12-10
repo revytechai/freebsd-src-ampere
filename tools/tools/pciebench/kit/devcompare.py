@@ -133,8 +133,8 @@ KMOD_MEASURE_KEYS = ("wc_stream_kibps", "uc_stream_kibps",
                      "wc_stream_first_kibps", "wc_stream_second_kibps",
                      "uc_stream_first_kibps", "uc_stream_second_kibps",
                      "wc_memcpy_kibps", "uc_memcpy_kibps", "ram_memcpy_kibps",
-                     "wc_write8_kibps", "wc_write16_kibps", "uc_write8_kibps",
-                     "uc_write16_kibps", "write_mismatches",
+                     "dev_write8_kibps", "dev_write16_kibps",
+                     "write_mismatches",
                      "wc_unaligned_ps", "wc_unaligned_fixups", "wc_map_ps",
                      "uc_map_ps")
 

@@ -14,7 +14,8 @@
 # load and the uptime are recorded in meta.json, and the run goes on.  The
 # number of runs is the default of run_perf.py.  The run passes --writes, so the
 # write tests run: a pattern is written into the last window of every display BAR
-# that is probed and read back (pciebench(8), WRITES); drop it to run without.
+# that is probed and read back, through a Device mapping only, and never with the
+# range kept (pciebench(8), WRITES); drop it to run without.
 set -u
 label=${1:?usage: perf-run.sh LABEL TAG}
 tag=${2:?usage: perf-run.sh LABEL TAG}

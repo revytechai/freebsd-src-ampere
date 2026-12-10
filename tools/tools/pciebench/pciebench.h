@@ -15,6 +15,10 @@
 
 #include <stdio.h>
 
+#include <sys/types.h>
+
+#include <machine/vm.h>
+
 #include "bench.h"
 #include "shared/units.h"
 #include "shared/window.h"
@@ -94,6 +98,15 @@ void	bar_measure_id(char *buf, size_t len, const char *selstr, int reg,
 /* One PCIOCBARMMAP request; 0, or -1 with errno.  flags 0 is read-only. */
 int	bar_mmap(int fd, const struct pcisel *sel, int reg, int flags,
 	    int memattr, struct pci_bar_mmap *pbm);
+/*
+ * The constant of the Device mapping of a bulk window is not in every installed
+ * header, so it is given here as the kernel has it.
+ */
+#if defined(__aarch64__) && !defined(VM_MEMATTR_DEVICE_BULK)
+#define	VM_MEMATTR_DEVICE_BULK	6
+#endif
+/* Is this one of the Device attributes (the only ones a store may go through)? */
+bool	bar_attr_is_device(int memattr);
 /* The attributes that BAR mappings are asked for, in the order they are read. */
 size_t	bar_attr_count(void);
 const char	*bar_attr_tag(size_t attr);

@@ -11,8 +11,9 @@
 # kernel probe reads; the only sysctls it writes are the inputs of the probe,
 # debug.pciebench.*.  With --writes it also allows the write tests (pciebench
 # --allow-write for every display BAR it probes, and the probe's allow_write):
-# a pattern is written into the last window of those BARs and read back, see
-# pciebench(8), WRITES.  On a kernel that has kept ranges the probe runs twice,
+# a pattern is written into the last window of those BARs and read back, through
+# Device mappings only and never in the runs with the range kept (a store through
+# a Normal mapping is the case of the erratum), see pciebench(8), WRITES.  On a kernel that has kept ranges the probe runs twice,
 # without and with the range of the BAR kept, and the tool runs once more inside
 # the kept ranges (the probe holds them), saved as pciebench-kept.json.  The
 # sysctl vm.pmap.kernel_maps is saved as kernel_maps.txt.  Every
@@ -55,6 +56,7 @@ KEPT_FILE = "pciebench-kept.json"
 KEEP_OFF = "off"
 KEEP_ON = "on"
 WRITES_ON = "on"
+WRITES_OFF = "off"
 PHASE_ALIGNED = "aligned"
 PHASE_UNALIGNED = "unaligned"
 STATUS_OK = "ok"
@@ -165,8 +167,10 @@ def probe_once(execute, selector, reg, span, loads, run, keep=KEEP_OFF,
     inputs = [("device", selector), ("bar", reg), ("span", span),
               ("unaligned_loads", loads), ("map_loops", DEFAULT_MAP_LOOPS),
               ("keep", keep)]
-    if writes:
-        inputs.append(("allow_write", WRITES_ON))
+    # No store is made with the range kept: the mappings are then Normal, and a
+    # store through a Normal mapping of a window is the case of the erratum.
+    inputs.append(("allow_write", WRITES_ON if writes and keep == KEEP_OFF
+                   else WRITES_OFF))
     for key, value in inputs:
         rc, text = execute(["sysctl", "%s.%s=%s" % (SYSCTL_PREFIX, key, value)])
         if rc != 0:
@@ -232,10 +236,9 @@ def run_kept(execute, opts, probes, out_dir):
         if failed:
             return 1, "could not hold the range of %s" % ", ".join(
                 "%s reg%d" % f for f in failed)
+        # Never with --allow-write: the kept ranges give Normal attributes.
         cmd = [opts["pciebench"], "--runs", str(opts["runs"]), "--no-cfg",
                "--no-ram", "--no-exec", "--json"]
-        if opts["writes"]:
-            cmd += allow_write_args(probes)
         rc, text = execute(cmd)
         if rc != 0:
             return rc, text.strip()

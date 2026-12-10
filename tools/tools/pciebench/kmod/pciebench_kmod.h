@@ -28,7 +28,7 @@
 
 /* The version of the module, as the string and the parts. */
 #define	PB_VERSION_MAJOR	2
-#define	PB_VERSION_MINOR	2
+#define	PB_VERSION_MINOR	3
 #define	PB_VERSION_PATCH	0
 #define	PB_VERSION		__XSTRING(PB_VERSION_MAJOR) "."		\
 				__XSTRING(PB_VERSION_MINOR) "."		\
@@ -94,8 +94,7 @@ struct pb_state {
 	/* The write test, only when allow_write is on; see pciebench_write.c. */
 	char		write_status[PB_STATUS_MAX];
 	uint64_t	write_mismatches;
-	uint64_t	wc_write8_kibps, wc_write16_kibps;
-	uint64_t	uc_write8_kibps, uc_write16_kibps;
+	uint64_t	dev_write8_kibps, dev_write16_kibps;
 	u_int		runs_done;
 	/* 1: the window of the mapping was read by no earlier run on its BAR. */
 	u_int		wc_windows_fresh, uc_windows_fresh;

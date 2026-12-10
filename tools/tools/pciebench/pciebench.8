@@ -193,16 +193,29 @@ kernel may give another attribute than the one that was asked for.
 .It Li bar.pci Ns Ar D:B:S:F Ns Li .reg Ns Ar R Ns Li .{wc,uc}.random_latency
 The same, as random loads each of which depends on the value of the one
 before, in nanoseconds per load.
-.It Li bar.pci Ns Ar D:B:S:F Ns Li .reg Ns Ar R Ns Li .{wc,uc}.write_bw_8 , bar.pci Ns Ar D:B:S:F Ns Li .reg Ns Ar R Ns Li .{wc,uc}.write_bw_16
+.It Li bar.pci Ns Ar D:B:S:F Ns Li .reg Ns Ar R Ns Li .{dev,wc,uc}.write_bw_8 , bar.pci Ns Ar D:B:S:F Ns Li .reg Ns Ar R Ns Li .{dev,wc,uc}.write_bw_16
 Only for a BAR that
 .Fl -allow-write
 names: aligned eight-byte and sixteen-byte stores of a pattern over the last
-window of the BAR, in MiB per second, through a read-write mapping asked for as
-write-combining and as uncacheable.
+window of the BAR, in MiB per second, through a read-write mapping.
+The mapping of
+.Li dev
+is asked for as Device (uncached, one transaction for each store) and is used
+on every kernel.
+The ones of
+.Li wc
+and
+.Li uc
+are asked for as write-combining and as uncacheable and are used only on a
+kernel that gives them a Device attribute; on any other kernel they are Normal,
+a store through one is the case that the erratum is about, and it is never made:
+the measure is not available, with the reason
+.Dq not run: Normal-attribute stores are the erratum case .
 See
 .Sx WRITES .
-.It Li bar.pci Ns Ar D:B:S:F Ns Li .reg Ns Ar R Ns Li .{wc,uc}.write_readback_mismatches
-The words, after both passes, that did not read back as written.
+.It Li bar.pci Ns Ar D:B:S:F Ns Li .reg Ns Ar R Ns Li .{dev,wc,uc}.write_readback_mismatches
+The words, after both passes of that mapping, that did not read back as
+written.
 It must be 0.
 .It Li ram.copy
 A control: memcpy between two large buffers, in MiB per second.
@@ -240,7 +253,10 @@ or none owns.
 What it writes, and where: the last window of the BAR (the span of
 .Fl -bar-span
 at its end, the farthest from the start of the memory, where firmware keeps its
-frame buffer), through a read-write mapping.
+frame buffer), through a read-write mapping that is Device: the one the tool
+asks for as Device on any kernel, and the write-combining and uncacheable ones
+only where the kernel gives them Device, never through a Normal attribute (a
+store through one is the case of the erratum, and is not made).
 First one page is written with a pattern and read back.
 If it does not read back, the window is not a writable memory window: the
 measures are not available, with the reason
@@ -417,9 +433,12 @@ does the module store into a window, and then only into the last window of
 the BAR it was asked about (the span, at the end of the BAR), as the tool does
 under
 .Sx WRITES :
-eight- and sixteen-byte stores of a pattern through the write-combining and the
-uncacheable mapping, a page written and read back first, and the readback of the
-rest.
+eight- and sixteen-byte stores of a pattern through a Device mapping that the
+module asks for itself, on any kernel, a page written and read back first, and
+the readback of the rest.
+It never stores while
+.Va keep
+is on, because the mappings are then Normal.
 A device that a driver other than the display stub owns is refused.
 Everything else the module does reads.
 .It Va debug.pciebench.run
@@ -475,7 +494,7 @@ is off, and otherwise
 .Dq ok
 or why the stores did not happen
 .Pq Dq not writable , Dq refused: a driver owns the device ;
-.Va wc_write8_kibps , wc_write16_kibps , uc_write8_kibps , uc_write16_kibps
+.Va dev_write8_kibps , dev_write16_kibps
 are the aligned stores of the write test and
 .Va write_mismatches
 the words that did not read back, all 0 when it did not run;

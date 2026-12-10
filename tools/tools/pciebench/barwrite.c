@@ -50,6 +50,40 @@ enum write_op {
 	WRITE_OP_CHECK,
 };
 
+/*
+ * The attributes a window is written through: first the Device attribute that
+ * the test asks for itself (an uncached, non-gathering mapping, the one a store
+ * may go through on any kernel), then the ones the reads ask for.  The others
+ * are written only when the kernel gives them a Device attribute: on a kernel
+ * where the series is not active they are Normal, and a store through a Normal
+ * mapping of a window is the case of the erratum.
+ */
+#define	WRITE_TAG_DEVICE	"dev"
+#define	WRITE_NOT_RUN		"not run: Normal-attribute stores are the " \
+				"erratum case; this kernel gives the mapping a " \
+				"Normal attribute"
+
+static size_t
+write_attr_count(void)
+{
+
+	return (bar_attr_count() + 1);
+}
+
+static const char *
+write_attr_tag(size_t a)
+{
+
+	return (a == 0 ? WRITE_TAG_DEVICE : bar_attr_tag(a - 1));
+}
+
+static int
+write_attr_value(size_t a)
+{
+
+	return (a == 0 ? VM_MEMATTR_DEVICE : bar_attr_value(a - 1));
+}
+
 /* After one attribute: go on to the next, or write nothing more to the BAR. */
 enum write_next {
 	WRITE_NEXT_GO_ON,
@@ -294,9 +328,9 @@ write_attr(struct bench *b, int fd, const struct devinfo *di,
 	volatile uint64_t *p;
 	enum write_next next = WRITE_NEXT_STOP;
 
-	write_ids(&w, selstr, bar->reg, bar_attr_tag(ai));
+	write_ids(&w, selstr, bar->reg, write_attr_tag(ai));
 	if (bar_mmap(fd, &di->sel, bar->reg, PCIIO_BAR_MMAP_RW,
-	    bar_attr_value(ai), &pbm) != 0) {
+	    write_attr_value(ai), &pbm) != 0) {
 		snprintf(why, sizeof(why), "PCIOCBARMMAP (read-write): %s; "
 		    "nothing was written", strerror(errno));
 		write_mark(b, &w, UNAVAILABLE_MAP_REFUSED, why);
@@ -308,6 +342,12 @@ write_attr(struct bench *b, int fd, const struct devinfo *di,
 		    "nothing was written", (uintmax_t)pbm.pbm_bar_length,
 		    (uintmax_t)bar->length);
 		write_mark(b, &w, UNAVAILABLE_MAP_REFUSED, why);
+		munmap(pbm.pbm_map_base, pbm.pbm_map_length);
+		return (WRITE_NEXT_GO_ON);
+	}
+	if (!bar_attr_is_device(pbm.pbm_memattr)) {
+		/* Mapped, never stored through: nothing more is made of it. */
+		write_mark(b, &w, UNAVAILABLE_NOT_WRITABLE, WRITE_NOT_RUN);
 		munmap(pbm.pbm_map_base, pbm.pbm_map_length);
 		return (WRITE_NEXT_GO_ON);
 	}
@@ -377,11 +417,11 @@ bar_write_run(struct bench *b, int fd, const struct options *o,
 	}
 	if (refusal == NULL && span < WRITE_PROBE_BYTES)
 		refusal = "the BAR is smaller than one page";
-	for (size_t a = 0; a < bar_attr_count(); a++) {
+	for (size_t a = 0; a < write_attr_count(); a++) {
 		const struct bar_ref *old = write_stopped(b, &di->sel, bar->reg);
 		struct bar_ref stop = { .reg = bar->reg };
 
-		write_ids(&w, selstr, bar->reg, bar_attr_tag(a));
+		write_ids(&w, selstr, bar->reg, write_attr_tag(a));
 		if (refusal != NULL) {
 			snprintf(msg, sizeof(msg), "nothing was written: %s",
 			    refusal);

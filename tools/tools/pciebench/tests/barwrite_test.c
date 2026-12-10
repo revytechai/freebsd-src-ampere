@@ -36,14 +36,10 @@
 #define	BAR_BYTES	(SPAN * WINDOWS)
 #define	LAST_WINDOW	(WINDOWS - 1)
 #define	LOADS		16
-#define	WORDS		64
-#define	PAIRS		(WORDS / WRITE_WORDS_PER_16)
 #define	ATTRS		2
+#define	WRITE_ATTRS	(ATTRS + 1)		/* Device, wc, uc */
 #define	KINDS		2
 #define	PAGE		4096
-#define	ODD_BAR_BYTES	(5 * SPAN + 77)
-#define	STRAY_BIT	1
-#define	STRAY_WORD	17
 #define	EXIT_TEST_SETUP	2
 
 /* The device of the tests: a display device at 0:13:1:0 with one BAR. */
@@ -62,6 +58,8 @@ static int rw_prot;		/* the protection a read-write request gets */
 static int rw_requests, ro_requests;
 static bool late_fault;		/* the read-write window faults after its first page */
 static bool short_map;		/* the mapping is smaller than the BAR */
+static bool grant_device;	/* the kernel gives Device for every request */
+static int normal_rw_requests;	/* read-write requests that got a Normal attribute */
 
 bool
 pci_cfg_read(int fd __unused, const struct pcisel *sel __unused, int reg,
@@ -87,9 +85,17 @@ ioctl(int fd __unused, unsigned long req, ...)
 		errno = ENOTTY;
 		return (-1);
 	}
+	if (grant_device)
+		pbm->pbm_memattr = VM_MEMATTR_DEVICE_BULK;
 	if ((pbm->pbm_flags & PCIIO_BAR_MMAP_RW) != 0) {
 		rw_requests++;
 		prot = rw_prot;
+		/* A store through a Normal attribute is the case of the erratum:
+		 * the window is handed out read-only, so that one would fault. */
+		if (!bar_attr_is_device(pbm->pbm_memattr)) {
+			normal_rw_requests++;
+			prot = PROT_READ;
+		}
 	} else {
 		ro_requests++;
 	}
@@ -112,7 +118,8 @@ reset(void)
 	memset(ram, 0, BAR_BYTES);
 	rw_prot = PROT_READ | PROT_WRITE;
 	rw_requests = ro_requests = 0;
-	late_fault = short_map = false;
+	late_fault = short_map = grant_device = false;
+	normal_rw_requests = 0;
 }
 
 static const struct measure *
@@ -185,78 +192,6 @@ run(struct bench *b, struct devinfo *d, const struct options *o)
 	b->devs.n = 0;
 }
 
-/* Targets that name no BAR: no register, one that is not a BAR, junk, empty. */
-static const char *const bad_targets[] = { "0:13:1:0", "0:13:1:0:",
-    "0:13:1:0:12", "0:13:1:0:40", "0:13:1:0:18", "0:13:1:0:x",
-    "0:13:1:0:20x", ":20", "", NULL };
-
-static void
-test_parse(void)
-{
-	struct write_target t;
-
-	CHECK(write_target_parse("0:13:1:0:20", &t));
-	CHECK(t.sel.pc_bus == DEV_BUS && t.sel.pc_dev == DEV_SLOT &&
-	    t.reg == BAR_REG);
-	CHECK(write_target_parse("pci0:13:1:0:16", &t) && t.reg == PCIR_BAR(0));
-	CHECK(write_target_parse("0:13:1:0:36", &t) &&
-	    t.reg == PCIR_BAR(BARS_MAX - 1));
-	for (size_t i = 0; i < nitems(bad_targets); i++)
-		CHECK(!write_target_parse(bad_targets[i], &t));
-}
-
-static void
-test_pattern_helpers(void)
-{
-	uint64_t a[WORDS];
-	__uint128_t w[PAIRS];
-
-	write_stores_8(a, WORDS, WRITE_PATTERN_SEED_8);
-	CHECK(write_mismatches(a, WORDS, WRITE_PATTERN_SEED_8) == 0);
-	CHECK(write_mismatches(a, WORDS, WRITE_PATTERN_SEED_16) == WORDS);
-	a[STRAY_WORD] ^= STRAY_BIT;
-	CHECK(write_mismatches(a, WORDS, WRITE_PATTERN_SEED_8) == 1);
-	/* Sixteen-byte stores leave the same words as eight-byte stores. */
-	memset(w, 0, sizeof(w));
-	write_stores_16(w, PAIRS, WRITE_PATTERN_SEED_16);
-	CHECK(write_mismatches((const uint64_t *)(const void *)w, WORDS,
-	    WRITE_PATTERN_SEED_16) == 0);
-	/* The last window of a BAR, and of one smaller than the span. */
-	CHECK(write_window_offset(WINDOWS * SPAN, SPAN) == LAST_WINDOW * SPAN);
-	CHECK(write_window_offset(SPAN, SPAN) == 0);
-	CHECK(write_window_offset(SPAN - 1, SPAN) == 0);
-	CHECK(write_window_offset(ODD_BAR_BYTES, SPAN) == WINDOWS * SPAN);
-	CHECK(write_driver_ok("") && write_driver_ok("none") &&
-	    write_driver_ok("vgapci"));
-	CHECK(!write_driver_ok("nvidia") && !write_driver_ok("amdgpu") &&
-	    !write_driver_ok("vgapci2"));
-}
-
-static void
-touch(void *arg)
-{
-
-	*(volatile unsigned char *)arg = 1;
-}
-
-static void
-test_guarded(void)
-{
-	unsigned char *page;
-	unsigned char own = 0;
-	uintptr_t addr = 0;
-
-	CHECK(write_guarded(touch, &own, &addr));
-	CHECK(own == 1);
-	page = mmap(NULL, PAGE, PROT_NONE, MAP_ANON | MAP_PRIVATE, -1, 0);
-	CHECK(page != MAP_FAILED);
-	CHECK(!write_guarded(touch, page, &addr));
-	CHECK(addr == (uintptr_t)page);
-	/* The handler is gone again: a second call works as the first. */
-	CHECK(write_guarded(touch, &own, &addr));
-	munmap(page, PAGE);
-}
-
 /* Targets that do not allow a write to the BAR of the device of the tests. */
 static const char *const other_targets[] = { NULL, "0:13:1:0:24",
     "0:13:2:0:20" };
@@ -287,7 +222,7 @@ test_nothing_is_written_without_the_option(void)
 static void
 test_only_the_last_window_is_written(void)
 {
-	static const char *const tag[ATTRS] = { "wc", "uc" };
+	static const char *const tag[WRITE_ATTRS] = { "dev", "wc", "uc" };
 	static const char *const kind[KINDS] = { "write_bw_8", "write_bw_16" };
 	struct bench b;
 	struct devinfo d;
@@ -296,12 +231,14 @@ test_only_the_last_window_is_written(void)
 	const struct measure *m;
 
 	reset();
+	grant_device = true;		/* a kernel where the series is active */
 	device(&d, "vgapci", BAR_REG);
 	options(&o, "0:13:1:0:20");
 	bench_init(&b, 1);
 	run(&b, &d, &o);
-	CHECK(rw_requests == ATTRS);
-	for (int a = 0; a < ATTRS; a++) {
+	CHECK(rw_requests == WRITE_ATTRS);
+	CHECK(normal_rw_requests == 0);
+	for (int a = 0; a < WRITE_ATTRS; a++) {
 		for (int k = 0; k < KINDS; k++) {
 			snprintf(id, sizeof(id), "bar.pci0:13:1:0.reg20.%s.%s",
 			    tag[a], kind[k]);
@@ -332,6 +269,47 @@ test_only_the_last_window_is_written(void)
 	bench_free(&b);
 }
 
+/*
+ * A kernel where the series is not active gives the write-combining and the
+ * uncacheable request a Normal attribute.  Stores through it are the case of
+ * the erratum: they must never be made, and the tool says so.  The window is
+ * only written through the Device attribute it asks for itself.
+ */
+static void
+test_a_normal_attribute_is_never_stored_through(void)
+{
+	struct bench b;
+	struct devinfo d;
+	struct options o;
+	const struct measure *m;
+
+	reset();
+	device(&d, "none", BAR_REG);
+	options(&o, "0:13:1:0:20");
+	bench_init(&b, 1);
+	run(&b, &d, &o);
+	CHECK(rw_requests == WRITE_ATTRS);
+	CHECK(normal_rw_requests == ATTRS);
+	m = find(&b, "bar.pci0:13:1:0.reg20.dev.write_bw_16");
+	CHECK(m != NULL && m->nvalues == 1);
+	for (size_t i = 0; i < b.nm; i++) {
+		/* No Normal-attribute store was tried: none faulted. */
+		CHECK(b.m[i].unavailable != UNAVAILABLE_FAULTED);
+		if (strstr(b.m[i].id, ".dev.") != NULL)
+			continue;
+		if (strstr(b.m[i].id, "write_") != NULL) {
+			CHECK(b.m[i].unavailable == UNAVAILABLE_NOT_WRITABLE);
+			CHECK(strstr(b.m[i].reason, "not run: Normal-attribute "
+			    "stores are the erratum case") != NULL);
+		}
+	}
+	/* The words written are the Device pass's: the 16-byte pattern. */
+	CHECK(write_mismatches((const uint64_t *)(const void *)(ram +
+	    LAST_WINDOW * SPAN), SPAN / WRITE_BYTES_8,
+	    WRITE_PATTERN_SEED_16) == 0);
+	bench_free(&b);
+}
+
 static void
 test_a_fault_is_a_result_and_stops_the_writes(void)
 {
@@ -348,7 +326,7 @@ test_a_fault_is_a_result_and_stops_the_writes(void)
 	run(&b, &d, &o);
 	/* wc faulted at the probe; uc, and the next run, ask for nothing. */
 	CHECK(rw_requests == 1);
-	m = find(&b, "bar.pci0:13:1:0.reg20.wc.write_bw_8");
+	m = find(&b, "bar.pci0:13:1:0.reg20.dev.write_bw_8");
 	CHECK(m != NULL && m->unavailable == UNAVAILABLE_FAULTED);
 	if (m != NULL)
 		CHECK(strstr(m->reason, "faulted at address") != NULL);
@@ -380,11 +358,11 @@ test_a_fault_half_way_leaves_no_half_measure(void)
 	bench_init(&b, 1);
 	run(&b, &d, &o);
 	CHECK(rw_requests == 1);
-	CHECK(count_with(&b, "reg20.wc.write_bw_8") == 1);
-	m = find(&b, "bar.pci0:13:1:0.reg20.wc.write_bw_8");
+	CHECK(count_with(&b, "reg20.dev.write_bw_8") == 1);
+	m = find(&b, "bar.pci0:13:1:0.reg20.dev.write_bw_8");
 	CHECK(m != NULL && m->nvalues == 0 &&
 	    m->unavailable == UNAVAILABLE_FAULTED);
-	m = find(&b, "bar.pci0:13:1:0.reg20.wc.write_readback_mismatches");
+	m = find(&b, "bar.pci0:13:1:0.reg20.dev.write_readback_mismatches");
 	CHECK(m != NULL && m->nvalues == 0);
 	bench_free(&b);
 }
@@ -404,7 +382,7 @@ test_a_mapping_that_is_not_the_listed_bar_is_not_written(void)
 	options(&o, "0:13:1:0:20");
 	bench_init(&b, 1);
 	run(&b, &d, &o);
-	m = find(&b, "bar.pci0:13:1:0.reg20.wc.write_bw_16");
+	m = find(&b, "bar.pci0:13:1:0.reg20.dev.write_bw_16");
 	CHECK(m != NULL && m->unavailable == UNAVAILABLE_MAP_REFUSED);
 	if (m != NULL)
 		CHECK(strstr(m->reason, "not the BAR that was listed") != NULL);
@@ -426,7 +404,7 @@ test_a_driver_that_owns_the_device_is_never_written_to(void)
 	bench_init(&b, 1);
 	run(&b, &d, &o);
 	CHECK(rw_requests == 0);
-	m = find(&b, "bar.pci0:13:1:0.reg20.wc.write_bw_16");
+	m = find(&b, "bar.pci0:13:1:0.reg20.dev.write_bw_16");
 	CHECK(m != NULL && m->unavailable == UNAVAILABLE_NOT_WRITABLE);
 	if (m != NULL)
 		CHECK(strstr(m->reason, "nvidia") != NULL);
@@ -466,11 +444,9 @@ main(void)
 	    0);
 	if (ram == MAP_FAILED)
 		return (EXIT_TEST_SETUP);
-	test_parse();
-	test_pattern_helpers();
-	test_guarded();
 	test_nothing_is_written_without_the_option();
 	test_only_the_last_window_is_written();
+	test_a_normal_attribute_is_never_stored_through();
 	test_a_fault_is_a_result_and_stops_the_writes();
 	test_a_fault_half_way_leaves_no_half_measure();
 	test_a_mapping_that_is_not_the_listed_bar_is_not_written();

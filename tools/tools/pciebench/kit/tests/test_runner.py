@@ -243,21 +243,43 @@ class RunnerTest(unittest.TestCase):
         fake = Fake()
         self.run_it(fake)
         self.assertFalse(any("--allow-write" in c for c in fake.calls))
-        self.assertEqual(self.sysctl_sets(fake, "debug.pciebench.allow_write"),
-                         [])
+        self.assertNotIn("on", self.sysctl_sets(
+            fake, "debug.pciebench.allow_write"))
 
     def test_the_writes_option_allows_the_listed_display_bars_only(self):
         fake = Fake()
         self.run_it(fake, ["--writes"])
         bench = [c for c in fake.calls if c[0].endswith("pciebench") and
-                 "--list" not in c]
-        self.assertEqual(len(bench), 2)
-        for c in bench:
-            allowed = [c[i + 1] for i, a in enumerate(c)
-                       if a == "--allow-write"]
-            self.assertEqual(allowed, ["0:12:3:0:16"])
+                 "--list" not in c and "--no-cfg" not in c]
+        self.assertEqual(len(bench), 1)
+        allowed = [bench[0][i + 1] for i, a in enumerate(bench[0])
+                   if a == "--allow-write"]
+        self.assertEqual(allowed, ["0:12:3:0:16"])
         self.assertIn("on", self.sysctl_sets(fake,
                                              "debug.pciebench.allow_write"))
+
+    def test_the_kept_runs_never_write(self):
+        """A store through a Normal mapping is the case of the erratum: the
+        kept range gives Normal attributes, so nothing is stored in it."""
+        fake = Fake()
+        self.run_it(fake, ["--writes"])
+        kept = [c for c in fake.calls if c[0].endswith("pciebench") and
+                "--no-cfg" in c]
+        self.assertEqual(len(kept), 1)
+        self.assertNotIn("--allow-write", kept[0])
+        # the module is told not to store before every run with keep on
+        keep = None
+        seen = set()
+        for c in fake.calls:
+            if c[:1] != ["sysctl"] or len(c) != SYSCTL_SET_ARGV:
+                continue
+            key, _, value = c[1].partition("=")
+            if key == "debug.pciebench.keep":
+                keep = value
+            elif key == "debug.pciebench.allow_write":
+                seen.add((keep, value))
+        # stores only with the range not kept; none with it kept
+        self.assertEqual(seen, {("off", "on"), ("on", "off")})
 
     def test_the_module_is_unloaded_at_the_end(self):
         fake = Fake()

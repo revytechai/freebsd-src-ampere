@@ -43,9 +43,6 @@
 #error "pciebench needs VM_MEMATTR_WRITE_COMBINING from <machine/vm.h>"
 #endif
 #endif
-#if defined(__aarch64__) && !defined(VM_MEMATTR_DEVICE_BULK)
-#define	VM_MEMATTR_DEVICE_BULK	6
-#endif
 
 /* The generator of the random offsets (a 64-bit linear congruential one). */
 #define	LCG_MULTIPLIER		6364136223846793005ULL
@@ -66,6 +63,15 @@ static const struct {
 	    VM_MEMATTR_WRITE_COMBINING },
 	{ "uc", "uncacheable", VM_MEMATTR_UNCACHEABLE },
 };
+
+bool
+bar_attr_is_device(int memattr)
+{
+
+	return (memattr == VM_MEMATTR_DEVICE_nGnRnE ||
+	    memattr == VM_MEMATTR_DEVICE_nGnRE ||
+	    memattr == VM_MEMATTR_DEVICE_BULK);
+}
 
 size_t
 bar_attr_count(void)
