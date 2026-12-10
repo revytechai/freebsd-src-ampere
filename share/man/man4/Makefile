@@ -488,6 +488,7 @@ MAN=	aac.4 \
 	${_pchtherm.4} \
 	pci.4 \
 	pcib.4 \
+	pcie_device_mappings.4 \
 	pcm.4 \
 	${_pf.4} \
 	${_pflog.4} \

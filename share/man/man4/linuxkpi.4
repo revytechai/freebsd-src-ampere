@@ -39,9 +39,9 @@ which provides limited Linux ABI (application binary interface) compatibility
 to allow running Linux application binaries unmodified on
 .Fx .
 .Pp
-On arm64 the memory attributes of the mappings of PCIe windows depend on
-whether a registered platform claims the machine, or the loader tunable forces
-them (the page exists on arm64 only); see
+On arm64 and amd64 the memory attributes of the mappings of PCIe windows
+depend on whether a registered platform claims the machine, or the loader
+tunable forces them; see
 .Xr pcie_device_mappings 4 .
 .Sh SEE ALSO
 .Xr linuxkpi_wlan 4 ,

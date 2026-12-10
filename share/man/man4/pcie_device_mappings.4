@@ -4,18 +4,32 @@
 .\" Copyright (c) 2026 REVYTECH, Inc.
 .\" Copyright (c) 2026 Mark LaPointe
 .\"
-.Dd December 9, 2026
-.Dt PCIE_DEVICE_MAPPINGS 4 aarch64
+.Dd December 10, 2026
+.Dt PCIE_DEVICE_MAPPINGS 4
 .Os
 .Sh NAME
 .Nm pcie_device_mappings
 .Nd properties of the PCIe host bridges that a platform declares
 .Sh DESCRIPTION
-Some arm64 machines need their PCI Express (PCIe) host bridges treated in a
-way that the generic driver does not assume.
+Some machines need their PCI Express (PCIe) host bridges treated in a way that
+the generic driver does not assume.
 A platform declares what its host bridges need as properties, in a file of its
-own, and the generic host bridge driver asks for them: nothing in the driver
-names a platform.
+own, and the host bridge drivers ask for them: nothing in a driver names a
+platform.
+.Pp
+The framework is the same for every architecture and lives in
+.Pa sys/dev/pci :
+the registry of the platforms, the rule that gives a mapping of a window its
+attribute, the ranges that drivers keep, the knobs and the lines of the
+console.
+What differs is small, and each architecture provides it (section 9): the
+names it has for the attributes that the rule tells apart, its map of RAM, and
+the hooks in its own pmap.
+The word
+.Dq Device
+means the same thing on every architecture: the attribute that the
+architecture has for a window that is not gathered or speculated (on arm64
+Device-nGnRE, on amd64 PAT uncacheable).
 .Pp
 A machine has many host bridges, each with a segment and a range of buses, and
 a platform may have more than one machine table; the properties are
@@ -34,20 +48,39 @@ The function is given what the firmware says about the bridge: the OEM ID and
 the OEM table ID of the
 .Ql MCFG
 table that describes it, its segment, and its first and last bus.
-A platform adds a file of its own and one line to
-.Pa sys/conf/files.arm64 ,
-and edits nothing of the framework.
+A platform adds a file of its own, in
+.Pa sys/<arch>/<vendor>/<product>/ ,
+and one line to
+.Pa sys/conf/files.<arch>
+of the architecture it is for, and edits nothing of the framework.
 The file defines a
 .Vt "const struct pcie_platform"
 with designated initializers
-.Pq Va .name , Va .claims_bridge , Va .props
+.Pq Va .name , Va .claims_bridge , Va .detect , Va .props
 and registers that variable, not its
 .Va .name
 string, with
 .Fn PCIE_PLATFORM .
-A platform with no
 .Va .claims_bridge
-claims no host bridge.
+and
+.Va .detect
+are independent: a platform with no
+.Va .claims_bridge
+claims no host bridge, and one with no
+.Va .detect
+never says that the machine is its own, so the mappings are not turned on for
+it by themselves.
+For example, a platform that needs the aligned configuration read on the host
+bridges of one table, and nothing else, is:
+.Bd -literal -offset indent
+static const struct pcie_platform example_platform = {
+	.name = "example",
+	.claims_bridge = example_claims_bridge,
+	.props = { .ecam_read = PCIE_ECAM_MODE_ALIGNED_DWORD,
+	    .windows = PCIE_WINDOWS_AS_ASKED },
+};
+PCIE_PLATFORM(example_platform);
+.Ed
 .Pp
 A platform declares two properties of the host bridges it claims:
 .Va ecam_read
@@ -156,7 +189,35 @@ and the read path is
 .Fn generic_pcie_read_config
 in
 .Pa sys/dev/pci/pci_host_generic.c .
+.Pp
+On arm64 the host bridge driver reads the ECAM window of each host bridge in
+the mode that its platforms declare.
+On amd64 the memory-mapped configuration space is opened one region at a
+time, each region being one allocation of the
+.Ql MCFG
+table and so one host bridge of one segment and bus range, and the mode is a
+property of the region, asked of the registry once for each allocation.
+The type 1 port mechanism, which amd64 uses for a bridge that has no region,
+has no mode: it addresses an aligned 32-bit word in the address port and
+selects the lane in the data port, so it is an aligned read by the nature of
+the mechanism.
+The mode in effect for a host bridge is shown by
+.Va dev.pcib.N.ecam_read ,
+and by
+.Va dev.pcib.N.ecam_read_values
+for the words.
+.Pp
+The knob
+.Va hw.pci.device_mappings.ecam_read
+(section 6) can make every host bridge read the aligned 32-bit word, so that
+the read can be measured on a root complex that has no fault.
+The aligned read is the stricter, and it always wins: a platform that says
+aligned_dword and a knob that says as_asked or auto give aligned_dword, and a
+platform that says as_asked and a knob that says aligned_dword give
+aligned_dword.
 .Ss 3. Alignment fault emulation
+This section is about arm64, the one architecture with a bulk attribute to
+emulate (section 9).
 On Device memory every unaligned access, and every
 .Ql DC ZVA ,
 takes an alignment fault.
@@ -479,10 +540,42 @@ is taken for auto, one line on the console at boot says so, and the knob
 then reads auto: it shows the value in effect.
 The knob cannot be changed after the boot, because a mapping that was made
 keeps the attribute it has.
+.It Va machdep.pcie_device_mappings.enable
+The name that
+.Va enable
+had before it moved to
+.Va hw.pci .
+The loader still reads it where
+.Va hw.pci.device_mappings.enable
+is not set, and one line on the console says to set
+.Va hw.pci.device_mappings.enable
+in
+.Pa /boot/loader.conf
+instead.
+The sysctls
+.Va machdep.pcie_device_mappings.*
+no longer exist; each one has the same name under
+.Va hw.pci.device_mappings .
 .It Va hw.pci.device_mappings.enable_values
 The words that
 .Va enable
 accepts.
+.It Va hw.pci.device_mappings.ecam_read
+Loader tunable, read once at boot, a word: auto (the default), as_asked or
+aligned_dword.
+Auto and as_asked ask nothing, and each host bridge reads as its platforms say;
+aligned_dword makes every host bridge read the aligned 32-bit word.
+The bridges that read through the type 1 ports (section 2) are not changed.
+A word that is not on the list is taken for auto, and one line on the console
+says so.
+.It Va hw.pci.device_mappings.ecam_read_values
+The words that
+.Va ecam_read
+accepts.
+.It Va hw.pci.device_mappings.kept_ranges
+The number of the ranges that drivers keep.
+.It Va hw.pci.device_mappings.kept_ranges_max
+The most ranges that drivers can keep.
 .It Va hw.pci.device_mappings.active
 1 while the Device mappings and the alignment fault emulation are in
 effect, 0 while they are not.
@@ -491,14 +584,13 @@ The number of the kernel instructions that were emulated.
 An instruction counts once, whatever the number of accesses it made.
 .El
 .Ss 7. Boot order
-The machine is decided in
-.Fn initarm
-in
-.Pa sys/arm64/arm64/machdep.c ,
-after the bus method and the RAM map are known and before the console and the
-first mapping of a window: the registered platforms are asked, the knob is
-read and the RAM map is taken, so that every mapping, the console of the
-firmware's framebuffer among them, sees the answer.
+The machine is decided by
+.Fn pcie_device_mappings_init ,
+which the architecture calls after its RAM map is known and before the console
+and the first mapping of a window (section 9 says where):
+the registered platforms are asked, the knob is read and the RAM map is taken,
+so that every mapping, the console of the firmware's framebuffer among them,
+sees the answer.
 The console does not exist yet, so the lines that the boot has to say are kept
 and printed at
 .Dv SI_SUB_TUNABLES .
@@ -514,12 +606,15 @@ the knob is on the mappings are on, and the console says that they are forced
 on, and not that they stay off.
 .Ss 8. Tests
 The tests are in
-.Pa tests/sys/pci
+.Pa tests/sys/pci ,
+which are the machine independent ones, and in
+.Pa tests/sys/arm64 ,
+.Pa tests/sys/amd64
 and
-.Pa tests/sys/arm64 .
-They are programs of userland only, with types of a fixed width, and compile
-with no warning for arm64, amd64, i386, armv7 and powerpc64;
-they have been run on arm64 only.
+.Pa tests/sys/arm64/ampere/altra ,
+which are one architecture's.
+They are programs of userland only, with types of a fixed width, and they are
+run on arm64 and on amd64.
 They cover:
 .Bl -bullet -compact
 .It
@@ -561,6 +656,89 @@ and count, with every access of the I/O side aligned;
 the decision of section 6 for every combination of detection and knob, the
 words of the knob, a word that is not on the list, which the knob then reads
 as auto, and the lines that the console says for each combination.
+.El
+.Ss 9. Architectures
+.Bl -tag -width "Others"
+.It arm64
+The attributes that the rule tells apart are six distinct ones: uncacheable,
+write-combining (the name that the rule uses for a window that a caller wants
+gathered), write-back, Device-nGnRE, the bulk Device attribute and non-posted
+Device-nGnRnE.
+The bulk attribute behaves as Device-nGnRE on the bus, and the kernel emulates
+its unaligned accesses (section 3).
+The RAM map is the whole RAM of the machine as
+.Fn physmem_all
+gives it.
+The decision is taken by
+.Fn initarm .
+.It amd64
+The attributes are PAT uncacheable, write-combining and write-back; uncacheable
+stands for Device, bulk and non-posted at once, because on x86 it is the one
+attribute that neither gathers nor speculates.
+Nothing is emulated, because the architecture handles misaligned accesses, and
+there are no bulk copies.
+Where the mappings are on, which is only where a platform claims the machine
+or the knob forces them, a window that a caller asked to be write-combining is
+uncacheable, so a framebuffer or a GPU aperture that was gathered is not, and
+is slower; the console does not say that alignment faults are emulated.
+The RAM map is
+.Va dump_avail ,
+which holds the kernel's own pages that
+.Va phys_avail
+does not.
+The decision is taken by
+.Fn hammer_time
+after the RAM map is known and before the console is started (the console
+starts late by default), so that the mapping of the console's own framebuffer
+sees the answer.
+.It Others
+An architecture that has no provider has the defaults of the framework, which
+match no attribute and give no RAM, and its mappings are never changed.
+.El
+.Pp
+On a machine that no platform claims, with the knob left at auto, every hook of
+the pmap returns the attribute that it was given,
+and every host bridge reads as asked: the only difference that a user sees is
+the read-only sysctls.
+.Sh FILES
+.Bl -tag -width "sys/amd64/amd64/pcie_device_mappings_machdep.c" -compact
+.It Pa sys/dev/pci/pcie_platform.h
+The registry of the platforms and the host bridge properties.
+.It Pa sys/dev/pci/pcie_mcfg_detect.h
+The recognition of a platform from the identity of its table.
+.It Pa sys/dev/pci/pcie_attr_rule.h
+The rule over the table of attributes.
+.It Pa sys/dev/pci/pcie_ram_map.h
+The RAM map, made searchable.
+.It Pa sys/dev/pci/pcie_kept_ranges.h
+The ranges that drivers keep.
+.It Pa sys/dev/pci/pcie_change_attr.h
+The change of an attribute of a range, in runs.
+.It Pa sys/dev/pci/pcie_knob_word.h
+The match of the word of a knob.
+.It Pa sys/dev/pci/pcie_ecam_knob.h
+The knob of the configuration read.
+.It Pa sys/dev/pci/pcie_device_mappings.h
+The knob, the state, the lines of the console and the interface that the
+architectures use.
+.It Pa sys/dev/pci/pcie_device_mappings.c
+The state, the decision and the ranges that drivers keep.
+.It Pa sys/dev/pci/pcie_device_mappings_sysctl.c
+.Va hw.pci.device_mappings .
+.It Pa sys/dev/pci/pcie_bridge_sysctl.c
+.Va dev.pcib.N.windows
+and
+.Va dev.pcib.N.ecam_read .
+.It Pa sys/dev/acpica/acpi_lookup.h
+The answers of a look for an ACPI table.
+.It Pa sys/arm64/arm64/pcie_device_mappings_machdep.c
+What arm64 gives: its attributes and its RAM map.
+.It Pa sys/amd64/amd64/pcie_device_mappings_machdep.c
+What amd64 gives: its attributes and its RAM map.
+.It Pa sys/arm64/ampere/altra/
+A platform, described by the page ampere_altra(4) of arm64.
+.It Pa tests/sys/pci , tests/sys/arm64 , tests/sys/amd64
+The tests.
 .El
 .Sh SEE ALSO
 .Xr linuxkpi 4 ,
