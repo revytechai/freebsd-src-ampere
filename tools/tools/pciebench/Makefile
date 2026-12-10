@@ -10,7 +10,7 @@ PROG=		pciebench
 .MAIN:		all
 # The reads and the write test of the BARs.
 BARSRCS=	barbench.c barready.c baraccess.c barattr.c barwrite.c \
-		bartarget.c baralias.c barcopy.c guard.c
+		bartarget.c barwindow.c baralias.c barcopy.c guard.c
 SRCS=		pciebench.c bench.c devlist.c pcicfg.c stats.c jsonw.c version.c \
 		cfgbench.c ${BARSRCS} ctlbench.c sysobs.c hostinfo.c \
 		report_text.c report_json.c

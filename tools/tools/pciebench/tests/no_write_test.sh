@@ -39,8 +39,14 @@ tool_check() {
 	    [ -n "$(grep -l 'bar_copy_run(' "$1"/*.c | grep -v -E '/(barwrite|barcopy)\.c$')" ]; then
 		echo "bar_copy_run is not called once, from barwrite.c"
 	fi
-	grep -B30 'copy_shape(b, selstr' "$1/barcopy.c" | \
-	    grep -q 'bar_attr_is_device(' || \
+	awk '/^[a-z_0-9]+\(/ { fn = $0; sub(/\(.*/, "", fn) }
+	    /^}/ { fn = "" }
+	    fn == "copy_refusal" && /if \(!bar_attr_is_device\(/ { armed = 1 }
+	    fn == "copy_refusal" && armed && /return \(UNAVAILABLE_NOT_WRITABLE\)/ {
+		guard = 1 }
+	    fn == "bar_copy_run" && /copy_refusal\(/ { refused = 1 }
+	    fn == "bar_copy_run" && /copy_shapes\(/ { calls++; if (!refused) bad = 1 }
+	    END { exit (!guard || bad || calls != 1) }' "$1/barcopy.c" || \
 	    echo "barcopy.c: the copies are not behind a check for a Device attribute"
 	# The stores of the write test are called from one place, under the gate.
 	grep -n -E 'write_stores_[0-9]+\(|bar_write_run\(' \
@@ -145,6 +151,21 @@ cp "$src"/*.c "$tmp/c/"
 sed 's/bar_attr_is_device(/bar_attr_is_other(/' "$src/barcopy.c" > "$tmp/c/barcopy.c"
 if [ -z "$(tool_check "$tmp/c"; kmod_check "$tmp/c")" ]; then
 	echo "no_write: the check accepts copies with no check of the attribute"
+	fail=1
+fi
+# The same with the check there and its refusal taken out.
+sed 's/return (UNAVAILABLE_NOT_WRITABLE);/return (UNAVAILABLE_NONE);/' \
+    "$src/barcopy.c" > "$tmp/c/barcopy.c"
+if [ -z "$(tool_check "$tmp/c"; kmod_check "$tmp/c")" ]; then
+	echo "no_write: the check accepts a check of the attribute that refuses nothing"
+	fail=1
+fi
+# And a mention of the check in a comment, with the check gone, is no check.
+{ echo '/* bar_attr_is_device(x) is the check that matters */'
+    sed 's/if (!bar_attr_is_device(/if (!unrelated(/' "$src/barcopy.c"; } \
+    > "$tmp/c/barcopy.c"
+if [ -z "$(tool_check "$tmp/c"; kmod_check "$tmp/c")" ]; then
+	echo "no_write: the check accepts a mention of the check in a comment"
 	fail=1
 fi
 # A gate whose return is taken out must be refused too.

@@ -101,10 +101,25 @@ struct write_ids {
 	char	alias[MEASURE_ID_MAX];
 };
 
-static const uint64_t write_seeds[WRITE_WIDTH_COUNT] = {
-	[WRITE_WIDTH_8] = WRITE_PATTERN_SEED_8,
-	[WRITE_WIDTH_16] = WRITE_PATTERN_SEED_16,
+/*
+ * The seeds of the pattern of one mapping: the seeds of the test, each mixed with
+ * a number that is new for every mapping, so that a window that holds the pattern
+ * of an earlier mapping (or of an earlier run) is not taken for one that was
+ * written now.
+ */
+struct write_seeds {
+	uint64_t	seed[WRITE_WIDTH_COUNT];
 };
+
+static struct write_seeds
+write_seeds_new(void)
+{
+	uint64_t nonce = now_ns();
+
+	return ((struct write_seeds){ .seed = {
+	    [WRITE_WIDTH_8] = WRITE_PATTERN_SEED_8 ^ nonce,
+	    [WRITE_WIDTH_16] = WRITE_PATTERN_SEED_16 ^ nonce } });
+}
 
 static void
 write_do(void *arg)
@@ -170,7 +185,7 @@ write_pass(struct write_job *j, char *why, size_t len)
  */
 static bool
 write_timed(struct bench *b, const struct write_ids *w, volatile uint64_t *p,
-    uint64_t span, char *why, size_t len)
+    uint64_t span, const struct write_seeds *seeds, char *why, size_t len)
 {
 	uint64_t words = span / WRITE_BYTES_8, bad = 0;
 	uint64_t t0[WRITE_WIDTH_COUNT], t1[WRITE_WIDTH_COUNT];
@@ -178,7 +193,7 @@ write_timed(struct bench *b, const struct write_ids *w, volatile uint64_t *p,
 	for (int i = 0; i < WRITE_WIDTH_COUNT; i++) {
 		struct write_job j = { .op = WRITE_OP_STORE,
 		    .width = (enum write_width)i, .p = p, .words = words,
-		    .seed = write_seeds[i] };
+		    .seed = seeds->seed[i] };
 
 		t0[i] = now_ns();
 		if (!write_pass(&j, why, len))
@@ -204,12 +219,12 @@ write_timed(struct bench *b, const struct write_ids *w, volatile uint64_t *p,
  */
 static bool
 write_probe(struct bench *b, const struct write_ids *w, volatile uint64_t *p,
-    struct bar_ref *stop)
+    const struct write_seeds *seeds, struct bar_ref *stop)
 {
 	char why[REASON_MAX];
 	struct write_job j = { .op = WRITE_OP_STORE, .width = WRITE_WIDTH_8,
 	    .p = p, .words = WRITE_PROBE_BYTES / WRITE_BYTES_8,
-	    .seed = WRITE_PATTERN_SEED_8 };
+	    .seed = seeds->seed[WRITE_WIDTH_8] };
 
 	stop->code = UNAVAILABLE_FAULTED;
 	if (write_pass(&j, why, sizeof(why))) {
@@ -256,6 +271,7 @@ write_attr(struct bench *b, int fd, const struct devinfo *di,
 	struct write_ids w;
 	char why[REASON_MAX];
 	volatile uint64_t *p;
+	struct write_seeds seeds = write_seeds_new();
 	enum write_next next = WRITE_NEXT_STOP;
 
 	write_ids(&w, selstr, bar->reg, write_attr_tag(ai));
@@ -284,10 +300,10 @@ write_attr(struct bench *b, int fd, const struct devinfo *di,
 	p = (volatile uint64_t *)(uintptr_t)((uintptr_t)pbm.pbm_map_base +
 	    (uintptr_t)pbm.pbm_bar_off +
 	    (uintptr_t)write_window_offset(bar->length, span));
-	if (write_probe(b, &w, p, stop)) {
-		if (write_timed(b, &w, p, span, why, sizeof(why))) {
+	if (write_probe(b, &w, p, &seeds, stop)) {
+		if (write_timed(b, &w, p, span, &seeds, why, sizeof(why))) {
 			bar_alias_check(b, fd, di, bar, span, selstr,
-			    write_attr_tag(ai), write_seeds[WRITE_WIDTH_16]);
+			    write_attr_tag(ai), seeds.seed[WRITE_WIDTH_16]);
 			next = WRITE_NEXT_GO_ON;
 		} else {
 			write_mark(b, &w, UNAVAILABLE_FAULTED, why);

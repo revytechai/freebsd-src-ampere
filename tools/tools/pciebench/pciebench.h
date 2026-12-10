@@ -173,6 +173,11 @@ void	bar_measure_window(struct bench *b, const char *selstr, int reg,
 	    uint64_t rand_loads, bool first_is_cold);
 /* The tag of the row of a mapping that can write, in the ids of its measures. */
 #define	COPY_TAG	"rw"
+/* Does the mapping hold the last window of the BAR, of this span (barwindow.c)? */
+bool	bar_map_holds_window(const struct pci_bar_mmap *pbm,
+	    const struct bar *bar, uint64_t span);
+/* What to add to the reason of a refused mapping: " (run as root)" or "". */
+const char	*bar_refusal_hint(int err);
 /* The signal a guarded call took, or 0 (guard.c). */
 int	guard_last_signal(void);
 /*

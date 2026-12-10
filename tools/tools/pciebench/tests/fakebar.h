@@ -32,6 +32,7 @@
 #include <unistd.h>
 
 #include "check.h"
+#include "testattr.h"
 #include "../pciebench.h"
 
 #define	FB_EXIT_SETUP	2
@@ -56,12 +57,13 @@ struct fb_give {
 	size_t	ro_off;		/* a range of the mapping made read-only after */
 	size_t	ro_len;
 	size_t	bar_length;	/* what the mapping says the BAR is */
+	size_t	map_length;	/* what the mapping says its length is; 0: all */
 };
 
 static int fb_file;
 static unsigned char *fb_ram;
 static size_t fb_bytes;
-static int fb_attr = VM_MEMATTR_DEVICE_BULK;
+static int fb_attr = FB_ATTR_DEVICE;
 static void (*fb_hook)(const struct fb_ask *, struct fb_give *);
 static int fb_rw_requests, fb_ro_requests;
 
@@ -92,6 +94,7 @@ ioctl(int fd __unused, unsigned long req, ...)
 	}
 	ask = (struct fb_ask){ .rw = (pbm->pbm_flags & PCIIO_BAR_MMAP_RW) != 0,
 	    .memattr = pbm->pbm_memattr };
+	/* The counters are up before the hook is asked: it sees this request. */
 	if (ask.rw)
 		fb_rw_requests++;
 	else
@@ -113,7 +116,7 @@ ioctl(int fd __unused, unsigned long req, ...)
 	if (give.ro_len != 0)
 		mprotect((char *)pbm->pbm_map_base + give.ro_off, give.ro_len,
 		    PROT_READ);
-	pbm->pbm_map_length = fb_bytes;
+	pbm->pbm_map_length = give.map_length != 0 ? give.map_length : fb_bytes;
 	pbm->pbm_bar_off = 0;
 	pbm->pbm_bar_length = give.bar_length;
 	return (0);

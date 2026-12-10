@@ -41,8 +41,8 @@ reset(size_t nwin)
 	refuse_rw_with = 0;
 	fb_rw_requests = 0;
 	rw_asked = -1;
-	ro_granted = VM_MEMATTR_UNCACHEABLE;
-	rw_granted = VM_MEMATTR_DEVICE_BULK;
+	ro_granted = FB_ATTR_NORMAL;
+	rw_granted = FB_ATTR_DEVICE;
 }
 
 static bool
@@ -124,14 +124,14 @@ test_each_mapping_says_its_access_and_what_it_got(void)
 	run(&b);
 	CHECK(b.nmap == 3);
 	m = find_map(&b, "write-combining", MAP_ACCESS_READ_ONLY);
-	CHECK(m != NULL && m->granted_value == VM_MEMATTR_UNCACHEABLE);
+	CHECK(m != NULL && m->granted_value == FB_ATTR_NORMAL);
 	m = find_map(&b, "uncacheable", MAP_ACCESS_READ_ONLY);
-	CHECK(m != NULL && m->granted_value == VM_MEMATTR_UNCACHEABLE);
+	CHECK(m != NULL && m->granted_value == FB_ATTR_NORMAL);
 	m = find_map(&b, "write-combining", MAP_ACCESS_READ_WRITE);
-	CHECK(m != NULL && m->granted_value == VM_MEMATTR_DEVICE_BULK);
+	CHECK(m != NULL && m->granted_value == FB_ATTR_DEVICE);
 	CHECK(m != NULL && m->asked_value == VM_MEMATTR_WRITE_COMBINING);
 	if (m != NULL)
-		CHECK_STR(m->granted, "device-nGnRE-bulk");
+		CHECK_STR(m->granted, memattr_name(FB_ATTR_DEVICE));
 	CHECK_STR(map_access_word(MAP_ACCESS_READ_ONLY), "read-only");
 	CHECK_STR(map_access_word(MAP_ACCESS_READ_WRITE), "read-write");
 	CHECK_STR(map_access_word(MAP_ACCESS_COUNT), "invalid");

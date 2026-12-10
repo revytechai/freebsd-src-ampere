@@ -28,6 +28,7 @@
 #include <unistd.h>
 
 #include "check.h"
+#include "testattr.h"
 #include "../pciebench.h"
 #include "../shared/writepat.h"
 
@@ -41,6 +42,7 @@
 #define	KINDS		2
 /* The read-write row asks for one read-write mapping per run, and never stores. */
 #define	RW_READ_ROW	1
+
 /* After the stores of every attribute went through, the copies map the window once more. */
 #define	COPY_ROW	1
 /* The bytes at the start of the last window that the copies of the C library overwrite. */
@@ -92,7 +94,7 @@ ioctl(int fd __unused, unsigned long req, ...)
 		return (-1);
 	}
 	if (grant_device)
-		pbm->pbm_memattr = VM_MEMATTR_DEVICE_BULK;
+		pbm->pbm_memattr = FB_ATTR_DEVICE;
 	if ((pbm->pbm_flags & PCIIO_BAR_MMAP_RW) != 0) {
 		rw_requests++;
 		prot = rw_prot;
@@ -128,16 +130,25 @@ reset(void)
 	normal_rw_requests = 0;
 }
 
-/* The last window holds the pattern of the last pass beyond what the copies wrote. */
+/*
+ * The last window holds the pattern of the last pass beyond what the copies
+ * wrote.  The seed of a pattern is new for every mapping, so it is read back
+ * from the window: a word of the pattern is the position's term xor the seed,
+ * so the word xor the term is the seed, and every word after the copies has the
+ * same one.  It is never the fixed seed of the test.
+ */
 static bool
 tail_holds_pattern(void)
 {
 	const uint64_t *w = (const uint64_t *)(const void *)(ram +
 	    LAST_WINDOW * SPAN);
+	uint64_t first = COPY_TOUCHED / WRITE_BYTES_8;
+	uint64_t seed = w[first] ^ write_pattern(first, 0);
 
-	for (uint64_t i = COPY_TOUCHED / WRITE_BYTES_8; i < SPAN / WRITE_BYTES_8;
-	    i++)
-		if (w[i] != write_pattern(i, WRITE_PATTERN_SEED_16))
+	if (seed == WRITE_PATTERN_SEED_16)
+		return (false);
+	for (uint64_t i = first; i < SPAN / WRITE_BYTES_8; i++)
+		if (w[i] != write_pattern(i, seed))
 			return (false);
 	return (true);
 }

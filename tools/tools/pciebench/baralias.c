@@ -62,11 +62,21 @@ bar_alias_check(struct bench *b, int fd, const struct devinfo *di,
 	    "alias_readback_matches");
 	if (bar_mmap(fd, &di->sel, bar->reg, bar_access_flags(
 	    MAP_ACCESS_READ_ONLY), bar_attr_value(0), &pbm) != 0) {
+		int e = errno;
+
 		snprintf(why, sizeof(why), "PCIOCBARMMAP (read-only): %s; the "
-		    "window was not read back through a second mapping",
-		    strerror(errno));
+		    "stores above stand, only the read back through a second "
+		    "mapping is missing%s", strerror(e), bar_refusal_hint(e));
 		bench_unavailable(b, id, "Read-only mapping reads what was "
 		    "written", UNAVAILABLE_MAP_REFUSED, why);
+		return;
+	}
+	if (!bar_map_holds_window(&pbm, bar, span)) {
+		bench_unavailable(b, id, "Read-only mapping reads what was "
+		    "written", UNAVAILABLE_MAP_REFUSED, "the read-only mapping "
+		    "does not hold the last window of the BAR; the stores "
+		    "above stand, only the read back is missing");
+		munmap(pbm.pbm_map_base, pbm.pbm_map_length);
 		return;
 	}
 	j = (struct alias_job){ .words = span / WRITE_BYTES_8, .seed = seed,

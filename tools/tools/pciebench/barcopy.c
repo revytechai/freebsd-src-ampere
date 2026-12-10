@@ -45,8 +45,7 @@
 /* The shapes need a page and a byte past it, and room to spare. */
 #define	COPY_SPAN_MIN		(2 * COPY_BYTES)
 #define	COPY_NOT_RUN		"not run: Normal-attribute stores are the " \
-				"erratum case; this kernel gives the mapping a " \
-				"Normal attribute"
+				"erratum case"
 
 enum copy_op {
 	COPY_OP_MEMCPY_ALIGNED,
@@ -63,6 +62,13 @@ static const char *const copy_op_id[COPY_OP_COUNT] = {
 #define	COPY_FIXUPS_ID		"libc_copy_fixups_user"
 #define	COPY_FIXUPS_SUFFIX	"align_fixups_user"
 
+/*
+ * The calls go through pointers that the compiler cannot see through, so that
+ * what is timed is the C library and not a copy the compiler expanded inline.
+ */
+static void *(*volatile copy_fn)(void *, const void *, size_t) = memcpy;
+static void *(*volatile fill_fn)(void *, int, size_t) = memset;
+
 struct copy_job {
 	enum copy_op	op;
 	unsigned char	*window;	/* the first byte of the shape's window */
@@ -77,14 +83,14 @@ copy_do(void *arg)
 	for (int i = 0; i < COPY_REPS; i++) {
 		switch (j->op) {
 		case COPY_OP_MEMCPY_ALIGNED:
-			memcpy(j->window, j->ram, COPY_BYTES);
+			(*copy_fn)(j->window, j->ram, COPY_BYTES);
 			break;
 		case COPY_OP_MEMCPY_OFFSET1:
-			memcpy(j->window + COPY_WINDOW_OFFSET_1, j->ram,
-			    COPY_BYTES + COPY_WINDOW_OFFSET_1);
+			(*copy_fn)(j->window + COPY_WINDOW_OFFSET_1, j->ram,
+			    COPY_BYTES);
 			break;
 		default:
-			memset(j->window, COPY_FILL_ZERO, COPY_BYTES);
+			(*fill_fn)(j->window, COPY_FILL_ZERO, COPY_BYTES);
 			break;
 		}
 	}
@@ -156,54 +162,91 @@ copy_shape(struct bench *b, const char *selstr, int reg, enum copy_op op,
 	    (double)COPY_BYTES * COPY_REPS / UNIT_BYTES_PER_KIB, t0, t1);
 }
 
-void
-bar_copy_run(struct bench *b, int fd, const struct devinfo *di,
-    const struct bar *bar, uint64_t span, const char *selstr)
+/*
+ * Why the mapping that was made cannot be copied into, as a code and a reason, or
+ * UNAVAILABLE_NONE: an attribute that can gather (a store through one is the case
+ * of the erratum), or a mapping that does not hold the last window.
+ */
+static enum unavailable_code
+copy_refusal(const struct pci_bar_mmap *pbm, const struct bar *bar,
+    uint64_t span, char *why, size_t len)
 {
-	struct pci_bar_mmap pbm;
-	char why[REASON_MAX];
-	unsigned char *ram, *window;
+
+	if (!bar_attr_is_device(pbm->pbm_memattr)) {
+		snprintf(why, len, "%s; the kernel gave %s, and the stores "
+		    "above stand", COPY_NOT_RUN, memattr_name(pbm->pbm_memattr));
+		return (UNAVAILABLE_NOT_WRITABLE);
+	}
+	if (!bar_map_holds_window(pbm, bar, span)) {
+		strlcpy(why, "the mapping does not hold the last window of the "
+		    "BAR; the stores above stand and nothing was copied", len);
+		return (UNAVAILABLE_MAP_REFUSED);
+	}
+	return (UNAVAILABLE_NONE);
+}
+
+/* The shapes, and the accesses the kernel served for them where it counts. */
+static void
+copy_shapes(struct bench *b, const char *selstr, int reg, unsigned char *window)
+{
+	unsigned char *ram = malloc(COPY_BYTES);
 	uint64_t fix0 = 0, fix1 = 0;
 	bool have_fixups;
 
-	if (bar_mmap(fd, &di->sel, bar->reg, bar_access_flags(
-	    MAP_ACCESS_READ_WRITE), bar_attr_value(0), &pbm) != 0) {
-		snprintf(why, sizeof(why), "PCIOCBARMMAP (read-write): %s; "
-		    "nothing was copied", strerror(errno));
-		copy_mark(b, selstr, bar->reg, COPY_TAG,
-		    UNAVAILABLE_MAP_REFUSED, why);
-		return;
-	}
-	if (!bar_attr_is_device(pbm.pbm_memattr) ||
-	    pbm.pbm_bar_off + write_window_offset(bar->length, span) + span >
-	    pbm.pbm_map_length || span < COPY_SPAN_MIN) {
-		copy_mark(b, selstr, bar->reg, COPY_TAG,
-		    UNAVAILABLE_NOT_WRITABLE, COPY_NOT_RUN);
-		munmap(pbm.pbm_map_base, pbm.pbm_map_length);
-		return;
-	}
-	ram = malloc(COPY_BYTES + COPY_WINDOW_OFFSET_1);
 	if (ram == NULL) {
-		copy_mark(b, selstr, bar->reg, COPY_TAG, UNAVAILABLE_ERROR,
+		copy_mark(b, selstr, reg, COPY_TAG, UNAVAILABLE_ERROR,
 		    "no memory for the source buffer");
-		munmap(pbm.pbm_map_base, pbm.pbm_map_length);
 		return;
 	}
-	memset(ram, COPY_MEMSET_BYTE, COPY_BYTES + COPY_WINDOW_OFFSET_1);
-	window = (unsigned char *)pbm.pbm_map_base + pbm.pbm_bar_off +
-	    write_window_offset(bar->length, span);
+	memset(ram, COPY_MEMSET_BYTE, COPY_BYTES);
 	have_fixups = copy_fixups_user(&fix0);
 	for (int op = 0; op < COPY_OP_COUNT; op++)
-		copy_shape(b, selstr, bar->reg, (enum copy_op)op, window, ram);
+		copy_shape(b, selstr, reg, (enum copy_op)op, window, ram);
 	if (have_fixups && copy_fixups_user(&fix1)) {
 		char id[MEASURE_ID_MAX];
 
-		bar_measure_id(id, sizeof(id), selstr, bar->reg, COPY_TAG,
+		bar_measure_id(id, sizeof(id), selstr, reg, COPY_TAG,
 		    COPY_FIXUPS_ID);
 		bench_add(b, id, "Accesses served at EL0 during the copies",
 		    "count", ROLE_PROBE, DIR_LOWER_IS_BETTER,
 		    (double)(fix1 - fix0));
 	}
 	free(ram);
+}
+
+void
+bar_copy_run(struct bench *b, int fd, const struct devinfo *di,
+    const struct bar *bar, uint64_t span, const char *selstr)
+{
+	struct pci_bar_mmap pbm;
+	char why[REASON_MAX];
+	enum unavailable_code code;
+
+	if (span < COPY_SPAN_MIN) {
+		snprintf(why, sizeof(why), "the window is %ju bytes and the "
+		    "copies need %ju; pass a larger --bar-span, on a BAR that "
+		    "holds it", (uintmax_t)span, (uintmax_t)COPY_SPAN_MIN);
+		copy_mark(b, selstr, bar->reg, COPY_TAG,
+		    UNAVAILABLE_TOO_SMALL, why);
+		return;
+	}
+	if (bar_mmap(fd, &di->sel, bar->reg, bar_access_flags(
+	    MAP_ACCESS_READ_WRITE), bar_attr_value(0), &pbm) != 0) {
+		int e = errno;
+
+		snprintf(why, sizeof(why), "PCIOCBARMMAP (read-write): %s; "
+		    "the stores above stand and nothing was copied%s",
+		    strerror(e), bar_refusal_hint(e));
+		copy_mark(b, selstr, bar->reg, COPY_TAG,
+		    UNAVAILABLE_MAP_REFUSED, why);
+		return;
+	}
+	code = copy_refusal(&pbm, bar, span, why, sizeof(why));
+	if (code != UNAVAILABLE_NONE)
+		copy_mark(b, selstr, bar->reg, COPY_TAG, code, why);
+	else
+		copy_shapes(b, selstr, bar->reg, (unsigned char *)
+		    pbm.pbm_map_base + pbm.pbm_bar_off +
+		    write_window_offset(bar->length, span));
 	munmap(pbm.pbm_map_base, pbm.pbm_map_length);
 }
