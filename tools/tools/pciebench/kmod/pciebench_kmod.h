@@ -23,12 +23,13 @@
 
 #include "holdtab.h"
 #include "keepplan.h"
+#include "seriesnames.h"
 #include "units.h"
 #include "writepat.h"
 
 /* The version of the module, as the string and the parts. */
 #define	PB_VERSION_MAJOR	2
-#define	PB_VERSION_MINOR	3
+#define	PB_VERSION_MINOR	4
 #define	PB_VERSION_PATCH	0
 #define	PB_VERSION		__XSTRING(PB_VERSION_MAJOR) "."		\
 				__XSTRING(PB_VERSION_MINOR) "."		\
@@ -52,16 +53,31 @@
 #define	PB_STATUS_MAX		192
 /* The unaligned loop reads at this offset from an aligned address. */
 #define	PB_UNALIGNED_OFFSET	1
-/* The sysctls of pcie_device_mappings: the count of emulated accesses, and
- * whether the mappings are on. */
-#define	PB_FIXUPS_SYSCTL	"machdep.pcie_device_mappings.align_fixups"
-#define	PB_ACTIVE_SYSCTL	"machdep.pcie_device_mappings.active"
+/*
+ * The sysctls of pcie_device_mappings, by suffix (seriesnames.h gives the node:
+ * hw.pci.device_mappings, or machdep.pcie_device_mappings on the older kernel):
+ * the count of emulated accesses, which only some architectures have, and
+ * whether the mappings are on.
+ */
+#define	PB_FIXUPS_SUFFIX	"align_fixups"
+#define	PB_ACTIVE_SUFFIX	"active"
 
 /* The words of the attribute a mapping got, when the kernel cannot say. */
 #define	PB_GRANTED_UNKNOWN	"unknown"
 #define	PB_GRANTED_MAX		24
 /* The attributes a run maps the BAR with, each in a window of its own. */
 #define	PB_ATTRS		2
+
+/*
+ * The attribute that the write test asks for itself: an uncached, non-gathering
+ * mapping.  Device on arm64; on x86 the one uncacheable attribute (PAT).  A
+ * store through a write-combining or write-back mapping is never made.
+ */
+#ifdef __aarch64__
+#define	PB_MEMATTR_DEVICE	VM_MEMATTR_DEVICE
+#else
+#define	PB_MEMATTR_DEVICE	VM_MEMATTR_UNCACHEABLE
+#endif
 
 /* What pcie_device_mappings is doing, as the module saw it at a run. */
 enum pb_rule {
@@ -96,6 +112,7 @@ struct pb_state {
 	uint64_t	write_mismatches;
 	uint64_t	dev_write8_kibps, dev_write16_kibps;
 	u_int		runs_done;
+	u_int		fixups_present;	/* 1: the kernel counts emulated accesses */
 	/* 1: the window of the mapping was read by no earlier run on its BAR. */
 	u_int		wc_windows_fresh, uc_windows_fresh;
 };

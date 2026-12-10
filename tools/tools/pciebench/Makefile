@@ -22,7 +22,7 @@ TESTDIR=	${.OBJDIR}/tests
 # test of a header alone (keepplan, window) lists stats.c, which it does not
 # use: the rule below needs one source to link.
 TESTS=		stats jsonw version bench devlist devlist_read stream sysnum \
-		barsafe barpass barwrite writepat keepplan window holdtab text cfg
+		barsafe barpass barwrite writepat keepplan seriesnames window holdtab text cfg
 TESTSRC_stats=	stats.c
 TESTSRC_jsonw=	jsonw.c
 TESTSRC_version=	version.c jsonw.c
@@ -37,6 +37,7 @@ TESTSRC_barsafe=	barbench.c barwrite.c report_text.c bench.c devlist.c stats.c
 TESTSRC_barpass=	barbench.c barwrite.c report_text.c bench.c devlist.c stats.c
 TESTSRC_barwrite=	barwrite.c barbench.c report_text.c bench.c devlist.c stats.c
 TESTSRC_writepat=	barwrite.c barbench.c report_text.c bench.c devlist.c stats.c
+TESTSRC_seriesnames=	stats.c
 TESTSRC_keepplan=	stats.c
 TESTSRC_window=	stats.c
 TESTSRC_holdtab=	stats.c

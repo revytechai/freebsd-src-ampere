@@ -30,7 +30,9 @@ RESULT_DOC = {"schema": {"name": "pciebench.result"}, "measures": []}
 KERNEL_MAPS = ("\nDirect map:\n0xffff000000000000-0xffff000080000000 rw-"
                "sX--- WB 0 0 0 0 0\n\nKernel map:\n0xffff0000c0000000-"
                "0xffff0000c0100000 rw-sX--- WT 0 0 0 0 256\n")
-ACTIVE_SYSCTL = "machdep.pcie_device_mappings.active"
+NODE_NEW = "hw.pci.device_mappings"
+NODE_OLD = "machdep.pcie_device_mappings"
+ACTIVE_SYSCTL = NODE_OLD + ".active"
 KEEP_SYSCTL = "debug.pciebench.keep"
 HOLD_SYSCTL = "debug.pciebench.hold"
 SYSCTL_SET_ARGV = 2  # literal: the words of "sysctl name=value"
@@ -39,7 +41,8 @@ SYSCTL_SET_ARGV = 2  # literal: the words of "sysctl name=value"
 class Fake:
     """Stands for the commands of the host and records every one of them."""
 
-    def __init__(self, refuse_run_for=None, series=True):
+    def __init__(self, refuse_run_for=None, series=True, node=NODE_OLD):
+        self.node = node if series else None
         self.calls = []
         self.sysctl = {}
         self.refuse_run_for = refuse_run_for
@@ -67,8 +70,10 @@ class Fake:
 
     def do_sysctl(self, args):
         if args and args[0] == "-n":
-            if args[1] == ACTIVE_SYSCTL:
-                return (0, "1\n") if self.series else (1, "unknown oid")
+            if args[1] in (NODE_NEW + ".active", NODE_OLD + ".active"):
+                return ((0, "1\n") if self.node and
+                        args[1].startswith(self.node) else
+                        (1, "unknown oid"))
             if args[1] == "vm.pmap.kernel_maps":
                 return 0, KERNEL_MAPS
             return 0, "1\n"
@@ -208,6 +213,30 @@ class RunnerTest(unittest.TestCase):
         loads = self.sysctl_sets(fake, "debug.pciebench.unaligned_loads")
         first_unaligned = next(i for i, v in enumerate(loads) if v != "0")
         self.assertTrue(all(v == "0" for v in loads[:first_unaligned]))
+
+    def test_the_series_is_found_under_the_new_node_and_the_old(self):
+        for node in (NODE_NEW, NODE_OLD):
+            fake = Fake(node=node)
+            self.setUp()
+            self.run_it(fake)
+            self.assertIn("on", self.sysctl_sets(fake, KEEP_SYSCTL), node)
+            kmod = json.load(open(os.path.join(self.out, "kmod.json")))
+            self.assertEqual({r["keep"] for p in kmod["probes"]
+                              for r in p["runs"]}, {"off", "on"}, node)
+            self.tearDown()
+
+    def test_the_meta_records_the_knobs_of_either_node(self):
+        fake = Fake(node=NODE_NEW)
+        self.run_it(fake)
+        asked = [" ".join(c) for c in fake.calls]
+        for what in ("sysctl " + NODE_NEW, "sysctl " + NODE_OLD,
+                     "kenv -q " + NODE_NEW + ".enable",
+                     "kenv -q " + NODE_NEW + ".ecam_read",
+                     "kenv -q " + NODE_OLD + ".enable"):
+            self.assertIn(what, asked)
+        meta = json.load(open(os.path.join(self.out, "meta.json")))
+        for key in ("series_sysctls", "series_tunables", "bridges"):
+            self.assertIn(key, meta)
 
     def test_a_base_kernel_is_probed_once_and_never_asked_to_keep(self):
         fake = Fake(series=False)

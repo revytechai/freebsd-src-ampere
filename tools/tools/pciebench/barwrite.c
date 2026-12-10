@@ -81,7 +81,7 @@ static int
 write_attr_value(size_t a)
 {
 
-	return (a == 0 ? VM_MEMATTR_DEVICE : bar_attr_value(a - 1));
+	return (a == 0 ? BAR_MEMATTR_DEVICE : bar_attr_value(a - 1));
 }
 
 /* After one attribute: go on to the next, or write nothing more to the BAR. */

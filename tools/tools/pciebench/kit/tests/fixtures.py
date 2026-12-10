@@ -94,6 +94,14 @@ def write_boot(directory, label, devices, measures, devperf=None, kmod=None,
             out.write(maps)
 
 
+def kernel_maps_x86(*ranges):
+    """The same as the amd64 kernel prints it: four permission letters, three counts."""
+    lines = ["", "Kernel map:"]
+    for start, end, mode in ranges:
+        lines.append("0x%016x-0x%016x rwxs %s 0 0 3" % (start, end, mode))
+    return "\n".join(lines) + "\n"
+
+
 def kernel_maps(*ranges):
     """The text of sysctl vm.pmap.kernel_maps for (start, end, mode) ranges."""
     lines = ["", "Kernel map:"]

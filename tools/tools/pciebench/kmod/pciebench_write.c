@@ -132,7 +132,7 @@ pb_write_run(device_t dev, vm_paddr_t pa, vm_size_t barlen, vm_size_t size)
 		return;
 	}
 	base = pmap_mapdev_attr(pa + write_window_offset(barlen, size), size,
-	    VM_MEMATTR_DEVICE);
+	    PB_MEMATTR_DEVICE);
 	if (base == NULL) {
 		strlcpy(pb.write_status, PB_WRITE_STATUS_MAP,
 		    sizeof(pb.write_status));

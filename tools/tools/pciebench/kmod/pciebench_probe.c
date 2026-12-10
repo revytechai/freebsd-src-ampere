@@ -9,10 +9,9 @@
  * The measurements: a read-only probe of one prefetchable BAR of a display
  * device.  It maps the BAR with pmap_mapdev_attr() as write-combining and as
  * uncacheable, times aligned eight-byte loads and a memcpy() out of the
- * mapping, optionally times an unaligned load loop on the write-combining
- * mapping (the one that an alignment emulation covers where it is on), and
- * times the map and unmap of the BAR in a loop (the cost the rule adds to
- * pmap_kenter()).  It never writes to the device.  See pciebench(8).
+ * mapping, optionally an unaligned load loop on the write-combining mapping,
+ * and the map and unmap of the BAR in a loop (the cost the rule adds to
+ * pmap_kenter()).  It writes only with allow_write.  See pciebench(8).
  */
 
 #include <sys/param.h>
@@ -168,12 +167,25 @@ pb_read_sysctl(const char *name, uint64_t *out)
 	return (sysctl_number(&raw, len, out));
 }
 
+/* A sysctl of the series, under whichever node the kernel has it. */
+static bool
+pb_read_series(const char *suffix, uint64_t *out)
+{
+	char name[PB_SYSCTL_NAME_MAX];
+
+	for (size_t which = 0; which < SERIES_PREFIXES; which++)
+		if (series_name(name, sizeof(name), which, suffix) &&
+		    pb_read_sysctl(name, out))
+			return (true);
+	return (false);
+}
+
 static enum pb_rule
 pb_rule_state(void)
 {
 	uint64_t active;
 
-	if (!pb_read_sysctl(PB_ACTIVE_SYSCTL, &active))
+	if (!pb_read_series(PB_ACTIVE_SUFFIX, &active))
 		return (PB_RULE_ABSENT);
 	return (active != 0 ? PB_RULE_ON : PB_RULE_OFF);
 }
@@ -183,8 +195,11 @@ pb_fixups(void)
 {
 	uint64_t v;
 
-	if (!pb_read_sysctl(PB_FIXUPS_SYSCTL, &v))
+	if (!pb_read_series(PB_FIXUPS_SUFFIX, &v)) {
+		pb.fixups_present = 0;
 		return (0);
+	}
+	pb.fixups_present = 1;
 	return (v);
 }
 
@@ -296,6 +311,7 @@ pb_clear_results(void)
 {
 
 	pb.bar_length = 0;
+	pb.fixups_present = 0;
 	pb.rule = PB_RULE_ABSENT;
 	pb_write_clear();
 	pb.wc_windows_fresh = pb.uc_windows_fresh = 0;

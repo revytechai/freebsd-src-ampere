@@ -42,12 +42,21 @@ FRESH_SUFFIX = "_windows_fresh"
 MAPS_FILE = "kernel_maps.txt"
 # The kernel maps: a mapping asked as write-combining or uncacheable may become
 # Device; nothing else may change.
-MAP_MODES_ASKED = ("WT", "UC")
-MAP_MODES_GIVEN = ("DEV-BULK", "DEV")
+# On arm64 write-through (write-combining) and uncacheable become Device; on
+# amd64 write-combining becomes uncacheable (PAT).  Nothing else may change, and
+# each architecture has its own list: the shape of the lines says which it is.
+ARCH_ARM64 = "arm64"
+ARCH_X86 = "x86"
+MAP_CHANGES_ALLOWED = {
+    ARCH_ARM64: (("WT", "DEV-BULK"), ("WT", "DEV"), ("UC", "DEV"),
+                 ("UC", "DEV-BULK")),
+    ARCH_X86: (("WC", "UC"),),
+}
 MAPS_COMPARED = "compared"
 MAPS_NOT_COMPARED = "not compared"
-MAP_LINE = re.compile(r"^0x([0-9a-f]+)-0x([0-9a-f]+)\s+\S+\s+(\S+)\s+\d+ \d+ "
-                      r"\d+ \d+ \d+\s*$")
+# arm64 prints five counts after the mode, amd64 three.
+MAP_LINE = re.compile(r"^0x([0-9a-f]+)-0x([0-9a-f]+)\s+\S+\s+(\S+)\s+"
+                      r"\d+ \d+ \d+( \d+ \d+)?\s*$")
 # The totals of the configuration reads of every device of a boot.
 TOTAL_ID = re.compile(r"^cfg\.read\.w\d+$")
 VERDICT_NOT_JUDGED = "not judged"
@@ -474,6 +483,15 @@ def parse_maps(text):
     return sorted(out)
 
 
+def maps_arch(text):
+    """arm64 prints five counts after the mode, x86 three; arm64 if unsure."""
+    for line in text.splitlines():
+        m = MAP_LINE.match(line.strip())
+        if m:
+            return ARCH_ARM64 if m.group(4) else ARCH_X86
+    return ARCH_ARM64
+
+
 def mode_at(ranges, starts, x):
     i = bisect.bisect_right(starts, x) - 1
     if i >= 0 and ranges[i][0] <= x < ranges[i][1]:
@@ -481,7 +499,7 @@ def mode_at(ranges, starts, x):
     return None
 
 
-def map_changes(base_ranges, series_ranges):
+def map_changes(base_ranges, series_ranges, arch=ARCH_ARM64):
     """(changes, bytes only in the base, bytes only in the series) between two
     kernel maps; a change is a range that both have and whose mode differs."""
     points = sorted({p for r in base_ranges + series_ranges for p in r[:2]})
@@ -505,8 +523,7 @@ def map_changes(base_ranges, series_ranges):
                 changes.append({"start": lo, "end": hi, "from": old,
                                 "to": new})
     for c in changes:
-        c["allowed"] = c["from"] in MAP_MODES_ASKED and \
-            c["to"] in MAP_MODES_GIVEN
+        c["allowed"] = (c["from"], c["to"]) in MAP_CHANGES_ALLOWED[arch]
     return changes, only_base, only_series
 
 
@@ -530,7 +547,8 @@ def maps_report(base_dirs, series_dirs):
                 "reason": "no range could be read from the %s maps" % (
                     SIDE_BASE if not base_ranges else SIDE_SERIES),
                 "only_base_bytes": 0, "only_series_bytes": 0}
-    changes, only_base, only_series = map_changes(base_ranges, series_ranges)
+    changes, only_base, only_series = map_changes(
+        base_ranges, series_ranges, maps_arch(texts[SIDE_SERIES]))
     return {"state": MAPS_COMPARED, "changes": changes,
             "only_base_bytes": only_base, "only_series_bytes": only_series}
 

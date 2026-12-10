@@ -229,6 +229,10 @@ pb_add_results(struct sysctl_oid_list *l)
 	    pb.status, sizeof(pb.status), "ok, or why the last run refused");
 	SYSCTL_ADD_UINT(&pb_ctx, l, OID_AUTO, "rule", CTLFLAG_RD, &pb.rule, 0,
 	    "Device mappings of PCIe windows at the last run: 0 absent, 1 off, 2 on");
+	SYSCTL_ADD_UINT(&pb_ctx, l, OID_AUTO, "fixups_present", CTLFLAG_RD,
+	    &pb.fixups_present, 0, "1 when the kernel counts emulated accesses "
+	    "(align_fixups exists), 0 when it does not: wc_unaligned_fixups is "
+	    "then not measured");
 	SYSCTL_ADD_UINT(&pb_ctx, l, OID_AUTO, "runs", CTLFLAG_RD,
 	    &pb.runs_done, 0, "Runs that finished");
 	SYSCTL_ADD_STRING(&pb_ctx, l, OID_AUTO, "write_status", CTLFLAG_RD,

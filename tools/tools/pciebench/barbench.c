@@ -30,12 +30,7 @@
 #include "pciebench.h"
 #include "shared/stream.h"
 
-/*
- * The attributes that user mappings are asked for are the kernel's own
- * constants, from <machine/vm.h>; the kernel's write-combining is its
- * write-through on arm64.  The constant of the Device mapping of a bulk window
- * is not in every installed header, so it is given here as the kernel has it.
- */
+/* The attributes that user mappings are asked for are the kernel's own. */
 #ifndef VM_MEMATTR_WRITE_COMBINING
 #ifdef __aarch64__
 #define	VM_MEMATTR_WRITE_COMBINING	VM_MEMATTR_WRITE_THROUGH
@@ -68,9 +63,14 @@ bool
 bar_attr_is_device(int memattr)
 {
 
+#ifdef __aarch64__
 	return (memattr == VM_MEMATTR_DEVICE_nGnRnE ||
 	    memattr == VM_MEMATTR_DEVICE_nGnRE ||
 	    memattr == VM_MEMATTR_DEVICE_BULK);
+#else
+	/* The one uncached attribute of x86 (PAT): nothing gathers a store. */
+	return (memattr == VM_MEMATTR_UNCACHEABLE);
+#endif
 }
 
 size_t

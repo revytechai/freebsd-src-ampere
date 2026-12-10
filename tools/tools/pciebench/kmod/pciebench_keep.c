@@ -28,11 +28,25 @@
 #include "pciebench_kmod.h"
 
 /*
- * One condition for every use of the series' interface in this file: the page
- * table entry of a mapping, the names of the attributes and the kept ranges.
+ * The kept ranges, under the name of the kernel: pcie_keep_range() where the
+ * series is platform-independent (any architecture), arm64_pcie_keep_range()
+ * where it was an arm64 file, none on a base kernel.  One condition for every
+ * use of them in this file.
  */
-#if defined(__aarch64__) && defined(VM_MEMATTR_DEVICE_BULK)
+#if __has_include(<dev/pci/pcie_device_mappings.h>)
+#include <dev/pci/pcie_device_mappings.h>
 #define	PB_KERNEL_HAS_KEPT_RANGES	1
+#define	pb_keep_range(pa, len)		pcie_keep_range((pa), (len))
+#define	pb_release_range(pa, len)	pcie_release_range((pa), (len))
+#elif defined(__aarch64__) && defined(VM_MEMATTR_DEVICE_BULK)
+#define	PB_KERNEL_HAS_KEPT_RANGES	1
+#define	pb_keep_range(pa, len)		arm64_pcie_keep_range((pa), (len))
+#define	pb_release_range(pa, len)	arm64_pcie_release_range((pa), (len))
+#endif
+
+/* The attribute of a mapping is read from the arm64 page table entry. */
+#if defined(__aarch64__) && defined(VM_MEMATTR_DEVICE_BULK)
+#define	PB_KERNEL_HAS_PTE	1
 #endif
 
 bool
@@ -53,7 +67,7 @@ pb_have_keep(void)
 void
 pb_granted(const void *base, char *word, size_t len)
 {
-#ifdef PB_KERNEL_HAS_KEPT_RANGES
+#ifdef PB_KERNEL_HAS_PTE
 	pt_entry_t pte = pmap_kernel_pte((vm_offset_t)base);
 	const char *name = NULL;
 
@@ -76,7 +90,7 @@ int
 pb_keep_bar(vm_paddr_t pa, vm_size_t barlen)
 {
 #ifdef PB_KERNEL_HAS_KEPT_RANGES
-	int error = arm64_pcie_keep_range(pa, barlen);
+	int error = pb_keep_range(pa, barlen);
 
 	if (error != 0)
 		snprintf(pb.status, sizeof(pb.status), "error: the range of "
@@ -99,7 +113,7 @@ int
 pb_release_bar(vm_paddr_t pa, vm_size_t barlen)
 {
 #ifdef PB_KERNEL_HAS_KEPT_RANGES
-	return (arm64_pcie_release_range(pa, barlen));
+	return (pb_release_range(pa, barlen));
 #else
 	(void)pa;
 	(void)barlen;

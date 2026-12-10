@@ -36,10 +36,14 @@ The
 utility times what a PCIe device costs to read, so that two kernels can be
 compared on one machine: for example a kernel that gives the memory windows of
 the devices the Device attribute against one that does not.
-That change to the kernel is called pcie_device_mappings here, after its
-sysctl tree
-.Va machdep.pcie_device_mappings
-and its manual page of section 4.
+That change to the kernel is called pcie_device_mappings here, after its manual
+page of section 4 and its sysctl node
+.Va hw.pci.device_mappings
+(the older arm64 kernel calls the node
+.Va machdep.pcie_device_mappings ;
+the tool and the kernel module read the new name and fall back to the old one).
+It exists on arm64 and on amd64; where this manual says Device it means, on
+amd64, the one uncacheable attribute.
 It reads: the tool never writes to a device, a BAR or a configuration
 register, except into a BAR that
 .Fl -allow-write
@@ -235,12 +239,21 @@ Otherwise the measures of that BAR are not available, with the reason
 .Dq not readable .
 .Pp
 The sysctls of the pcie_device_mappings change,
-.Va machdep.pcie_device_mappings.align_fixups ,
-.Va machdep.pcie_device_mappings.active
+.Va align_fixups ,
+.Va active ,
+.Va enable ,
+.Va ecam_read
 and
-.Va machdep.pcie_device_mappings.enable
-are read after each run, and printed with their values; on a kernel without
-them they are listed as not present.
+.Va kept_ranges
+under
+.Va hw.pci.device_mappings
+(or under
+.Va machdep.pcie_device_mappings
+on the older kernel) are read after each run, and printed with their values; on
+a kernel without them, or without one of them (amd64 has no
+.Va align_fixups ,
+and nothing there is emulated), they are listed as not present, which is not an
+error.
 .Ss WRITES
 The tool writes to a device in one case only: a BAR that the command line names
 with
@@ -363,14 +376,18 @@ leaves them out.
 Where a kernel emulates the alignment faults of the mapping, this is the cost
 of the emulation, and
 .Va wc_unaligned_fixups
-counts the emulated accesses.
+counts the emulated accesses; a kernel that has no
+.Va align_fixups
+(amd64 emulates nothing) leaves
+.Va fixups_present
+at 0, and the count is then not measured, which is not an error.
 .It Va debug.pciebench.map_loops
 The map and unmap pairs that time the cost of a mapping; 0 leaves it out.
 .It Va debug.pciebench.keep
 Which attributes the two mappings of a run get:
 .Dq off
 (the default) measures them as the kernel gives them, which on a kernel with
-.Va machdep.pcie_device_mappings
+.Va hw.pci.device_mappings
 is Device for a window that was asked for as write-combining or uncacheable;
 .Dq on
 measures them with the attributes that were asked for (write-through and
@@ -462,7 +479,9 @@ is
 or the reason the run refused;
 .Va rule
 is 0 when the kernel has no
-.Va machdep.pcie_device_mappings ,
+.Va hw.pci.device_mappings
+(or the older
+.Va machdep.pcie_device_mappings ) ,
 1 when the mappings are off and 2 when they are on;
 .Va wc_stream_first_kibps , wc_stream_second_kibps , uc_stream_first_kibps , uc_stream_second_kibps
 are aligned eight-byte loads in order, the first pass over a window and the
@@ -478,7 +497,8 @@ than eight BARs, and then the first pass of that mapping is not cold;
 .Va wc_granted , uc_granted
 are the attributes the two mappings got, as the kernel names them, or
 .Dq unknown
-on a kernel that cannot say;
+on a kernel that cannot say (the attribute is read from the arm64 page table
+entry, so on amd64 it is always unknown);
 .Va wc_memcpy_kibps , uc_memcpy_kibps
 are
 .Xr memcpy 9

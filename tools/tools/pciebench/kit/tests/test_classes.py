@@ -339,6 +339,34 @@ class MapsTest(Base):
         self.assertEqual(text.splitlines()[0],
                          "PASS: no device that worked before is slower")
 
+    def x86(self, base, series, *flags):
+        return self.run_maps(fx.kernel_maps_x86(*base),
+                             fx.kernel_maps_x86(*series), *flags)
+
+    def test_amd64_write_combining_becoming_uncacheable_is_allowed(self):
+        rc, text = self.x86([FRAME_BUFFER + ("WC",), RAM_RANGE + ("WB",)],
+                            [FRAME_BUFFER + ("UC",), RAM_RANGE + ("WB",)])
+        self.assertEqual(rc, 0, text)
+        self.assertIn("WC -> UC", text)
+
+    def test_amd64_other_changes_fail(self):
+        for old, new in (("WB", "UC"), ("WT", "UC"), ("WC", "WB"),
+                         ("UC", "WC")):
+            rc, text = self.x86([OTHER_RANGE + (old,)],
+                                [OTHER_RANGE + (new,)])
+            self.assertEqual(rc, 1, (old, new))
+            self.assertIn("%s -> %s" % (old, new), text.splitlines()[0])
+
+    def test_each_architecture_allows_only_its_own_changes(self):
+        # arm64 maps (five counts) never turn write-combining into uncacheable
+        rc, text = self.run_maps(self.maps(OTHER_RANGE + ("WC",)),
+                                 self.maps(OTHER_RANGE + ("UC",)))
+        self.assertEqual(rc, 1)
+        # amd64 maps (three counts) never get a Device attribute
+        rc, text = self.x86([OTHER_RANGE + ("UC",)],
+                            [OTHER_RANGE + ("DEV",)])
+        self.assertEqual(rc, 1)
+
     def test_uncacheable_going_to_device_is_allowed_too(self):
         rc, text = self.run_maps(self.maps(OTHER_RANGE + ("UC",)),
                                  self.maps(OTHER_RANGE + ("DEV",)))

@@ -37,6 +37,33 @@ class PerfRunTest(unittest.TestCase):
             text = f.read()
         self.assertEqual(text.count("--writes"), 2)
 
+    def test_the_module_build_script_refuses_a_bad_tag_and_a_missing_tree(self):
+        build = os.path.join(os.path.dirname(SCRIPT), "build-kmod.sh")
+        for argv in (["../evil", "/nonexistent", "/nonexistent"],
+                     ["A", "/nonexistent", "/nonexistent"], []):
+            rc, text = runcmd.execute(["sh", build] + argv)
+            self.assertEqual(rc, EXIT_USAGE, argv)
+        rc, text = runcmd.execute(["sh", build, "A", "/nonexistent",
+                                   "/nonexistent", "sparc64"])
+        self.assertEqual(rc, EXIT_USAGE)
+        self.assertIn("architecture", text)
+
+    def test_the_module_build_script_fails_when_no_module_comes_out(self):
+        import stat
+        import tempfile
+        build = os.path.join(os.path.dirname(SCRIPT), "build-kmod.sh")
+        self.assertTrue(os.stat(build).st_mode & stat.S_IXUSR)
+        with tempfile.TemporaryDirectory() as d:
+            fake_make = os.path.join(d, "make")
+            with open(fake_make, "w") as f:
+                f.write("#!/bin/sh\nexit 0\n")
+            os.chmod(fake_make, 0o700)
+            rc, text = runcmd.execute(["env", "PERF_HOME=" + d,
+                                       "MAKE=" + fake_make, "sh", build, "A",
+                                       d, d])
+        self.assertEqual(rc, 1)
+        self.assertIn("no module", text)
+
     def test_a_tag_without_a_module_is_refused(self):
         with tempfile.TemporaryDirectory() as home:
             rc, text = self.run_sh("A-1", "A", home=home)

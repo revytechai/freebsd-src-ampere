@@ -37,7 +37,12 @@ RUNNER_VERSION = {"string": "1.0.0", "major": 1, "minor": 0, "patch": 0}
 KMOD_SCHEMA = "pciebench.kmod-result"
 MODULE_NAME = "pciebench_kmod"
 SYSCTL_PREFIX = "debug.pciebench"
-SERIES_SYSCTLS = "machdep.pcie_device_mappings"
+# The node of the Device mappings of PCIe windows: the platform-independent
+# layer has hw.pci.device_mappings, the older arm64 one machdep.pcie_device_mappings.
+SERIES_NODES = ("hw.pci.device_mappings", "machdep.pcie_device_mappings")
+SERIES_KNOBS = ("enable", "ecam_read")
+BRIDGE_SYSCTL = "dev.pcib"
+BRIDGE_WORDS = ("ecam_read", "windows")
 DEFAULT_RUNS = 7
 DEFAULT_KMOD_RUNS = 5
 DEFAULT_DEVPERF_RUNS = 5
@@ -49,7 +54,7 @@ DEFAULT_MAP_LOOPS = 2000
 DEFAULT_UNALIGNED_LOADS = 20000
 RESULT_FILES = ("pciebench.json", "pciebench-kept.json", "kmod.json",
                 "meta.json", "devices.json", "devperf.json", "kernel_maps.txt")
-SERIES_ACTIVE_SYSCTL = SERIES_SYSCTLS + ".active"
+SERIES_ACTIVE_SUFFIX = ".active"
 KERNEL_MAPS_SYSCTL = "vm.pmap.kernel_maps"
 KERNEL_MAPS_FILE = "kernel_maps.txt"
 KEPT_FILE = "pciebench-kept.json"
@@ -142,8 +147,8 @@ def allow_write_args(probes):
 
 def has_series(execute):
     """Does this kernel have pcie_device_mappings, and so kept ranges?"""
-    rc, _ = execute(["sysctl", "-n", SERIES_ACTIVE_SYSCTL])
-    return rc == 0
+    return any(execute(["sysctl", "-n", node + SERIES_ACTIVE_SUFFIX])[0] == 0
+               for node in SERIES_NODES)
 
 
 def set_input(execute, key, value):
@@ -262,8 +267,13 @@ def collect_meta(execute, opts):
             "ncpu": out(["sysctl", "-n", "hw.ncpu"]),
             "loadavg_before": out(["sysctl", "-n", "vm.loadavg"]),
             "uptime": out(["uptime"]),
-            "series_sysctls": out(["sysctl", SERIES_SYSCTLS]),
-            "series_tunable": out(["kenv", "-q", SERIES_SYSCTLS + ".enable"]),
+            "series_sysctls": {node: out(["sysctl", node])
+                               for node in SERIES_NODES},
+            "series_tunables": {"%s.%s" % (node, knob): out(
+                ["kenv", "-q", "%s.%s" % (node, knob)])
+                for node in SERIES_NODES for knob in SERIES_KNOBS},
+            "bridges": [l for l in out(["sysctl", BRIDGE_SYSCTL]).splitlines()
+                        if any(w in l for w in BRIDGE_WORDS)],
             "kldstat": out(["kldstat"]),
             "boot_lines": [l for l in out(["dmesg"]).splitlines()
                            if "PCIe windows" in l or "Device mappings" in l],

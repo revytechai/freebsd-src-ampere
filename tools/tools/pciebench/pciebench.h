@@ -17,6 +17,9 @@
 
 #include <sys/types.h>
 
+#ifndef __aarch64__
+#include <vm/vm.h>		/* vm_memattr_t, for the macros of machine/vm.h on x86 */
+#endif
 #include <machine/vm.h>
 
 #include "bench.h"
@@ -104,6 +107,15 @@ int	bar_mmap(int fd, const struct pcisel *sel, int reg, int flags,
  */
 #if defined(__aarch64__) && !defined(VM_MEMATTR_DEVICE_BULK)
 #define	VM_MEMATTR_DEVICE_BULK	6
+#endif
+/*
+ * The attribute that the write test asks for itself: uncached and
+ * non-gathering.  Device on arm64, the uncacheable attribute on x86.
+ */
+#ifdef __aarch64__
+#define	BAR_MEMATTR_DEVICE	VM_MEMATTR_DEVICE
+#else
+#define	BAR_MEMATTR_DEVICE	VM_MEMATTR_UNCACHEABLE
 #endif
 /* Is this one of the Device attributes (the only ones a store may go through)? */
 bool	bar_attr_is_device(int memattr);

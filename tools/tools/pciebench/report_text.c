@@ -124,7 +124,7 @@ report_text(FILE *out, const struct bench *b, const struct options *o,
 		fprintf(out, "  pci%s reg %d: asked %s, got %s\n", selstr,
 		    b->map[i].reg, b->map[i].asked, b->map[i].granted);
 	}
-	fprintf(out, "\nSysctls of the pcie_device_mappings kernel change, "
+	fprintf(out, "\nSysctls of the Device mappings of PCIe windows, "
 	    "after each run:\n");
 	for (size_t i = 0; i < b->nsc; i++) {
 		const struct sysctl_obs *s = &b->sc[i];
