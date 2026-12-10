@@ -16,7 +16,7 @@
 #include <sys/param.h>
 #include <sys/systm.h>
 
-#include <machine/md_var.h>
+#include <dev/pci/pcie_device_mappings.h>
 
 #include <linux/io.h>
 
@@ -26,7 +26,7 @@ memcpy_fromio(void *to, const volatile void *from, size_t count)
 	const volatile uint8_t *f = from;
 	uint8_t *t = to;
 
-	if (!arm64_pcie_device_mappings_active()) {
+	if (!pcie_device_mappings_active()) {
 		memcpy(to, (const void *)(uintptr_t)from, count);
 		return;
 	}
@@ -52,7 +52,7 @@ memcpy_toio(volatile void *to, const void *from, size_t count)
 	volatile uint8_t *t = to;
 	const uint8_t *f = from;
 
-	if (!arm64_pcie_device_mappings_active()) {
+	if (!pcie_device_mappings_active()) {
 		memcpy(__DEVOLATILE(void *, to), from, count);
 		return;
 	}
@@ -82,7 +82,7 @@ memset_io(volatile void *to, int c, size_t count)
 	/* The byte in every lane of a 64-bit word. */
 	uint64_t v = (uint8_t)c * UINT64_C(0x0101010101010101);
 
-	if (!arm64_pcie_device_mappings_active()) {
+	if (!pcie_device_mappings_active()) {
 		memset(__DEVOLATILE(void *, to), c, count);
 		return;
 	}

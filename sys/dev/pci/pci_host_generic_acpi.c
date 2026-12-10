@@ -60,9 +60,7 @@
 #include <machine/bus.h>
 #include <machine/intr.h>
 
-#include <machine/md_var.h>
-
-#include <dev/pci/pcie_platform.h>
+#include <dev/pci/pcie_device_mappings.h>
 
 #include "pcib_if.h"
 
@@ -227,7 +225,6 @@ pci_host_acpi_get_bridge_props(device_t dev,
 {
 	struct pcie_bridge_resolved r;
 	struct pcie_bridge_id id;
-	enum pcie_windows windows;
 
 	id.oem_id = hdr->OemId;
 	id.oem_table_id = hdr->OemTableId;
@@ -237,42 +234,7 @@ pci_host_acpi_get_bridge_props(device_t dev,
 	id.bus_end = sc->base.bus_end;
 	r = pcie_bridge_resolve(&id);
 	sc->base.ecam_read_mode = r.props.ecam_read;
-	/*
-	 * The windows are mapped by one rule for the whole machine, which a
-	 * claim or the knob turns on: the bridge shows what is in effect, and
-	 * the line below what its claimants declare.
-	 */
-	windows = arm64_pcie_device_mappings_active() != 0 ?
-	    PCIE_WINDOWS_DEVICE : PCIE_WINDOWS_AS_ASKED;
-	/* Each bridge shows its own values, in words. */
-	SYSCTL_ADD_CONST_STRING(device_get_sysctl_ctx(dev),
-	    SYSCTL_CHILDREN(device_get_sysctl_tree(dev)), OID_AUTO, "windows",
-	    CTLFLAG_RD, pcie_windows_word(windows),
-	    "How memory windows are mapped on this machine (one rule for all "
-	    "host bridges); the words are in windows_values");
-	SYSCTL_ADD_CONST_STRING(device_get_sysctl_ctx(dev),
-	    SYSCTL_CHILDREN(device_get_sysctl_tree(dev)), OID_AUTO,
-	    "windows_values", CTLFLAG_RD, PCIE_WINDOWS_VALUES,
-	    "The words that windows can show");
-	SYSCTL_ADD_CONST_STRING(device_get_sysctl_ctx(dev),
-	    SYSCTL_CHILDREN(device_get_sysctl_tree(dev)), OID_AUTO, "ecam_read",
-	    CTLFLAG_RD, pcie_ecam_mode_word(sc->base.ecam_read_mode),
-	    "How this host bridge reads a configuration register; the words "
-	    "are in ecam_read_values");
-	SYSCTL_ADD_CONST_STRING(device_get_sysctl_ctx(dev),
-	    SYSCTL_CHILDREN(device_get_sysctl_tree(dev)), OID_AUTO,
-	    "ecam_read_values", CTLFLAG_RD, PCIE_ECAM_MODE_VALUES,
-	    "The words that ecam_read can show");
-	if (bootverbose && r.nclaims != 0)
-		device_printf(dev, "segment %u, buses %u-%u: %u platform(s) "
-		    "claim this host bridge (%s): configuration reads are %s; "
-		    "windows are mapped as %s on this machine, and the "
-		    "platforms ask for %s for this bridge; see "
-		    PCIE_PLATFORM_DOC "\n", id.segment, id.bus_start,
-		    id.bus_end, r.nclaims, r.first_claim,
-		    pcie_ecam_mode_word(r.props.ecam_read),
-		    pcie_windows_word(windows),
-		    pcie_windows_word(r.props.windows));
+	pcie_bridge_sysctls(dev, &id, &r, sc->base.ecam_read_mode);
 }
 
 static int

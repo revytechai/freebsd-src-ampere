@@ -1,0 +1,41 @@
+/*-
+ * SPDX-License-Identifier: BSD-2-Clause
+ *
+ * Copyright (c) 2026 REVYTECH, Inc.
+ * Copyright (c) 2026 Mark LaPointe
+ */
+
+/*
+ * amd64's names for the attributes that the rule of the Device mappings of
+ * PCIe windows tells apart: four distinct ones.  On x86 PAT uncacheable is
+ * the one attribute that neither gathers nor speculates, so it is Device,
+ * bulk and non-posted all at once; nothing is emulated and there is no second
+ * index for the bulk case.  A header of its own so that a test can hold the
+ * table to the kernel's names.  See pcie_device_mappings(4).
+ */
+
+#ifndef	_AMD64_AMD64_PCIE_MACHDEP_ATTRS_H_
+#define	_AMD64_AMD64_PCIE_MACHDEP_ATTRS_H_
+
+#include <machine/vm.h>
+
+#include <dev/pci/pcie_device_mappings.h>
+
+/* The attributes that the rule tells apart: uncacheable stands for three. */
+_Static_assert(__builtin_popcount((1U << VM_MEMATTR_UNCACHEABLE) |
+    (1U << VM_MEMATTR_WRITE_COMBINING) | (1U << VM_MEMATTR_WRITE_BACK)) == 3,
+    "amd64 has uncacheable, write-combining and write-back, and no more");
+
+static __inline void
+pcie_machdep_attrs_amd64(struct pcie_attrs *a)
+{
+
+	a->uncacheable = VM_MEMATTR_UNCACHEABLE;
+	a->write_combining = VM_MEMATTR_WRITE_COMBINING;
+	a->write_back = VM_MEMATTR_WRITE_BACK;
+	a->device = VM_MEMATTR_UNCACHEABLE;
+	a->device_bulk = VM_MEMATTR_UNCACHEABLE;
+	a->device_np = VM_MEMATTR_UNCACHEABLE;
+}
+
+#endif	/* _AMD64_AMD64_PCIE_MACHDEP_ATTRS_H_ */

@@ -20,10 +20,10 @@
 
 #include <atf-c.h>
 
-#include "pcie_device_mappings.h"
+#include <dev/pci/pcie_device_mappings.h>
 
 /* A value that is none of the enumerations of the registration. */
-#define	ARM64_PCIE_NOT_A_VALUE	99
+#define	PCIE_NOT_A_VALUE	99
 
 /* What each made-up machine answers when it is asked. */
 static enum pcie_detect first_answer;
@@ -289,13 +289,13 @@ ATF_TC_BODY(unreadable_line_names_no_platform, tc)
 	machines(UNSURE, NOT, NOT);
 	m = pcie_machine_scan();
 	ATF_REQUIRE(m.cannot_tell != NULL);
-	snprintf(line, sizeof(line), ARM64_PCIE_UNKNOWN_FMT, m.cannot_tell);
+	snprintf(line, sizeof(line), PCIE_UNKNOWN_FMT, m.cannot_tell);
 	ATF_CHECK(strstr(line, FIRST_CANNOT_TELL) != NULL);
 	ATF_CHECK(strstr(line, first_platform.name) == NULL);
 	ATF_CHECK(strstr(line, second_platform.name) == NULL);
 	ATF_CHECK(strstr(line, PCIE_PLATFORM_DOC) != NULL);
 	/* The way out is on the line: the tunable and its word. */
-	ATF_CHECK(strstr(line, ARM64_PCIE_ENABLE_TUNABLE "=\"on\"") != NULL);
+	ATF_CHECK(strstr(line, PCIE_ENABLE_TUNABLE "=\"on\"") != NULL);
 	ATF_CHECK(line[strlen(line) - 1] == '\n');
 }
 
@@ -305,8 +305,8 @@ ATF_TC_BODY(unknown_word_line_says_the_cost_and_the_way_out, tc)
 {
 	char line[320];
 
-	snprintf(line, sizeof(line), ARM64_PCIE_UNKNOWN_WORD_FMT, "1",
-	    ARM64_PCIE_ENABLE_VALUES);
+	snprintf(line, sizeof(line), PCIE_UNKNOWN_WORD_FMT, "1",
+	    PCIE_ENABLE_VALUES);
 	ATF_CHECK(strstr(line, "=\"1\"") != NULL);
 	ATF_CHECK(strstr(line, "taken for auto") != NULL);
 	ATF_CHECK(strstr(line, "only where a platform claims") != NULL);
@@ -322,10 +322,10 @@ ATF_TC_BODY(refused_line_names_the_platform_and_the_way_out, tc)
 {
 	char line[320];
 
-	snprintf(line, sizeof(line), ARM64_PCIE_REFUSED_FMT,
+	snprintf(line, sizeof(line), PCIE_REFUSED_FMT,
 	    first_platform.name);
 	ATF_CHECK(strstr(line, first_platform.name) != NULL);
-	ATF_CHECK(strstr(line, ARM64_PCIE_ENABLE_TUNABLE "=\"off\"") != NULL);
+	ATF_CHECK(strstr(line, PCIE_ENABLE_TUNABLE "=\"off\"") != NULL);
 	ATF_CHECK(strstr(line, "remove the setting or use \"auto\"") != NULL);
 	ATF_CHECK(strstr(line, PCIE_PLATFORM_DOC) != NULL);
 	ATF_CHECK(line[strlen(line) - 1] == '\n');
@@ -342,7 +342,7 @@ ATF_TC_BODY(windows_words_are_listed, tc)
 	    pcie_windows_word(PCIE_WINDOWS_DEVICE));
 	ATF_CHECK_STREQ(PCIE_WINDOWS_VALUES, list);
 	ATF_CHECK_STREQ(pcie_windows_word(
-	    (enum pcie_windows)ARM64_PCIE_NOT_A_VALUE), "invalid");
+	    (enum pcie_windows)PCIE_NOT_A_VALUE), "invalid");
 }
 
 ATF_TP_ADD_TCS(tp)

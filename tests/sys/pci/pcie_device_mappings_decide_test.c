@@ -21,8 +21,8 @@
 #include <atf-c.h>
 
 #include "weird_common.h"
-#include "pcie_device_mappings.h"
-#include "pcie_kept_ranges.h"
+#include <dev/pci/pcie_device_mappings.h>
+#include <dev/pci/pcie_kept_ranges.h>
 
 /* Distinct stand-ins for the attributes that the policy tells apart. */
 #define	UC	1
@@ -34,7 +34,7 @@
 #define	OTHER	7
 
 #define	MAX_RANGES	64	/* the room of the RAM map of the kernel */
-#define	W	ARM64_PCIE_RAM_RANGE_WORDS	/* words of one range: start, end */
+#define	W	PCIE_RAM_RANGE_WORDS	/* words of one range: start, end */
 #define	TABLES		400	/* random RAM maps of each test */
 #define	ASKS_PER_TABLE	400	/* random accesses against each map */
 #define	TOP_BITS	40
@@ -49,7 +49,7 @@
 #define	EDGE_OFFSETS	(2 * NEAR_EDGES + 1)	/* before, at and after an edge */
 #define	KEPT_STEPS	20000
 
-static const struct arm64_pcie_attrs attrs = {
+static const struct pcie_attrs attrs = {
 	.uncacheable = UC, .write_combining = WC, .write_back = WB,
 	.device = DEV, .device_bulk = BULK, .device_np = NP,
 };
@@ -97,7 +97,7 @@ random_words(uint64_t *words)
 
 static u_int
 normalize(const uint64_t *words, u_int nwords,
-    struct arm64_pcie_ram_range *r)
+    struct pcie_ram_range *r)
 {
 	u_int i;
 
@@ -105,13 +105,13 @@ normalize(const uint64_t *words, u_int nwords,
 		r[i / W].start = words[i];
 		r[i / W].end = words[i + 1];
 	}
-	return (arm64_pcie_ram_normalize(r, nwords / W));
+	return (pcie_ram_normalize(r, nwords / W));
 }
 
 /* One access, decided both ways. */
 #define	CHECK_SAME(pa, size)						\
-	ATF_REQUIRE_MSG(arm64_pcie_ram_overlaps(r, nr, (pa), (size)) ==	\
-	    arm64_pcie_in_ram((pa), (size), words, nwords),		\
+	ATF_REQUIRE_MSG(pcie_ram_overlaps(r, nr, (pa), (size)) ==	\
+	    pcie_in_ram((pa), (size), words, nwords),		\
 	    "pa %#jx size %#jx, %u ranges", (uintmax_t)(pa),		\
 	    (uintmax_t)(size), nwords / W)
 
@@ -119,7 +119,7 @@ ATF_TC_WITHOUT_HEAD(decide_ram_search_is_the_linear_scan);
 ATF_TC_BODY(decide_ram_search_is_the_linear_scan, tc)
 {
 	uint64_t words[W * MAX_RANGES], pa, size;
-	struct arm64_pcie_ram_range r[MAX_RANGES];
+	struct pcie_ram_range r[MAX_RANGES];
 	u_int nwords, nr, t, i, k;
 
 	weird_seed(11);
@@ -147,7 +147,7 @@ ATF_TC_WITHOUT_HEAD(decide_a_large_range_page_by_page);
 ATF_TC_BODY(decide_a_large_range_page_by_page, tc)
 {
 	uint64_t words[W * MAX_RANGES], pa, size;
-	struct arm64_pcie_ram_range r[MAX_RANGES];
+	struct pcie_ram_range r[MAX_RANGES];
 	u_int nwords, nr, t, i;
 
 	weird_seed(12);
@@ -166,7 +166,7 @@ ATF_TC_WITHOUT_HEAD(decide_normalized_map_is_sorted_and_separate);
 ATF_TC_BODY(decide_normalized_map_is_sorted_and_separate, tc)
 {
 	uint64_t words[W * MAX_RANGES];
-	struct arm64_pcie_ram_range r[MAX_RANGES];
+	struct pcie_ram_range r[MAX_RANGES];
 	u_int nwords, nr, t, i;
 
 	weird_seed(13);
@@ -182,8 +182,8 @@ ATF_TC_BODY(decide_normalized_map_is_sorted_and_separate, tc)
 		}
 	}
 	/* No ranges is a map that has no RAM. */
-	ATF_CHECK_EQ(arm64_pcie_ram_normalize(r, 0), 0);
-	ATF_CHECK(!arm64_pcie_ram_overlaps(r, 0, 0, UINT64_MAX));
+	ATF_CHECK_EQ(pcie_ram_normalize(r, 0), 0);
+	ATF_CHECK(!pcie_ram_overlaps(r, 0, 0, UINT64_MAX));
 }
 
 ATF_TC_WITHOUT_HEAD(decide_attribute_the_rule_cannot_change_skips_the_scans);
@@ -194,15 +194,15 @@ ATF_TC_BODY(decide_attribute_the_rule_cannot_change_skips_the_scans, tc)
 
 	for (window_page = false; ; window_page = true) {
 		for (attr = 0; attr <= OTHER + 1; attr++) {
-			may = arm64_pcie_attr_may_change(&attrs, attr,
+			may = pcie_attr_may_change(&attrs, attr,
 			    window_page);
 			/* Where it is not RAM the rule changes it, or not. */
-			ATF_CHECK_EQ(may, arm64_pcie_memattr_policy(&attrs,
+			ATF_CHECK_EQ(may, pcie_memattr_policy(&attrs,
 			    attr, false, window_page) != attr);
 			/* An attribute that cannot change needs no scan. */
 			for (in_ram = false; ; in_ram = true) {
 				if (!may)
-					ATF_CHECK_EQ(arm64_pcie_memattr_policy(
+					ATF_CHECK_EQ(pcie_memattr_policy(
 					    &attrs, attr, in_ram, window_page),
 					    attr);
 				if (in_ram)
@@ -212,21 +212,21 @@ ATF_TC_BODY(decide_attribute_the_rule_cannot_change_skips_the_scans, tc)
 		if (window_page)
 			break;
 	}
-	ATF_CHECK(arm64_pcie_attr_may_change(&attrs, UC, false));
-	ATF_CHECK(arm64_pcie_attr_may_change(&attrs, WC, false));
-	ATF_CHECK(!arm64_pcie_attr_may_change(&attrs, WB, false));
-	ATF_CHECK(arm64_pcie_attr_may_change(&attrs, WB, true));
-	ATF_CHECK(!arm64_pcie_attr_may_change(&attrs, DEV, true));
+	ATF_CHECK(pcie_attr_may_change(&attrs, UC, false));
+	ATF_CHECK(pcie_attr_may_change(&attrs, WC, false));
+	ATF_CHECK(!pcie_attr_may_change(&attrs, WB, false));
+	ATF_CHECK(pcie_attr_may_change(&attrs, WB, true));
+	ATF_CHECK(!pcie_attr_may_change(&attrs, DEV, true));
 }
 
 /* The slots of the table, one by one: the reference for the short scan. */
 static bool
-ref_kept(const struct arm64_pcie_kept *k, uint64_t pa, uint64_t size)
+ref_kept(const struct pcie_kept *k, uint64_t pa, uint64_t size)
 {
 	u_int i;
 
-	for (i = 0; i < ARM64_PCIE_KEPT_RANGES_MAX; i++)
-		if (arm64_pcie_overlap(pa, size, k->range[i].start,
+	for (i = 0; i < PCIE_KEPT_RANGES_MAX; i++)
+		if (pcie_overlap(pa, size, k->range[i].start,
 		    k->range[i].end))
 			return (true);
 	return (false);
@@ -234,11 +234,11 @@ ref_kept(const struct arm64_pcie_kept *k, uint64_t pa, uint64_t size)
 
 /* One past the last slot in use. */
 static u_int
-ref_high(const struct arm64_pcie_kept *k)
+ref_high(const struct pcie_kept *k)
 {
 	u_int i;
 
-	for (i = ARM64_PCIE_KEPT_RANGES_MAX; i > 0; i--)
+	for (i = PCIE_KEPT_RANGES_MAX; i > 0; i--)
 		if (k->range[i - 1].start < k->range[i - 1].end)
 			return (i);
 	return (0);
@@ -247,23 +247,23 @@ ref_high(const struct arm64_pcie_kept *k)
 ATF_TC_WITHOUT_HEAD(decide_kept_scan_stops_at_the_last_used_slot);
 ATF_TC_BODY(decide_kept_scan_stops_at_the_last_used_slot, tc)
 {
-	static struct arm64_pcie_kept k;
-	uint64_t pa, size, added[ARM64_PCIE_KEPT_RANGES_MAX][2];
+	static struct pcie_kept k;
+	uint64_t pa, size, added[PCIE_KEPT_RANGES_MAX][2];
 	u_int step, i, nadded, which;
 
 	weird_seed(14);
 	memset(&k, 0, sizeof(k));
 	/* Nothing kept reads no slot at all. */
 	ATF_CHECK_EQ(k.high, 0);
-	ATF_CHECK(!arm64_pcie_kept_overlaps(&k, 0, UINT64_MAX));
+	ATF_CHECK(!pcie_kept_overlaps(&k, 0, UINT64_MAX));
 	nadded = 0;
 	for (step = 0; step < KEPT_STEPS; step++) {
-		if (nadded > 0 && (nadded == ARM64_PCIE_KEPT_RANGES_MAX ||
+		if (nadded > 0 && (nadded == PCIE_KEPT_RANGES_MAX ||
 		    COIN())) {
 			which = weird_below(nadded);
-			ATF_REQUIRE_EQ(arm64_pcie_kept_remove(&k,
+			ATF_REQUIRE_EQ(pcie_kept_remove(&k,
 			    added[which][0], added[which][1]),
-			    ARM64_PCIE_KEPT_OK);
+			    PCIE_KEPT_OK);
 			added[which][0] = added[nadded - 1][0];
 			added[which][1] = added[nadded - 1][1];
 			nadded--;
@@ -271,21 +271,21 @@ ATF_TC_BODY(decide_kept_scan_stops_at_the_last_used_slot, tc)
 			pa = (weird_next() >> (64 - TOP_BITS)) &
 			    ~(uint64_t)PAGE_MASK;
 			size = (1 + weird_below(KEPT_LONGEST_PAGES)) * PAGE_SIZE;
-			ATF_REQUIRE_EQ(arm64_pcie_kept_add(&k, pa, size),
-			    ARM64_PCIE_KEPT_OK);
+			ATF_REQUIRE_EQ(pcie_kept_add(&k, pa, size),
+			    PCIE_KEPT_OK);
 			added[nadded][0] = pa;
 			added[nadded][1] = size;
 			nadded++;
 		}
 		ATF_REQUIRE_EQ(k.high, ref_high(&k));
-		ATF_REQUIRE_EQ(arm64_pcie_kept_count(&k) == 0, k.high == 0);
+		ATF_REQUIRE_EQ(pcie_kept_count(&k) == 0, k.high == 0);
 		for (i = 0; i < KEPT_PROBES; i++) {
 			pa = weird_next() >> (64 - TOP_BITS);
 			size = weird_below(4 * PAGE_SIZE);
 			if (nadded > 0 && COIN())
 				pa = added[weird_below(nadded)][0] +
 				    weird_below(PAGE_SIZE) - HALF_PAGE;
-			ATF_REQUIRE_MSG(arm64_pcie_kept_overlaps(&k, pa, size) ==
+			ATF_REQUIRE_MSG(pcie_kept_overlaps(&k, pa, size) ==
 			    ref_kept(&k, pa, size), "pa %#jx size %#jx",
 			    (uintmax_t)pa, (uintmax_t)size);
 		}
