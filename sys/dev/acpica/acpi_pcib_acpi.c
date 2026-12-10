@@ -44,6 +44,7 @@
 #include <dev/pci/pcireg.h>
 #include <dev/pci/pcivar.h>
 #include <dev/pci/pcib_private.h>
+#include <dev/pci/pcie_device_mappings.h>
 #include "pcib_if.h"
 
 #include <dev/acpica/acpi_pcibvar.h>
@@ -269,6 +270,41 @@ get_decoded_bus_range(struct acpi_hpcib_softc *sc, rman_res_t *startp,
 	return (true);
 }
 
+/*
+ * The properties that the registered platforms declare for this host bridge,
+ * and the way its configuration is read, which its region of the memory-mapped
+ * space knows: a bridge with no region reads through the type 1 ports, an
+ * aligned dword read by the nature of the mechanism.
+ */
+static void
+acpi_pcib_acpi_bridge_props(device_t dev, struct acpi_hpcib_softc *sc)
+{
+	static const char no_oem_id[PCIE_OEM_ID_SIZE];
+	static const char no_oem_table_id[PCIE_OEM_TABLE_ID_SIZE];
+	struct pcie_cfgreg_region_info region;
+	struct pcie_bridge_resolved r;
+	struct pcie_bridge_id id;
+	enum pcie_ecam_mode mode;
+	ACPI_TABLE_HEADER *hdr;
+
+	id.oem_id = no_oem_id;
+	id.oem_table_id = no_oem_table_id;
+	if (ACPI_SUCCESS(AcpiGetTable(ACPI_SIG_MCFG, 1, &hdr))) {
+		id.oem_id = hdr->OemId;
+		id.oem_table_id = hdr->OemTableId;
+	}
+	id.segment = sc->ap_segment;
+	id.bus_start = id.bus_end = sc->ap_bus;
+	mode = PCIE_ECAM_MODE_AS_ASKED;
+	if (pcie_cfgreg_region_info(sc->ap_segment, sc->ap_bus, &region)) {
+		id.bus_start = region.minbus;
+		id.bus_end = region.maxbus;
+		mode = region.ecam_read;
+	}
+	r = pcie_bridge_resolve(&id);
+	pcie_bridge_sysctls(dev, &id, &r, mode);
+}
+
 static int
 acpi_pcib_acpi_attach(device_t dev)
 {
@@ -442,6 +478,7 @@ acpi_pcib_acpi_attach(device_t dev)
 	    bus0_seen = 1;
 
     acpi_pcib_fetch_prt(dev, &sc->ap_prt);
+    acpi_pcib_acpi_bridge_props(dev, sc);
 
     error = bus_dma_tag_create(bus_get_dma_tag(dev), 1,
 	0, BUS_SPACE_MAXADDR, BUS_SPACE_MAXADDR,

@@ -42,11 +42,14 @@
 #include <vm/pmap.h>
 #include <machine/pci_cfgreg.h>
 
+#include <dev/pci/pcie_device_mappings.h>
+
 struct pcie_mcfg_region {
 	char *base;
 	uint16_t domain;
 	uint8_t minbus;
 	uint8_t maxbus;
+	enum pcie_ecam_mode ecam_read;	/* how its reads are made */
 };
 
 static uint32_t	pci_docfgregread(int domain, int bus, int slot, int func,
@@ -278,7 +281,8 @@ pcie_init_badslots(struct pcie_mcfg_region *region)
 }
 
 int
-pcie_cfgregopen(uint64_t base, uint16_t domain, uint8_t minbus, uint8_t maxbus)
+pcie_cfgregopen(uint64_t base, uint16_t domain, uint8_t minbus, uint8_t maxbus,
+    enum pcie_ecam_mode ecam_read)
 {
 	struct pcie_mcfg_region *region;
 
@@ -300,6 +304,7 @@ pcie_cfgregopen(uint64_t base, uint16_t domain, uint8_t minbus, uint8_t maxbus)
 	region->domain = domain;
 	region->minbus = minbus;
 	region->maxbus = maxbus;
+	region->ecam_read = pcie_ecam_read_mode(ecam_read);
 	mcfg_numregions++;
 
 	cfgmech = CFGMECH_PCIE;
@@ -310,12 +315,15 @@ pcie_cfgregopen(uint64_t base, uint16_t domain, uint8_t minbus, uint8_t maxbus)
 	return (1);
 }
 
-#define PCIE_VADDR(base, reg, bus, slot, func)	\
-	((base)				+	\
+/* The offset of a register in the window of a region, as a bus has one. */
+#define PCIE_OFFSET(reg, bus, slot, func)	\
 	((((bus) & 0xff) << 20)		|	\
 	(((slot) & 0x1f) << 15)		|	\
 	(((func) & 0x7) << 12)		|	\
-	((reg) & 0xfff)))
+	((reg) & 0xfff))
+
+#define PCIE_VADDR(base, reg, bus, slot, func)	\
+	((base) + PCIE_OFFSET(reg, bus, slot, func))
 
 /*
  * AMD BIOS And Kernel Developer's Guides for CPU families starting with 10h
@@ -325,19 +333,16 @@ pcie_cfgregopen(uint64_t base, uint16_t domain, uint8_t minbus, uint8_t maxbus)
  * the AMD access pattern is applied universally.
  */
 
-static int
-pciereg_cfgread(struct pcie_mcfg_region *region, int bus, unsigned slot,
-    unsigned func, unsigned reg, unsigned bytes)
+/*
+ * One access to the window of a region, as pcie_ecam_read() asks for it: the
+ * offset in the window and the width, with an AX class register.
+ */
+static uint32_t
+pciereg_rd(void *arg, uint64_t offset, int bytes)
 {
-	char *va;
+	const struct pcie_mcfg_region *region = arg;
+	char *va = region->base + offset;
 	int data = -1;
-
-	MPASS(bus >= region->minbus && bus <= region->maxbus);
-
-	if (slot > PCI_SLOTMAX || func > PCI_FUNCMAX || reg > PCIE_REGMAX)
-		return (-1);
-
-	va = PCIE_VADDR(region->base, reg, bus - region->minbus, slot, func);
 
 	switch (bytes) {
 	case 4:
@@ -355,6 +360,39 @@ pciereg_cfgread(struct pcie_mcfg_region *region, int bus, unsigned slot,
 	}
 
 	return (data);
+}
+
+static int
+pciereg_cfgread(struct pcie_mcfg_region *region, int bus, unsigned slot,
+    unsigned func, unsigned reg, unsigned bytes)
+{
+
+	MPASS(bus >= region->minbus && bus <= region->maxbus);
+
+	if (slot > PCI_SLOTMAX || func > PCI_FUNCMAX || reg > PCIE_REGMAX)
+		return (-1);
+
+	/*
+	 * As asked, which is every host bridge that no platform says otherwise
+	 * of, this is the one access it always was.
+	 */
+	return (pcie_ecam_read(region->ecam_read, pciereg_rd, region,
+	    PCIE_OFFSET(reg, bus - region->minbus, slot, func), bytes));
+}
+
+bool
+pcie_cfgreg_region_info(int domain, int bus,
+    struct pcie_cfgreg_region_info *info)
+{
+	const struct pcie_mcfg_region *region;
+
+	region = pcie_lookup_region(domain, bus);
+	if (region == NULL)
+		return (false);
+	info->minbus = region->minbus;
+	info->maxbus = region->maxbus;
+	info->ecam_read = region->ecam_read;
+	return (true);
 }
 
 static void

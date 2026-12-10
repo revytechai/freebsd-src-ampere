@@ -216,6 +216,34 @@ ATF_TC_BODY(ecam_read_invalid_mode, tc)
 	ATF_CHECK_EQ(f.n, 0);
 }
 
+/*
+ * As asked, which every host bridge is that no platform says otherwise of, is
+ * one read of the window at the offset and the width that were asked, at every
+ * offset of the space, and what the window answers is what the caller gets:
+ * the read that amd64 makes of every configuration register.
+ */
+ATF_TC_WITHOUT_HEAD(as_asked_makes_one_read_at_the_asked_offset_and_width);
+ATF_TC_BODY(as_asked_makes_one_read_at_the_asked_offset_and_width, tc)
+{
+	static const int widths[] = { 1, 2, 4 };
+	struct fake_ecam f = { .n = 0 };
+	uint32_t got;
+	uint64_t off;
+	size_t i;
+
+	for (i = 0; i < nitems(widths); i++)
+		for (off = 0; off <= 0xfff; off++) {
+			f.n = 0;
+			got = pcie_ecam_read(PCIE_ECAM_MODE_AS_ASKED, fake_rd,
+			    &f, off, widths[i]);
+			ATF_REQUIRE_EQ(f.n, 1);
+			ATF_REQUIRE_EQ(f.off[0], off);
+			ATF_REQUIRE_EQ(f.width[0], widths[i]);
+			ATF_REQUIRE_EQ(got, widths[i] == 4 ? 0x44332211u :
+			    0xdeadu);
+		}
+}
+
 ATF_TP_ADD_TCS(tp)
 {
 
@@ -227,6 +255,7 @@ ATF_TP_ADD_TCS(tp)
 	ATF_TP_ADD_TC(tp, ecam_read_32bit_on);
 	ATF_TP_ADD_TC(tp, ecam_read_32bit_off);
 	ATF_TP_ADD_TC(tp, ecam_read_invalid_mode);
+	ATF_TP_ADD_TC(tp, as_asked_makes_one_read_at_the_asked_offset_and_width);
 
 	return (atf_no_error());
 }

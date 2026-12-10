@@ -56,11 +56,13 @@ pcie_bridge_sysctls(struct _device *dev, const struct pcie_bridge_id *id,
 	    "The words that ecam_read can show");
 	if (bootverbose && r->nclaims != 0)
 		device_printf(dev, "segment %u, buses %u-%u: %u platform(s) "
-		    "claim this host bridge (%s): configuration reads are %s; "
-		    "windows are mapped as %s on this machine, and the "
-		    "platforms ask for %s for this bridge; see "
+		    "claim this host bridge (%s): configuration reads are %s "
+		    "(the platforms ask for %s); windows are mapped as %s on "
+		    "this machine, and the platforms ask for %s for this "
+		    "bridge; see "
 		    PCIE_PLATFORM_DOC "\n", id->segment, id->bus_start,
 		    id->bus_end, r->nclaims, r->first_claim,
+		    pcie_ecam_mode_word(ecam_read),
 		    pcie_ecam_mode_word(r->props.ecam_read),
 		    pcie_windows_word(windows),
 		    pcie_windows_word(r->props.windows));

@@ -75,6 +75,7 @@
 #include <contrib/dev/acpica/include/acnamesp.h>
 
 #include <dev/pci/pcivar.h>
+#include <dev/pci/pcie_platform.h>
 
 #include <vm/vm_param.h>
 
@@ -2433,17 +2434,30 @@ acpi_enable_pcie(void)
 #if defined(__amd64__)
 	ACPI_TABLE_HEADER *hdr;
 	ACPI_MCFG_ALLOCATION *alloc, *end;
+	struct pcie_bridge_resolved r;
+	struct pcie_bridge_id id;
 	ACPI_STATUS status;
 
 	status = AcpiGetTable(ACPI_SIG_MCFG, 1, &hdr);
 	if (ACPI_FAILURE(status))
 		return;
 
+	/*
+	 * Each allocation is one host bridge of one segment and bus range:
+	 * the platforms that register ask for how it is read, one at a time.
+	 */
+	id.oem_id = hdr->OemId;
+	id.oem_table_id = hdr->OemTableId;
 	end = (ACPI_MCFG_ALLOCATION *)((char *)hdr + hdr->Length);
 	alloc = (ACPI_MCFG_ALLOCATION *)((ACPI_TABLE_MCFG *)hdr + 1);
 	while (alloc < end) {
+		id.segment = alloc->PciSegment;
+		id.bus_start = alloc->StartBusNumber;
+		id.bus_end = alloc->EndBusNumber;
+		r = pcie_bridge_resolve(&id);
 		pcie_cfgregopen(alloc->Address, alloc->PciSegment,
-		    alloc->StartBusNumber, alloc->EndBusNumber);
+		    alloc->StartBusNumber, alloc->EndBusNumber,
+		    r.props.ecam_read);
 		alloc++;
 	}
 #endif

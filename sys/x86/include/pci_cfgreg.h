@@ -30,6 +30,10 @@
 #ifndef __X86_PCI_CFGREG_H__
 #define	__X86_PCI_CFGREG_H__
 
+#include <sys/types.h>
+
+#include <dev/pci/pci_host_generic_ecam.h>
+
 #define CONF1_ADDR_PORT    0x0cf8
 #define CONF1_DATA_PORT    0x0cfc
 
@@ -56,7 +60,23 @@ enum {
 extern int cfgmech;
 
 rman_res_t	hostb_alloc_start(int type, rman_res_t start, rman_res_t end, rman_res_t count);
-int		pcie_cfgregopen(uint64_t base, uint16_t domain, uint8_t minbus, uint8_t maxbus);
+/*
+ * Open the memory-mapped configuration space of one host bridge: "ecam_read"
+ * is how the platforms say its configuration is read (the knob of
+ * pcie_device_mappings(4) may make it stricter), and the type 1 port path has
+ * no mode.
+ */
+int		pcie_cfgregopen(uint64_t base, uint16_t domain, uint8_t minbus,
+		    uint8_t maxbus, enum pcie_ecam_mode ecam_read);
+/* What a region says of itself: the buses it has, and how it is read. */
+struct pcie_cfgreg_region_info {
+	uint8_t			minbus;
+	uint8_t			maxbus;
+	enum pcie_ecam_mode	ecam_read;
+};
+/* The region of the host bridge of a segment and bus, if it has one. */
+bool		pcie_cfgreg_region_info(int domain, int bus,
+		    struct pcie_cfgreg_region_info *info);
 int		pci_cfgregopen(void);
 u_int32_t	pci_cfgregread(int domain, int bus, int slot, int func, int reg, int bytes);
 void		pci_cfgregwrite(int domain, int bus, int slot, int func, int reg, u_int32_t data, int bytes);

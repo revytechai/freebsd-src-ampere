@@ -233,7 +233,7 @@ pci_host_acpi_get_bridge_props(device_t dev,
 	id.bus_start = sc->base.bus_start;
 	id.bus_end = sc->base.bus_end;
 	r = pcie_bridge_resolve(&id);
-	sc->base.ecam_read_mode = r.props.ecam_read;
+	sc->base.ecam_read_mode = pcie_ecam_read_mode(r.props.ecam_read);
 	pcie_bridge_sysctls(dev, &id, &r, sc->base.ecam_read_mode);
 }
 
