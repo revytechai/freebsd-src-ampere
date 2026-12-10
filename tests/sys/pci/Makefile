@@ -6,7 +6,9 @@
 TESTSDIR=	${TESTSBASE}/sys/pci
 
 ATF_TESTS_C=	pci_host_generic_ecam_test \
-		pci_host_generic_ecam_weird_test
+		pci_host_generic_ecam_weird_test \
+		pcie_mcfg_detect_test \
+		pcie_platform_test
 
 CFLAGS+=	-I${.CURDIR} \
 		-idirafter ${SRCTOP}/sys

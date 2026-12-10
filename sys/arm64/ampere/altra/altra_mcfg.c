@@ -24,8 +24,8 @@
 
 #include <machine/machdep.h>
 
-#include <arm64/arm64/pcie_mcfg_detect.h>
-#include <arm64/arm64/pcie_platform.h>
+#include <dev/pci/pcie_mcfg_detect.h>
+#include <dev/pci/pcie_platform.h>
 #include <arm64/ampere/altra/altra_mcfg.h>
 
 /*
@@ -46,7 +46,7 @@ altra_mcfg_ids(const void *table, const char **oem_id,
 	*oem_table_id = hdr->OemTableId;
 }
 
-static const struct arm64_pcie_mcfg_source altra_mcfg_kernel_source = {
+static const struct pcie_mcfg_source altra_mcfg_kernel_source = {
 	.signature = ACPI_SIG_MCFG,
 	.lookup = acpi_lookup_table,
 	.map = acpi_map_table,
@@ -56,19 +56,19 @@ static const struct arm64_pcie_mcfg_source altra_mcfg_kernel_source = {
 #endif
 
 /* Reads the MCFG table of the machine: is this an Altra? */
-static struct arm64_pcie_detection
+static struct pcie_detection
 altra_mcfg_detect(void)
 {
 #ifdef DEV_ACPI
 	if (arm64_bus_method == ARM64_BUS_ACPI)
-		return (arm64_pcie_mcfg_detect_from(&altra_mcfg_kernel_source,
+		return (pcie_mcfg_detect_from(&altra_mcfg_kernel_source,
 		    ampere_altra_match));
 #endif
-	return ((struct arm64_pcie_detection){ ARM64_PCIE_DETECT_NO, NULL });
+	return ((struct pcie_detection){ PCIE_DETECT_NO, NULL });
 }
 
-static const struct arm64_pcie_platform altra_mcfg_platform = {
+static const struct pcie_platform altra_mcfg_platform = {
 	AMPERE_ALTRA_PLATFORM_FIELDS,
 	.detect = altra_mcfg_detect,
 };
-ARM64_PCIE_PLATFORM(altra_mcfg_platform);
+PCIE_PLATFORM(altra_mcfg_platform);

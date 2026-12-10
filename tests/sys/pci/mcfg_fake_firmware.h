@@ -13,14 +13,14 @@
  * A test program includes this after <atf-c.h> and uses every name.
  */
 
-#ifndef	_TESTS_SYS_ARM64_MCFG_FAKE_FIRMWARE_H_
-#define	_TESTS_SYS_ARM64_MCFG_FAKE_FIRMWARE_H_
+#ifndef	_TESTS_SYS_PCI_MCFG_FAKE_FIRMWARE_H_
+#define	_TESTS_SYS_PCI_MCFG_FAKE_FIRMWARE_H_
 
 #include <stdbool.h>
 #include <stdint.h>
 #include <string.h>
 
-#include <arm64/arm64/pcie_mcfg_detect.h>
+#include <dev/pci/pcie_mcfg_detect.h>
 
 /* The physical address that the made-up firmware gives for the table. */
 #define	FAKE_TABLE_PA		0x1000
@@ -33,8 +33,8 @@
 
 /* The identity of a table: the two fields of its header, at full width. */
 struct fake_table {
-	char	oem_id[ARM64_PCIE_OEM_ID_SIZE + 1];
-	char	oem_table_id[ARM64_PCIE_OEM_TABLE_ID_SIZE + 1];
+	char	oem_id[PCIE_OEM_ID_SIZE + 1];
+	char	oem_table_id[PCIE_OEM_TABLE_ID_SIZE + 1];
 };
 
 /* What the made-up firmware answers, and what the detection did with it. */
@@ -84,7 +84,7 @@ fake_ids(const void *table, const char **oem_id, const char **oem_table_id)
 	*oem_table_id = t->oem_table_id;
 }
 
-static const struct arm64_pcie_mcfg_source fake_source = {
+static const struct pcie_mcfg_source fake_source = {
 	.signature = MCFG_SIGNATURE,
 	.lookup = fake_lookup,
 	.map = fake_map,
@@ -106,4 +106,4 @@ fake_firmware(enum acpi_table_lookup answer, const struct fake_table *t,
 	mapped_pa = 0;
 }
 
-#endif	/* _TESTS_SYS_ARM64_MCFG_FAKE_FIRMWARE_H_ */
+#endif	/* _TESTS_SYS_PCI_MCFG_FAKE_FIRMWARE_H_ */

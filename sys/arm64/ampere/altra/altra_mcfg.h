@@ -17,7 +17,7 @@
 
 #include <sys/types.h>
 
-#include <arm64/arm64/pcie_platform.h>
+#include <dev/pci/pcie_platform.h>
 
 /* What the console calls the platform. */
 #define	AMPERE_ALTRA_NAME		"Ampere Altra"
@@ -33,13 +33,13 @@
  */
 #define	AMPERE_ALTRA_BRIDGE_PROPS	\
 	{ .ecam_read = PCIE_ECAM_MODE_ALIGNED_DWORD,	\
-	  .windows = ARM64_PCIE_WINDOWS_DEVICE }
+	  .windows = PCIE_WINDOWS_DEVICE }
 
 /* The identity is the whole of the two fields: no padding is left to chance. */
-_Static_assert(sizeof(AMPERE_ALTRA_MCFG_OEM_ID) - 1 == ARM64_PCIE_OEM_ID_SIZE,
+_Static_assert(sizeof(AMPERE_ALTRA_MCFG_OEM_ID) - 1 == PCIE_OEM_ID_SIZE,
     "the OEM ID of the Altra must fill its field");
 _Static_assert(sizeof(AMPERE_ALTRA_MCFG_OEM_TABLE_ID) - 1 ==
-    ARM64_PCIE_OEM_TABLE_ID_SIZE,
+    PCIE_OEM_TABLE_ID_SIZE,
     "the OEM table ID of the Altra must fill its field");
 
 /* Is this the MCFG header of an Altra?  The OEM revision is not looked at. */
@@ -48,9 +48,9 @@ ampere_altra_match(const char *oem_id, const char *oem_table_id)
 {
 
 	return (__builtin_memcmp(oem_id, AMPERE_ALTRA_MCFG_OEM_ID,
-	    ARM64_PCIE_OEM_ID_SIZE) == 0 &&
+	    PCIE_OEM_ID_SIZE) == 0 &&
 	    __builtin_memcmp(oem_table_id, AMPERE_ALTRA_MCFG_OEM_TABLE_ID,
-	    ARM64_PCIE_OEM_TABLE_ID_SIZE) == 0);
+	    PCIE_OEM_TABLE_ID_SIZE) == 0);
 }
 
 /*
@@ -60,7 +60,7 @@ ampere_altra_match(const char *oem_id, const char *oem_table_id)
  * allocations of the table, in any number of segments, are covered.
  */
 static __inline bool
-ampere_altra_claims_bridge(const struct arm64_pcie_bridge_id *id)
+ampere_altra_claims_bridge(const struct pcie_bridge_id *id)
 {
 
 	return (ampere_altra_match(id->oem_id, id->oem_table_id));

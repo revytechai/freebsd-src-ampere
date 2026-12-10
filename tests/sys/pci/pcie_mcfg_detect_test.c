@@ -22,7 +22,7 @@
 
 #include <atf-c.h>
 
-#include "pcie_mcfg_detect.h"
+#include <dev/pci/pcie_mcfg_detect.h>
 #include "mcfg_fake_firmware.h"
 
 /* The tables of two made-up machines, and of a third that nobody knows. */
@@ -41,9 +41,9 @@ alpha_match(const char *oem_id, const char *oem_table_id)
 {
 
 	alpha_compares++;
-	return (memcmp(oem_id, alpha_table.oem_id, ARM64_PCIE_OEM_ID_SIZE) ==
+	return (memcmp(oem_id, alpha_table.oem_id, PCIE_OEM_ID_SIZE) ==
 	    0 && memcmp(oem_table_id, alpha_table.oem_table_id,
-	    ARM64_PCIE_OEM_TABLE_ID_SIZE) == 0);
+	    PCIE_OEM_TABLE_ID_SIZE) == 0);
 }
 
 static bool
@@ -51,38 +51,38 @@ beta_match(const char *oem_id, const char *oem_table_id __unused)
 {
 
 	beta_compares++;
-	return (memcmp(oem_id, beta_table.oem_id, ARM64_PCIE_OEM_ID_SIZE) ==
+	return (memcmp(oem_id, beta_table.oem_id, PCIE_OEM_ID_SIZE) ==
 	    0);
 }
 
-static struct arm64_pcie_detection
+static struct pcie_detection
 alpha_detect(void)
 {
 
-	return (arm64_pcie_mcfg_detect_from(&fake_source, alpha_match));
+	return (pcie_mcfg_detect_from(&fake_source, alpha_match));
 }
 
-static struct arm64_pcie_detection
+static struct pcie_detection
 beta_detect(void)
 {
 
-	return (arm64_pcie_mcfg_detect_from(&fake_source, beta_match));
+	return (pcie_mcfg_detect_from(&fake_source, beta_match));
 }
 
 /* Both ask for Device mappings of their windows, so each can claim a machine. */
-static const struct arm64_pcie_platform alpha_platform = {
+static const struct pcie_platform alpha_platform = {
 	.name = "Alpha Machine",
 	.detect = alpha_detect,
-	.props = { .windows = ARM64_PCIE_WINDOWS_DEVICE },
+	.props = { .windows = PCIE_WINDOWS_DEVICE },
 };
-ARM64_PCIE_PLATFORM(alpha_platform);
+PCIE_PLATFORM(alpha_platform);
 
-static const struct arm64_pcie_platform beta_platform = {
+static const struct pcie_platform beta_platform = {
 	.name = "Beta Machine",
 	.detect = beta_detect,
-	.props = { .windows = ARM64_PCIE_WINDOWS_DEVICE },
+	.props = { .windows = PCIE_WINDOWS_DEVICE },
 };
-ARM64_PCIE_PLATFORM(beta_platform);
+PCIE_PLATFORM(beta_platform);
 
 /* Sets the firmware and forgets what the two compares were asked. */
 static void
@@ -98,25 +98,25 @@ firmware(enum acpi_table_lookup answer, const struct fake_table *t,
 ATF_TC_WITHOUT_HEAD(each_platform_is_told_by_its_own_compare);
 ATF_TC_BODY(each_platform_is_told_by_its_own_compare, tc)
 {
-	struct arm64_pcie_detection d;
+	struct pcie_detection d;
 
 	firmware(ACPI_TABLE_LOOKUP_FOUND, &alpha_table, false);
 	d = alpha_detect();
-	ATF_CHECK_EQ(d.verdict, ARM64_PCIE_DETECT_YES);
+	ATF_CHECK_EQ(d.verdict, PCIE_DETECT_YES);
 	ATF_CHECK(d.reason == NULL);
 	d = beta_detect();
-	ATF_CHECK_EQ(d.verdict, ARM64_PCIE_DETECT_NO);
+	ATF_CHECK_EQ(d.verdict, PCIE_DETECT_NO);
 	ATF_CHECK(d.reason == NULL);
 
 	firmware(ACPI_TABLE_LOOKUP_FOUND, &beta_table, false);
 	d = alpha_detect();
-	ATF_CHECK_EQ(d.verdict, ARM64_PCIE_DETECT_NO);
+	ATF_CHECK_EQ(d.verdict, PCIE_DETECT_NO);
 	d = beta_detect();
-	ATF_CHECK_EQ(d.verdict, ARM64_PCIE_DETECT_YES);
+	ATF_CHECK_EQ(d.verdict, PCIE_DETECT_YES);
 
 	firmware(ACPI_TABLE_LOOKUP_FOUND, &other_table, false);
-	ATF_CHECK_EQ(alpha_detect().verdict, ARM64_PCIE_DETECT_NO);
-	ATF_CHECK_EQ(beta_detect().verdict, ARM64_PCIE_DETECT_NO);
+	ATF_CHECK_EQ(alpha_detect().verdict, PCIE_DETECT_NO);
+	ATF_CHECK_EQ(beta_detect().verdict, PCIE_DETECT_NO);
 }
 
 /*
@@ -134,11 +134,11 @@ ATF_TC_BODY(the_compare_decides_what_is_looked_at, tc)
 	    { "OTHERS", "ALPHA-1 " };
 
 	firmware(ACPI_TABLE_LOOKUP_FOUND, &beta_other_id, false);
-	ATF_CHECK_EQ(beta_detect().verdict, ARM64_PCIE_DETECT_YES);
-	ATF_CHECK_EQ(alpha_detect().verdict, ARM64_PCIE_DETECT_NO);
+	ATF_CHECK_EQ(beta_detect().verdict, PCIE_DETECT_YES);
+	ATF_CHECK_EQ(alpha_detect().verdict, PCIE_DETECT_NO);
 	firmware(ACPI_TABLE_LOOKUP_FOUND, &alpha_other_oem, false);
-	ATF_CHECK_EQ(alpha_detect().verdict, ARM64_PCIE_DETECT_NO);
-	ATF_CHECK_EQ(beta_detect().verdict, ARM64_PCIE_DETECT_NO);
+	ATF_CHECK_EQ(alpha_detect().verdict, PCIE_DETECT_NO);
+	ATF_CHECK_EQ(beta_detect().verdict, PCIE_DETECT_NO);
 }
 
 /* The compare is given the two identifiers that the table carries, once. */
@@ -178,13 +178,13 @@ ATF_TC_BODY(table_that_was_read_is_unmapped_once, tc)
 ATF_TC_WITHOUT_HEAD(no_table_is_nobodys_machine);
 ATF_TC_BODY(no_table_is_nobodys_machine, tc)
 {
-	struct arm64_pcie_detection d;
+	struct pcie_detection d;
 
 	firmware(ACPI_TABLE_LOOKUP_ABSENT, &alpha_table, false);
 	d = alpha_detect();
-	ATF_CHECK_EQ(d.verdict, ARM64_PCIE_DETECT_NO);
+	ATF_CHECK_EQ(d.verdict, PCIE_DETECT_NO);
 	ATF_CHECK(d.reason == NULL);
-	ATF_CHECK_EQ(beta_detect().verdict, ARM64_PCIE_DETECT_NO);
+	ATF_CHECK_EQ(beta_detect().verdict, PCIE_DETECT_NO);
 	ATF_CHECK_EQ(maps, 0U);
 	ATF_CHECK_EQ(id_reads, 0U);
 	ATF_CHECK_EQ(unmaps, 0U);
@@ -200,18 +200,18 @@ ATF_TC_BODY(no_table_is_nobodys_machine, tc)
 ATF_TC_WITHOUT_HEAD(unreadable_table_cannot_tell_for_every_platform);
 ATF_TC_BODY(unreadable_table_cannot_tell_for_every_platform, tc)
 {
-	struct arm64_pcie_detection d;
+	struct pcie_detection d;
 
 	firmware(ACPI_TABLE_LOOKUP_UNREADABLE, &alpha_table, false);
 	d = alpha_detect();
-	ATF_CHECK_EQ(d.verdict, ARM64_PCIE_DETECT_UNKNOWN);
+	ATF_CHECK_EQ(d.verdict, PCIE_DETECT_UNKNOWN);
 	ATF_REQUIRE(d.reason != NULL);
-	ATF_CHECK_STREQ(d.reason, ARM64_PCIE_MCFG_UNREADABLE);
+	ATF_CHECK_STREQ(d.reason, PCIE_MCFG_UNREADABLE);
 	ATF_CHECK(strstr(d.reason, "MCFG") != NULL);
 	ATF_CHECK(strstr(d.reason, "acpidump(8)") != NULL);
 	ATF_CHECK(strstr(d.reason, "Alpha") == NULL);
 	ATF_CHECK(strstr(d.reason, "Beta") == NULL);
-	ATF_CHECK_EQ(beta_detect().verdict, ARM64_PCIE_DETECT_UNKNOWN);
+	ATF_CHECK_EQ(beta_detect().verdict, PCIE_DETECT_UNKNOWN);
 	ATF_CHECK_EQ(maps, 0U);
 	ATF_CHECK_EQ(id_reads, 0U);
 	ATF_CHECK_EQ(alpha_compares, 0U);
@@ -220,16 +220,16 @@ ATF_TC_BODY(unreadable_table_cannot_tell_for_every_platform, tc)
 	firmware((enum acpi_table_lookup)LOOKUP_NOT_AN_ANSWER, &alpha_table,
 	    false);
 	d = beta_detect();
-	ATF_CHECK_EQ(d.verdict, ARM64_PCIE_DETECT_UNKNOWN);
-	ATF_CHECK_STREQ(d.reason, ARM64_PCIE_MCFG_UNREADABLE);
+	ATF_CHECK_EQ(d.verdict, PCIE_DETECT_UNKNOWN);
+	ATF_CHECK_STREQ(d.reason, PCIE_MCFG_UNREADABLE);
 	ATF_CHECK_EQ(maps, 0U);
 	ATF_CHECK_EQ(beta_compares, 0U);
 
 	/* Found, and then not mappable: nothing to unmap, nothing compared. */
 	firmware(ACPI_TABLE_LOOKUP_FOUND, &alpha_table, true);
 	d = alpha_detect();
-	ATF_CHECK_EQ(d.verdict, ARM64_PCIE_DETECT_UNKNOWN);
-	ATF_CHECK_STREQ(d.reason, ARM64_PCIE_MCFG_UNREADABLE);
+	ATF_CHECK_EQ(d.verdict, PCIE_DETECT_UNKNOWN);
+	ATF_CHECK_STREQ(d.reason, PCIE_MCFG_UNREADABLE);
 	ATF_CHECK_EQ(maps, 1U);
 	ATF_CHECK_EQ(mapped_pa, (uint64_t)FAKE_TABLE_PA);
 	ATF_CHECK_EQ(id_reads, 0U);
@@ -245,10 +245,10 @@ ATF_TC_BODY(unreadable_table_cannot_tell_for_every_platform, tc)
 ATF_TC_WITHOUT_HEAD(machine_scan_over_two_platforms);
 ATF_TC_BODY(machine_scan_over_two_platforms, tc)
 {
-	struct arm64_pcie_machine m;
+	struct pcie_machine m;
 
 	firmware(ACPI_TABLE_LOOKUP_FOUND, &alpha_table, false);
-	m = arm64_pcie_machine_scan();
+	m = pcie_machine_scan();
 	ATF_CHECK_EQ(m.nclaims, 1U);
 	ATF_CHECK_STREQ(m.first_claim, alpha_platform.name);
 	ATF_CHECK(m.cannot_tell == NULL);
@@ -258,35 +258,35 @@ ATF_TC_BODY(machine_scan_over_two_platforms, tc)
 	ATF_CHECK_EQ(unmaps, 2U);
 
 	firmware(ACPI_TABLE_LOOKUP_FOUND, &beta_table, false);
-	m = arm64_pcie_machine_scan();
+	m = pcie_machine_scan();
 	ATF_CHECK_EQ(m.nclaims, 1U);
 	ATF_CHECK_STREQ(m.first_claim, beta_platform.name);
 
 	firmware(ACPI_TABLE_LOOKUP_FOUND, &other_table, false);
-	m = arm64_pcie_machine_scan();
+	m = pcie_machine_scan();
 	ATF_CHECK_EQ(m.nclaims, 0U);
 	ATF_CHECK(m.first_claim == NULL);
 	ATF_CHECK(m.cannot_tell == NULL);
 
 	firmware(ACPI_TABLE_LOOKUP_ABSENT, &alpha_table, false);
-	m = arm64_pcie_machine_scan();
+	m = pcie_machine_scan();
 	ATF_CHECK_EQ(m.nclaims, 0U);
 	ATF_CHECK(m.cannot_tell == NULL);
 
 	firmware(ACPI_TABLE_LOOKUP_UNREADABLE, &alpha_table, false);
-	m = arm64_pcie_machine_scan();
+	m = pcie_machine_scan();
 	ATF_CHECK_EQ(m.nclaims, 0U);
-	ATF_CHECK_STREQ(m.cannot_tell, ARM64_PCIE_MCFG_UNREADABLE);
+	ATF_CHECK_STREQ(m.cannot_tell, PCIE_MCFG_UNREADABLE);
 }
 
 /* The words of the reason are one text, shared by every platform. */
 ATF_TC_WITHOUT_HEAD(reason_is_the_frameworks_own);
 ATF_TC_BODY(reason_is_the_frameworks_own, tc)
 {
-	struct arm64_pcie_detection d = arm64_pcie_mcfg_cannot_tell();
+	struct pcie_detection d = pcie_mcfg_cannot_tell();
 
-	ATF_CHECK_EQ(d.verdict, ARM64_PCIE_DETECT_UNKNOWN);
-	ATF_CHECK_STREQ(d.reason, ARM64_PCIE_MCFG_UNREADABLE);
+	ATF_CHECK_EQ(d.verdict, PCIE_DETECT_UNKNOWN);
+	ATF_CHECK_STREQ(d.reason, PCIE_MCFG_UNREADABLE);
 }
 
 ATF_TP_ADD_TCS(tp)
