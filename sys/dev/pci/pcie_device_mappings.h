@@ -54,28 +54,6 @@ enum pcie_enable {
 /* The name of the loader tunable of the knob. */
 #define	PCIE_ENABLE_TUNABLE	"hw.pci.device_mappings.enable"
 
-/* The name that the loader tunable had before it moved to hw.pci. */
-#define	PCIE_ENABLE_TUNABLE_OLD	"machdep.pcie_device_mappings.enable"
-
-/*
- * The word of the knob: the new tunable's, and the old tunable's only where the
- * new one is not set, so that a loader.conf of the old kind is not a setting
- * that is silently lost.  "*used_old" says that the old one was taken.
- */
-static __inline const char *
-pcie_enable_pick(const char *new_word, const char *old_word, bool *used_old)
-{
-
-	*used_old = false;
-	if (new_word != NULL && new_word[0] != '\0')
-		return (new_word);
-	if (old_word != NULL && old_word[0] != '\0') {
-		*used_old = true;
-		return (old_word);
-	}
-	return ("");
-}
-
 /* The word of a value of the knob, and the value of a word of it, exactly. */
 PCIE_KNOB_FUNCS(pcie_enable, enum pcie_enable, PCIE_ENABLE_WORD_MAX,
     PCIE_ENABLE_WORD_AUTO, PCIE_ENABLE_WORD_OFF, PCIE_ENABLE_WORD_ON)
@@ -115,12 +93,6 @@ PCIE_KNOB_FUNCS(pcie_enable, enum pcie_enable, PCIE_ENABLE_WORD_MAX,
 	"refused: %s claims this machine and needs Device mappings, which " \
 	"stay on; remove the setting or use \"" PCIE_ENABLE_WORD_AUTO \
 	"\"; see " PCIE_PLATFORM_DOC "\n"
-
-/* The console line that the old name of the tunable was read, and the new one. */
-#define	PCIE_OLD_TUNABLE_FMT	\
-	PCIE_ENABLE_TUNABLE_OLD " is the old name of " PCIE_ENABLE_TUNABLE \
-	": it is still read; set " PCIE_ENABLE_TUNABLE " in /boot/loader.conf; " \
-	"see " PCIE_PLATFORM_DOC "\n"
 
 /*
  * The console line of a platform that claims the machine: the arguments are

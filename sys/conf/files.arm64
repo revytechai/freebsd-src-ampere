@@ -3,8 +3,6 @@
 ## Kernel
 ##
 
-compat/linuxkpi/common/src/linux_io.c		optional compat_linuxkpi \
-	compile-with "${LINUXKPI_C}"
 kern/msi_if.m					optional intrng
 kern/pic_if.m					optional intrng
 kern/subr_devmap.c				standard

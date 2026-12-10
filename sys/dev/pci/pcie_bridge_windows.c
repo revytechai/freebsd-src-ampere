@@ -71,6 +71,13 @@ pcie_bridge_release_range(uint64_t pa, uint64_t size)
 }
 
 void
+pcie_bridge_windows_give_back(struct pcie_bridge_windows *w)
+{
+
+	pcie_bridge_windows_release(w, pcie_bridge_release_range);
+}
+
+void
 pcie_bridge_windows_attach(struct _device *dev, void *handle,
     const struct pcie_bridge_resolved *r, struct pcie_bridge_windows *w)
 {

@@ -237,59 +237,6 @@ ATF_TC_BODY(console_cannot_tell_forced_on_says_one_line, tc)
 }
 
 /*
- * The knob moved from machdep.pcie_device_mappings.enable to
- * hw.pci.device_mappings.enable: the new name is read, and the old one only
- * where the new one is not set, so that a loader.conf of the old kind is not
- * a setting that is silently lost.
- */
-ATF_TC_WITHOUT_HEAD(old_tunable_is_read_where_the_new_is_unset);
-ATF_TC_BODY(old_tunable_is_read_where_the_new_is_unset, tc)
-{
-	bool used_old = false;
-
-	ATF_CHECK_STREQ(pcie_enable_pick("", "on", &used_old), "on");
-	ATF_CHECK(used_old);
-	ATF_CHECK_STREQ(pcie_enable_pick(NULL, "off", &used_old), "off");
-	ATF_CHECK(used_old);
-}
-
-ATF_TC_WITHOUT_HEAD(new_tunable_wins_over_the_old);
-ATF_TC_BODY(new_tunable_wins_over_the_old, tc)
-{
-	bool used_old = true;
-
-	ATF_CHECK_STREQ(pcie_enable_pick("auto", "on", &used_old), "auto");
-	ATF_CHECK(!used_old);
-	ATF_CHECK_STREQ(pcie_enable_pick("on", "", &used_old), "on");
-	ATF_CHECK(!used_old);
-}
-
-ATF_TC_WITHOUT_HEAD(neither_tunable_is_no_word);
-ATF_TC_BODY(neither_tunable_is_no_word, tc)
-{
-	bool used_old = true, known = false;
-
-	ATF_CHECK_STREQ(pcie_enable_pick("", "", &used_old), "");
-	ATF_CHECK(!used_old);
-	ATF_CHECK_STREQ(pcie_enable_pick(NULL, NULL, &used_old), "");
-	ATF_CHECK(!used_old);
-	ATF_CHECK_EQ(pcie_enable_parse(pcie_enable_pick(NULL, NULL,
-	    &used_old), &known), PCIE_ENABLE_AUTO);
-	ATF_CHECK(known);
-}
-
-/* The old name is named in the line that says it was used, and so is the new. */
-ATF_TC_WITHOUT_HEAD(old_tunable_line_names_both_names);
-ATF_TC_BODY(old_tunable_line_names_both_names, tc)
-{
-
-	ATF_CHECK(strstr(PCIE_OLD_TUNABLE_FMT, PCIE_ENABLE_TUNABLE_OLD) !=
-	    NULL);
-	ATF_CHECK(strstr(PCIE_OLD_TUNABLE_FMT, PCIE_ENABLE_TUNABLE) != NULL);
-	ATF_CHECK(strcmp(PCIE_ENABLE_TUNABLE_OLD, PCIE_ENABLE_TUNABLE) != 0);
-}
-
-/*
  * The line that the platform's claim prints says that kernel alignment faults
  * are emulated only where the architecture has the attribute that is
  * emulated: a table in which the bulk attribute is the Device one has none.
@@ -325,10 +272,6 @@ ATF_TP_ADD_TCS(tp)
 	ATF_TP_ADD_TC(tp, known_word_is_written_back_as_it_is);
 	ATF_TP_ADD_TC(tp, console_says_what_is_true);
 	ATF_TP_ADD_TC(tp, console_cannot_tell_forced_on_says_one_line);
-	ATF_TP_ADD_TC(tp, old_tunable_is_read_where_the_new_is_unset);
-	ATF_TP_ADD_TC(tp, new_tunable_wins_over_the_old);
-	ATF_TP_ADD_TC(tp, neither_tunable_is_no_word);
-	ATF_TP_ADD_TC(tp, old_tunable_line_names_both_names);
 	ATF_TP_ADD_TC(tp, platform_line_claims_emulation_only_where_there_is_one);
 	return (atf_no_error());
 }

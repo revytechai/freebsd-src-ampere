@@ -206,18 +206,22 @@ n1sdp_pcie_acpi_attach(device_t dev)
 	status = acpi_GetInteger(handle, "_SEG", &sc->acpi.segment);
 	if (ACPI_FAILURE(status)) {
 		device_printf(dev, "No _SEG for PCI Bus\n");
+		pci_host_generic_acpi_undo(dev);
 		return (ENXIO);
 	}
 
 	if (sc->acpi.segment >= N1SDP_MAX_SEGMENTS) {
 		device_printf(dev, "Unknown PCI Bus segment (domain) %d\n",
 		    sc->acpi.segment);
+		pci_host_generic_acpi_undo(dev);
 		return (ENXIO);
 	}
 
 	err = n1sdp_init(sc);
-	if (err)
+	if (err) {
+		pci_host_generic_acpi_undo(dev);
 		return (err);
+	}
 
 	device_add_child(dev, "pci", DEVICE_UNIT_ANY);
 	bus_attach_children(dev);

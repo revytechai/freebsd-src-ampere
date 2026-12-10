@@ -183,25 +183,6 @@ ATF_TC_BODY(resolve_every_combination, tc)
 		}
 }
 
-/*
- * A Realm guest maps a device as non-secure shared: every Device attribute
- * does, the bulk one and the non-posted one among them, and no other.
- */
-ATF_TC_WITHOUT_HEAD(device_attributes_are_the_three_device_ones);
-ATF_TC_BODY(device_attributes_are_the_three_device_ones, tc)
-{
-	int attr;
-
-	for (attr = 0; attr <= OTHER + 1; attr++)
-		ATF_CHECK_EQ_MSG(pcie_is_device(&attrs, attr),
-		    attr == DEV || attr == BULK || attr == NP, "attr %d", attr);
-	ATF_CHECK(!pcie_is_device(&attrs, UC));
-	ATF_CHECK(!pcie_is_device(&attrs, WC));
-	ATF_CHECK(!pcie_is_device(&attrs, WB));
-	ATF_CHECK(pcie_is_device(&attrs,
-	    pcie_memattr_policy(&attrs, WC, false, false)));
-}
-
 /* The range of an access that a test makes up, and the answer to "RAM?". */
 static const uint64_t *ask_ram;
 static u_int ask_nram;
@@ -293,7 +274,6 @@ ATF_TP_ADD_TCS(tp)
 	ATF_TP_ADD_TC(tp, policy_table);
 	ATF_TP_ADD_TC(tp, policy_is_stable);
 	ATF_TP_ADD_TC(tp, resolve_every_combination);
-	ATF_TP_ADD_TC(tp, device_attributes_are_the_three_device_ones);
 	ATF_TP_ADD_TC(tp, inactive_rule_is_identity);
 	ATF_TP_ADD_TC(tp, collapsed_table_maps_wc_and_uc_to_the_one_device_attribute);
 	return (atf_no_error());

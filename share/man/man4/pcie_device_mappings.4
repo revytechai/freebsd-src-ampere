@@ -419,9 +419,7 @@ in
 A program's unaligned access to a window takes
 .Dv SIGBUS :
 the kernel does not emulate those, so a program should keep its accesses to a
-window naturally aligned, as
-.Fn memcpy_toio
-does.
+window naturally aligned.
 .Pp
 The byte-enable fault of the root complexes that need these mappings is
 worked around for every path that makes a mapping, and not for an access that
@@ -540,36 +538,38 @@ cannot keep the windows of this host bridge as asked (error N); they are mapped 
 cannot read the windows of this host bridge to keep them as asked: STATUS; they are mapped by the rule
 .Ed
 .Pp
-The windows are kept as the last step of the attach, so a bridge whose attach
-fails keeps nothing, and before its children map their own.
+The windows are kept when the common part of the attach is done and before its
+children map their own; a host bridge driver whose attach can still fail gives
+them back then (the N1SDP one does), so a bridge whose attach fails keeps
+nothing.
 The generic host bridge gives them back when it is detached; the host bridge of
 x86 has no detach and never gives them back.
 A machine that only the knob turned on has no claim, so no bridge keeps
 anything.
-On the Altra every bridge declares
+Where every bridge of a claimed machine declares
 .Li device ,
-so nothing is kept and
+nothing is kept and
 .Va kept_ranges
-stays 0; no machine of ours has a bridge that is declared as asked on a claimed
-machine.
+stays 0, which is the case of every platform that is registered today.
 .Ss 5. Bulk I/O copies
-Where the Device mappings are in effect,
-.Fn memcpy_toio ,
+LinuxKPI has no bulk I/O implementation of the series:
+.Fn memcpy_toio
+and
 .Fn memcpy_fromio
+are
+.Fn memcpy ,
 and
 .Fn memset_io
-use bytes up to an 8-byte boundary of the I/O side, then aligned 8-byte
-accesses, then bytes: an unaligned access to a strict mapping faults, and
-.Ql DC ZVA
-must never target a device.
-Elsewhere they are
-.Fn memcpy
-and
-.Fn memset .
-They are in
-.Pa sys/compat/linuxkpi/common/src/linux_io.c ,
-declared in
-.Pa sys/compat/linuxkpi/common/include/linux/io.h .
+is
+.Fn memset ,
+on every architecture, as upstream has them.
+The accesses that they make to a bulk window, an unaligned one and a
+.Ql DC ZVA ,
+are accesses of the kernel, and the fixup of section 3 emulates them; the
+accesses of a program are not (section 4).
+They are slower than aligned copies would be, for a fault each, and are correct.
+The aligned copies that the first versions of the series had were for speed
+only and are gone.
 .Ss 6. Knobs
 .Bl -tag -width "hw.pci.device_mappings.align_fixups"
 .It Va hw.pci.device_mappings.enable
@@ -587,22 +587,6 @@ is taken for auto, one line on the console at boot says so, and the knob
 then reads auto: it shows the value in effect.
 The knob cannot be changed after the boot, because a mapping that was made
 keeps the attribute it has.
-.It Va machdep.pcie_device_mappings.enable
-The name that
-.Va enable
-had before it moved to
-.Va hw.pci .
-The loader still reads it where
-.Va hw.pci.device_mappings.enable
-is not set, and one line on the console says to set
-.Va hw.pci.device_mappings.enable
-in
-.Pa /boot/loader.conf
-instead.
-The sysctls
-.Va machdep.pcie_device_mappings.*
-no longer exist; each one has the same name under
-.Va hw.pci.device_mappings .
 .It Va hw.pci.device_mappings.enable_values
 The words that
 .Va enable
@@ -657,9 +641,8 @@ The tests are in
 which are the machine independent ones, and in
 .Pa tests/sys/arm64 ,
 .Pa tests/sys/amd64
-and
-.Pa tests/sys/arm64/ampere/altra ,
-which are one architecture's.
+and the tests of each platform's own directory, which are one
+architecture's.
 They are programs of userland only, with types of a fixed width, and they are
 run on arm64 and on amd64.
 They cover:
@@ -794,8 +777,10 @@ device, bulk and non-posted ones.
 What arm64 gives: its attributes and its RAM map.
 .It Pa sys/amd64/amd64/pcie_device_mappings_machdep.c
 What amd64 gives: its attributes and its RAM map.
-.It Pa sys/arm64/ampere/altra/
-A platform, described by the page ampere_altra(4) of arm64.
+.It Pa sys/<arch>/<vendor>/<product>/
+The platforms, one directory each, for example
+.Pa sys/arm64/ampere/altra/ ,
+which has a page of its own.
 .It Pa tests/sys/pci , tests/sys/arm64 , tests/sys/amd64
 The tests.
 .El
