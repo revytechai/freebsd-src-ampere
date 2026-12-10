@@ -134,7 +134,7 @@ over registers 0 to 255 of every device, at a width of one, two and four bytes.
 A kernel that reads a narrow register with a read of the dword that holds it
 shows a different rate for the one- and two-byte reads than one that reads the
 register itself.
-.It Li bar.pci Ns Ar D:B:S:F Ns Li .reg Ns Ar R Ns Li .{wc,uc}.stream_bw
+.It Li bar.pci Ns Ar D:B:S:F Ns Li .reg Ns Ar R Ns Li .{wc,uc}.stream_bw_first , bar.pci Ns Ar D:B:S:F Ns Li .reg Ns Ar R Ns Li .{wc,uc}.stream_bw_second
 For each prefetchable memory BAR of each display device, aligned eight-byte
 loads in address order over the span, in MiB per second, through a read-only
 .Dv PCIOCBARMMAP
@@ -142,6 +142,32 @@ mapping asked for as write-combining
 .Pq Li wc
 and as uncacheable
 .Pq Li uc .
+Each window is read twice, one pass right after the other.
+The first pass is over a window that no earlier pass of the invocation has
+read; the second is over the same window again.
+A device may answer a first read of a window more slowly than a second one
+whatever the attribute of the mapping, so one figure for both would measure
+the device and not the attribute.
+The two are therefore separate measures.
+The windows of a BAR are regions of the span, numbered from zero, and they are
+taken in turn: the window that an attribute reads is the number of its run
+(counted from zero) times the number of attributes, plus the number of the
+attribute (zero for
+.Li wc ,
+one for
+.Li uc ) .
+Every attribute of every run has a window of its own, so that both first passes
+are cold.
+A BAR with fewer windows than attributes is not read, with the reason
+.Dq too small .
+When the runs have used every window of a BAR the numbering starts over, and the
+first pass of those runs is not cold: it is left out of the measure, with the
+reason
+.Dq too small ,
+and the second pass and the latency are still measured.
+Fewer runs, or a smaller
+.Fl -bar-span ,
+keep every first pass cold.
 The mapping that the kernel grants is reported next to the measure, because a
 kernel may give another attribute than the one that was asked for.
 .It Li bar.pci Ns Ar D:B:S:F Ns Li .reg Ns Ar R Ns Li .{wc,uc}.random_latency

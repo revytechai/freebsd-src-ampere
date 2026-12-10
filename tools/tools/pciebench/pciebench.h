@@ -22,7 +22,7 @@
 /* The version of the tool and of the schema of its JSON, as strings. */
 #define	PCIEBENCH_VERSION	"1.0.0"
 #define	PCIEBENCH_SCHEMA_NAME	"pciebench.result"
-#define	PCIEBENCH_SCHEMA_VERSION	"1.2.0"
+#define	PCIEBENCH_SCHEMA_VERSION	"2.0.0"
 #define	PCIEBENCH_LIST_SCHEMA_NAME	"pciebench.list"
 #define	PCIEBENCH_LIST_SCHEMA_VERSION	"1.1.0"
 
@@ -35,6 +35,16 @@
 #define	DEFAULT_RAM_MIB		256
 #define	DEFAULT_RAM_COPIES	4
 #define	DEFAULT_EXEC_COUNT	300
+
+/*
+ * A window of a BAR is read twice, one pass after the other: the first pass
+ * finds the window cold, the second finds what the first left warm.
+ */
+#define	STREAM_PASSES		2
+enum stream_pass {
+	STREAM_PASS_FIRST,
+	STREAM_PASS_SECOND,
+};
 
 /* The bytes of configuration space that every PCI function has. */
 #define	CFG_SPACE_BYTES		256
@@ -74,6 +84,29 @@ void	cfg_run(struct bench *b, int fd, const struct options *o);
 void	bar_run(struct bench *b, int fd, const struct options *o);
 void	ctl_run(struct bench *b, const struct options *o);
 void	sysobs_run(struct bench *b);
+/* The word of a pass in the id of its measure: "first", "second". */
+const char	*stream_pass_word(enum stream_pass pass);
+/*
+ * The window of a BAR that one attribute reads in one run: every attribute of
+ * every run has a window of its own, so that each first pass is cold.
+ */
+uint64_t	bar_window_index(uint64_t run, size_t attr, size_t nattrs,
+	    uint64_t nwin);
+/*
+ * Is the window of this attribute in this run one that no earlier run or
+ * attribute has read: the windows are taken in turn, and none is left once
+ * runs times attributes have used them all.
+ */
+bool	bar_window_fresh(uint64_t run, size_t attr, size_t nattrs,
+	    uint64_t nwin);
+/*
+ * The measures of one window through one mapping: both passes of the stream
+ * and the random latency after them.  span is a power of two.  A first pass
+ * over a window that was read before is not cold, and is not recorded.
+ */
+void	bar_measure_window(struct bench *b, const char *selstr, int reg,
+	    const char *tag, const volatile uint64_t *p, uint64_t span,
+	    uint64_t rand_loads, bool first_is_cold);
 /* The name the tool gives a memory attribute value (the kernel's own names). */
 const char	*memattr_name(int value);
 void	hostinfo_read(struct hostinfo *h);

@@ -14,7 +14,7 @@ import os
 import sys
 
 # The version of each document, as the tool writes it (pciebench.h).
-RESULT_VERSION = "1.2.0"
+RESULT_VERSION = "2.0.0"
 LIST_VERSION = "1.1.0"
 COMPARE_VERSION = "1.0.0"
 DEVPERF_VERSION = "1.0.0"

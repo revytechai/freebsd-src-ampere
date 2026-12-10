@@ -198,24 +198,40 @@ random_read(const volatile uint64_t *p, size_t words, uint64_t loads)
 	return (sum);
 }
 
-static void
-ids(char *id_stream, char *id_rand, size_t len, const char *selstr, int reg,
-    const char *tag)
+/* The ids of the measures of one attribute of one BAR. */
+struct bar_ids {
+	char	pass[STREAM_PASSES][MEASURE_ID_MAX];
+	char	rand[MEASURE_ID_MAX];
+};
+
+const char *
+stream_pass_word(enum stream_pass pass)
 {
 
-	snprintf(id_stream, len, "bar." SEL_PREFIX "%s.reg%d.%s.stream_bw",
-	    selstr, reg, tag);
-	snprintf(id_rand, len, "bar." SEL_PREFIX "%s.reg%d.%s.random_latency",
-	    selstr, reg, tag);
+	return (pass == STREAM_PASS_FIRST ? "first" : "second");
 }
 
 static void
-mark_both(struct bench *b, const char *a, const char *r,
-    enum unavailable_code code, const char *why)
+ids(struct bar_ids *ids, const char *selstr, int reg, const char *tag)
 {
 
-	bench_unavailable(b, a, "BAR streaming read bandwidth", code, why);
-	bench_unavailable(b, r, "BAR random read latency", code, why);
+	for (int pass = 0; pass < STREAM_PASSES; pass++)
+		snprintf(ids->pass[pass], sizeof(ids->pass[pass]),
+		    "bar." SEL_PREFIX "%s.reg%d.%s.stream_bw_%s", selstr, reg,
+		    tag, stream_pass_word((enum stream_pass)pass));
+	snprintf(ids->rand, sizeof(ids->rand),
+	    "bar." SEL_PREFIX "%s.reg%d.%s.random_latency", selstr, reg, tag);
+}
+
+static void
+mark_all(struct bench *b, const struct bar_ids *i, enum unavailable_code code,
+    const char *why)
+{
+
+	for (int pass = 0; pass < STREAM_PASSES; pass++)
+		bench_unavailable(b, i->pass[pass],
+		    "BAR streaming read bandwidth", code, why);
+	bench_unavailable(b, i->rand, "BAR random read latency", code, why);
 }
 
 static void
@@ -246,24 +262,87 @@ pow2_floor(uint64_t x)
 	return (1ULL << (63 - __builtin_clzll(x)));
 }
 
+uint64_t
+bar_window_index(uint64_t run, size_t attr, size_t nattrs, uint64_t nwin)
+{
+
+	if (nwin == 0)
+		return (0);
+	return ((run * nattrs + attr) % nwin);
+}
+
+bool
+bar_window_fresh(uint64_t run, size_t attr, size_t nattrs, uint64_t nwin)
+{
+
+	return (run * nattrs + attr < nwin);
+}
+
+void
+bar_measure_window(struct bench *b, const char *selstr, int reg,
+    const char *tag, const volatile uint64_t *p, uint64_t span,
+    uint64_t rand_loads, bool first_is_cold)
+{
+	struct bar_ids i;
+	uint64_t t0, t1, sink = 0;
+
+	ids(&i, selstr, reg, tag);
+	/* The same window twice: the first pass cold, the second right after. */
+	for (int pass = 0; pass < STREAM_PASSES; pass++) {
+		t0 = now_ns();
+		sink += stream_sum(p, span / STREAM_LOAD_BYTES);
+		t1 = now_ns();
+		if (pass == STREAM_PASS_FIRST && !first_is_cold) {
+			bench_unavailable(b, i.pass[pass],
+			    "BAR streaming read bandwidth", UNAVAILABLE_TOO_SMALL,
+			    "this window was read by an earlier run or "
+			    "attribute, so its first pass is not cold; use "
+			    "fewer --runs or a smaller --bar-span");
+			continue;
+		}
+		bench_add_rate(b, i.pass[pass], "BAR streaming read bandwidth",
+		    "MiB/s", ROLE_PROBE, (double)span / UNIT_BYTES_PER_MIB, t0,
+		    t1);
+	}
+	t0 = now_ns();
+	sink += random_read(p, span / STREAM_LOAD_BYTES, rand_loads);
+	t1 = now_ns();
+	bench_add(b, i.rand, "BAR random read latency", "ns", ROLE_PROBE,
+	    DIR_LOWER_IS_BETTER, (double)(t1 - t0) / (double)rand_loads);
+	(void)sink;
+}
+
 static void
 one_attr(struct bench *b, int fd, const struct options *o,
     const struct devinfo *di, const struct bar *bar, size_t ai)
 {
 	struct pci_bar_mmap pbm;
-	char selstr[SEL_TEXT_MAX], id_s[MEASURE_ID_MAX], id_r[MEASURE_ID_MAX];
+	struct bar_ids i;
+	char selstr[SEL_TEXT_MAX];
 	char why[REASON_MAX];
-	uint64_t span, nwin, t0, t1, sink;
+	uint64_t span, nwin;
 	const volatile uint64_t *p;
 
 	sel_format(&di->sel, selstr, sizeof(selstr));
-	ids(id_s, id_r, sizeof(id_s), selstr, bar->reg, attrs[ai].tag);
+	ids(&i, selstr, bar->reg, attrs[ai].tag);
 	span = pow2_floor(o->bar_span);
 	if (bar->length < span)
 		span = pow2_floor(bar->length);
 	if (span < STREAM_LOAD_BYTES * STREAM_UNROLL) {
-		mark_both(b, id_s, id_r, UNAVAILABLE_TOO_SMALL,
+		mark_all(b, &i, UNAVAILABLE_TOO_SMALL,
 		    "the BAR is smaller than one unrolled load");
+		return;
+	}
+	nwin = bar->length / span;
+	if (nwin < nitems(attrs)) {
+		char have[SIZE_TEXT_MAX];
+
+		size_format(span, have, sizeof(have));
+		snprintf(why, sizeof(why), "the BAR holds %ju window of %s "
+		    "and there are %zu attributes, each of which needs a "
+		    "window of its own; reduce --bar-span or read a larger "
+		    "BAR", (uintmax_t)nwin, have, nitems(attrs));
+		mark_all(b, &i, UNAVAILABLE_TOO_SMALL, why);
 		return;
 	}
 	memset(&pbm, 0, sizeof(pbm));
@@ -274,28 +353,19 @@ one_attr(struct bench *b, int fd, const struct options *o,
 	if (ioctl(fd, PCIOCBARMMAP, &pbm) != 0) {
 		snprintf(why, sizeof(why), "PCIOCBARMMAP: %s; the kernel "
 		    "refused the mapping, see dmesg", strerror(errno));
-		mark_both(b, id_s, id_r, UNAVAILABLE_MAP_REFUSED, why);
+		mark_all(b, &i, UNAVAILABLE_MAP_REFUSED, why);
 		return;
 	}
 	record_mapping(b, &di->sel, bar->reg, attrs[ai].asked,
 	    attrs[ai].value, pbm.pbm_memattr);
-	/* Each run reads another window of the BAR, so a cache cannot help. */
-	nwin = bar->length / span;
+	/* Each attribute of each run reads a window of its own, cold. */
 	p = (const volatile uint64_t *)(uintptr_t)((uintptr_t)pbm.pbm_map_base +
-	    (uintptr_t)pbm.pbm_bar_off +
-	    (uintptr_t)(((uint64_t)b->run % nwin) * span));
-	t0 = now_ns();
-	sink = stream_sum(p, span / STREAM_LOAD_BYTES);
-	t1 = now_ns();
-	bench_add_rate(b, id_s, "BAR streaming read bandwidth", "MiB/s",
-	    ROLE_PROBE, (double)span / UNIT_BYTES_PER_MIB, t0, t1);
-	t0 = now_ns();
-	sink += random_read(p, span / STREAM_LOAD_BYTES, o->rand_loads);
-	t1 = now_ns();
-	bench_add(b, id_r, "BAR random read latency", "ns", ROLE_PROBE,
-	    DIR_LOWER_IS_BETTER, (double)(t1 - t0) / (double)o->rand_loads);
+	    (uintptr_t)pbm.pbm_bar_off + (uintptr_t)(bar_window_index(
+	    (uint64_t)b->run, ai, nitems(attrs), nwin) * span));
+	bar_measure_window(b, selstr, bar->reg, attrs[ai].tag, p, span,
+	    o->rand_loads, bar_window_fresh((uint64_t)b->run, ai,
+	    nitems(attrs), nwin));
 	munmap(pbm.pbm_map_base, pbm.pbm_map_length);
-	(void)sink;
 }
 
 /* The reason a small BAR is left out: its size, the limit, the way round. */
@@ -323,7 +393,7 @@ bar_run(struct bench *b, int fd, const struct options *o)
 	}
 	for (size_t d = 0; d < b->devs.n; d++) {
 		const struct devinfo *di = &b->devs.dev[d];
-		char selstr[SEL_TEXT_MAX], id_s[MEASURE_ID_MAX], id_r[MEASURE_ID_MAX];
+		char selstr[SEL_TEXT_MAX];
 		char why[REASON_MAX];
 		bool readable;
 
@@ -340,22 +410,23 @@ bar_run(struct bench *b, int fd, const struct options *o)
 			if (bar_skipped(bar, o->min_bar)) {
 				skip_reason(bar, o, why, sizeof(why));
 				for (size_t a = 0; a < nitems(attrs); a++) {
-					ids(id_s, id_r, sizeof(id_s), selstr,
-					    bar->reg, attrs[a].tag);
-					mark_both(b, id_s, id_r,
-					    UNAVAILABLE_SKIPPED, why);
+					struct bar_ids bi;
+
+					ids(&bi, selstr, bar->reg, attrs[a].tag);
+					mark_all(b, &bi, UNAVAILABLE_SKIPPED,
+					    why);
 				}
 				continue;
 			}
 			for (size_t a = 0; a < nitems(attrs); a++) {
+				struct bar_ids bi;
+
 				if (readable) {
 					one_attr(b, fd, o, di, bar, a);
 					continue;
 				}
-				ids(id_s, id_r, sizeof(id_s), selstr,
-				    bar->reg, attrs[a].tag);
-				mark_both(b, id_s, id_r,
-				    UNAVAILABLE_NOT_READABLE, why);
+				ids(&bi, selstr, bar->reg, attrs[a].tag);
+				mark_all(b, &bi, UNAVAILABLE_NOT_READABLE, why);
 			}
 		}
 	}
