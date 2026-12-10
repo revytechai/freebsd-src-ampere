@@ -16,6 +16,7 @@
 #include <sys/physmem.h>
 
 #include <vm/vm.h>
+#include <vm/pmap.h>
 
 #include <dev/pci/pcie_device_mappings.h>
 
@@ -26,6 +27,18 @@ pcie_machdep_attrs(struct pcie_attrs *a)
 {
 
 	pcie_machdep_attrs_arm64(a);
+}
+
+/*
+ * The permission and the attribute of a kernel mapping of a window, changed
+ * together under the pmap's lock.
+ */
+int
+pcie_machdep_change_prot_attr(void *va, vm_size_t size, vm_prot_t prot,
+    int attr)
+{
+
+	return (pmap_change_prot_attr(va, size, prot, attr));
 }
 
 /*

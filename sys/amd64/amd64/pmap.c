@@ -2765,6 +2765,21 @@ pmap_is_valid_memattr(pmap_t pmap __unused, vm_memattr_t mode)
 }
 
 /*
+ * The caching mode of the entry of a mapping of "m" with "prot": the page's
+ * own, except that a mapping that cannot write a page of a window has the
+ * read attribute of the rule, which on this architecture is the page's own
+ * (pcie_device_mappings(4), section 9).
+ */
+static int
+pmap_window_pat_mode(vm_page_t m, vm_prot_t prot)
+{
+
+	if ((prot & VM_PROT_WRITE) != 0 || (m->flags & PG_FICTITIOUS) == 0)
+		return (m->md.pat_mode);
+	return (pcie_mapping_memattr(m->md.pat_mode, PCIE_ACCESS_READ_ONLY));
+}
+
+/*
  * Determine the appropriate bits to set in a PTE or PDE for a specified
  * caching mode.
  */
@@ -7156,7 +7171,8 @@ pmap_enter(pmap_t pmap, vm_offset_t va, vm_page_t m, vm_prot_t prot,
 		newpte |= PG_U;
 	if (pmap == kernel_pmap)
 		newpte |= PG_G;
-	newpte |= pmap_cache_bits(pmap, m->md.pat_mode, psind > 0);
+	newpte |= pmap_cache_bits(pmap, pmap_window_pat_mode(m, prot),
+	    psind > 0);
 
 	/*
 	 * Set modified bit gratuitously for writeable mappings if

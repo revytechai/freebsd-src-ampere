@@ -16,6 +16,7 @@
 #include <sys/systm.h>
 
 #include <vm/vm.h>
+#include <vm/pmap.h>
 #include <vm/vm_param.h>
 #include <vm/vm_dumpset.h>
 
@@ -28,6 +29,18 @@ pcie_machdep_attrs(struct pcie_attrs *a)
 {
 
 	pcie_machdep_attrs_amd64(a);
+}
+
+/*
+ * The attribute is the same for either permission here, so only the
+ * permission changes.
+ */
+int
+pcie_machdep_change_prot_attr(void *va, vm_size_t size, vm_prot_t prot,
+    int attr __unused)
+{
+
+	return (pmap_change_prot(va, size, prot));
 }
 
 /*

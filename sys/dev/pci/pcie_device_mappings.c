@@ -21,6 +21,7 @@
 #include <sys/mutex.h>
 
 #include <vm/vm.h>
+#include <vm/pmap.h>
 #include <vm/vm_param.h>
 
 #include <dev/pci/pcie_change_attr.h>
@@ -107,6 +108,15 @@ pcie_machdep_attrs(struct pcie_attrs *a)
 	a->uncacheable = a->write_combining = a->write_back = PCIE_ATTR_NONE;
 	a->device = a->device_bulk = a->device_np = PCIE_ATTR_NONE;
 	a->window_read = PCIE_ATTR_NONE;
+}
+
+/* An architecture that has no provider changes no mapping. */
+__weak_symbol int
+pcie_machdep_change_prot_attr(void *va __unused, vm_size_t size __unused,
+    vm_prot_t prot __unused, int attr __unused)
+{
+
+	return (EOPNOTSUPP);
 }
 
 __weak_symbol u_int
@@ -213,6 +223,45 @@ pcie_page_memattr(vm_paddr_t pa, vm_memattr_t attr)
 	return (pcie_memattr_of(pa, PAGE_SIZE, attr, true));
 }
 
+vm_memattr_t
+pcie_page_memattr_view(vm_paddr_t pa, vm_memattr_t attr, bool read_view_ok)
+{
+
+	/* Off, the rule is the identity, and so is what is asked of it. */
+	if (pcie_device_mappings_state)
+		attr = pcie_asked_for_view(&pcie_attrs, attr, read_view_ok);
+	return (pcie_memattr_of(pa, PAGE_SIZE, attr, true));
+}
+
+vm_memattr_t
+pcie_mapping_memattr(vm_memattr_t attr, enum pcie_mapping_access access)
+{
+
+	if (!pcie_device_mappings_state)
+		return (attr);
+	return (pcie_pte_memattr(&pcie_attrs, attr, access));
+}
+
+/* Is the page at "pa" a window: not RAM, and not kept by a driver? */
+static bool
+pcie_is_window_page(vm_paddr_t pa)
+{
+	struct pcie_range range = { .pa = pa, .size = PAGE_SIZE };
+
+	return (!pcie_range_left_alone(&range));
+}
+
+bool
+pcie_entry_allowed(vm_memattr_t attr, vm_paddr_t pa, bool writable)
+{
+
+	/* The page is looked at only for the attribute that can matter. */
+	if (!pcie_device_mappings_state || attr != pcie_attrs.window_read)
+		return (true);
+	return (pcie_entry_is_allowed(&pcie_attrs, true, attr, writable,
+	    pcie_is_window_page(pa)));
+}
+
 /* The attribute the rule gives one page of the kernel's. */
 static int
 pcie_page_attr(uint64_t pa, int attr)
@@ -235,6 +284,46 @@ pcie_change_attr(uint64_t (*kextract)(uint64_t va),
 	    false))
 		return (change(va, size, attr));
 	return (pcie_change_runs(&ops, va, size, attr));
+}
+
+static uint64_t
+pcie_protect_kextract(uint64_t va)
+{
+
+	return (pmap_kextract(va));
+}
+
+static bool
+pcie_protect_is_window(uint64_t pa)
+{
+
+	return (pcie_is_window_page(pa));
+}
+
+static int
+pcie_protect_change(uint64_t va, uint64_t size,
+    enum pcie_mapping_access access, int attr)
+{
+	vm_prot_t prot = VM_PROT_READ;
+
+	if (access == PCIE_ACCESS_READ_WRITE)
+		prot |= VM_PROT_WRITE;
+	return (pcie_machdep_change_prot_attr((void *)(uintptr_t)va, size,
+	    prot, attr));
+}
+
+int
+pcie_window_protect(void *va, vm_size_t size, vm_prot_t prot)
+{
+	static const struct pcie_protect_ops ops = {
+		.kextract = pcie_protect_kextract,
+		.is_window = pcie_protect_is_window,
+		.change = pcie_protect_change,
+	};
+
+	return (pcie_protect_runs(&pcie_attrs, pcie_device_mappings_state,
+	    &ops, (uintptr_t)va, size,
+	    pcie_access_of((prot & VM_PROT_WRITE) != 0)));
 }
 
 /*

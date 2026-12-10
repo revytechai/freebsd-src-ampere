@@ -145,28 +145,53 @@ pcie_pte_memattr(const struct pcie_attrs *a, int attr,
 }
 
 /*
- * Do the pages of a window of "len" bytes at "base" belong to it alone?  A
- * window that wraps the address space has no pages that are its own.
+ * Is [base, base + len) a range at all: not empty, and not past the end of
+ * the address space?  A range that ends at its last byte is one.
  */
+static __inline bool
+pcie_window_range_valid(uint64_t base, uint64_t len)
+{
+
+	return (len != 0 && len - 1 <= ~(uint64_t)0 - base);
+}
+
+/* Do the pages of a window of "len" bytes at "base" belong to it alone? */
 static __inline bool
 pcie_window_fits_pages(uint64_t base, uint64_t len)
 {
 
-	return (len != 0 && (base & PAGE_MASK) == 0 &&
-	    (len & PAGE_MASK) == 0 && base + len > base);
+	return (pcie_window_range_valid(base, len) &&
+	    (base & PAGE_MASK) == 0 && (len & PAGE_MASK) == 0);
+}
+
+/*
+ * What a mapping of a window asks the rule for, when the read view of its
+ * pages is not allowed (see below): a request for write-combining is taken
+ * as a request for a register window, which is Device whatever the access,
+ * so the pages of a mapping that cannot write have no read view either.  Any
+ * other request is as it was.
+ */
+static __inline int
+pcie_asked_for_view(const struct pcie_attrs *a, int asked, bool read_view_ok)
+{
+
+	return (!read_view_ok && asked == a->write_combining ?
+	    a->uncacheable : asked);
 }
 
 /*
  * May a window have the read view of its pages?  If it fills them, yes.  If
  * it shares a page with a neighbour that it does not know, only if it is
  * prefetchable, which is the window's own promise that a read of what is in
- * it has no side effect: a read of a neighbour's register could.
+ * it has no side effect: a read of a neighbour's register could.  A range
+ * that is none has none.
  */
 static __inline bool
 pcie_window_read_view_allowed(uint64_t base, uint64_t len, bool prefetchable)
 {
 
-	return (prefetchable || pcie_window_fits_pages(base, len));
+	return (pcie_window_range_valid(base, len) &&
+	    (prefetchable || pcie_window_fits_pages(base, len)));
 }
 
 #endif	/* _DEV_PCI_PCIE_ATTR_RULE_H_ */
