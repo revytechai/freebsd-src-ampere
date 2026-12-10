@@ -9701,7 +9701,14 @@ static uint64_t
 pmap_change_attr_kextract(uint64_t va)
 {
 
-	return (pmap_kextract((vm_offset_t)va));
+	/* pmap_extract() takes the lock that the change takes after this. */
+	PMAP_LOCK_ASSERT(kernel_pmap, MA_NOTOWNED);
+	/*
+	 * pmap_kextract() reads the page tables of an address that is mapped;
+	 * this walks them as pmap_extract() does, and answers 0 for an address
+	 * that is not, as stock pmap_change_attr() refuses such a range.
+	 */
+	return (pmap_extract(kernel_pmap, (vm_offset_t)va));
 }
 
 int

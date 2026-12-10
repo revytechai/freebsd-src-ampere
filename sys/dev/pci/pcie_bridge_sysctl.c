@@ -20,27 +20,32 @@
 
 #include <vm/vm.h>
 
+#include <dev/pci/pcie_bridge_windows.h>
 #include <dev/pci/pcie_device_mappings.h>
 
 void
 pcie_bridge_sysctls(struct _device *dev, const struct pcie_bridge_id *id,
-    const struct pcie_bridge_resolved *r, enum pcie_ecam_mode ecam_read)
+    const struct pcie_bridge_resolved *r, enum pcie_ecam_mode ecam_read,
+    const struct pcie_bridge_windows *w)
 {
 	enum pcie_windows windows;
 
 	/*
-	 * The windows are mapped by one rule for the whole machine, which a
-	 * claim or the knob turns on: the bridge shows what is in effect, and
-	 * the line below what its claimants declare.
+	 * The windows are mapped by one rule for the machine, which a claim or
+	 * the knob turns on, except those of a bridge that keeps them as asked:
+	 * the bridge shows what is in effect, and the line below what its
+	 * claimants declare.
 	 */
-	windows = pcie_device_mappings_active() != 0 ?
+	windows = pcie_device_mappings_active() != 0 && !w->kept ?
 	    PCIE_WINDOWS_DEVICE : PCIE_WINDOWS_AS_ASKED;
 	/* Each bridge shows its own values, in words. */
 	SYSCTL_ADD_CONST_STRING(device_get_sysctl_ctx(dev),
 	    SYSCTL_CHILDREN(device_get_sysctl_tree(dev)), OID_AUTO, "windows",
 	    CTLFLAG_RD, pcie_windows_word(windows),
-	    "How memory windows are mapped on this machine (one rule for all "
-	    "host bridges); the words are in windows_values");
+	    "How the memory windows of this host bridge are mapped: as asked "
+	    "where the mappings are off or the bridge keeps its windows, and as "
+	    "Device mappings by the rule of the machine otherwise; the words "
+	    "are in windows_values");
 	SYSCTL_ADD_CONST_STRING(device_get_sysctl_ctx(dev),
 	    SYSCTL_CHILDREN(device_get_sysctl_tree(dev)), OID_AUTO,
 	    "windows_values", CTLFLAG_RD, PCIE_WINDOWS_VALUES,

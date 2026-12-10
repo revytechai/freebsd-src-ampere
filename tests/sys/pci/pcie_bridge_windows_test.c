@@ -253,6 +253,29 @@ ATF_TC_BODY(windows_sharing_a_page_are_both_kept, tc)
 	ATF_CHECK_EQ(pcie_kept_count(&kept), 0);
 }
 
+/*
+ * A bridge keeps its windows as the last step of its attach: the windows are
+ * read first, and until the keep nothing is in the table, so an attach that
+ * fails before it leaves nothing behind.
+ */
+ATF_TC_WITHOUT_HEAD(nothing_is_kept_until_the_keep);
+ATF_TC_BODY(nothing_is_kept_until_the_keep, tc)
+{
+	struct pcie_bridge_windows w = { .n = 0 };
+
+	reset();
+	ATF_REQUIRE(ADD(&w, WIN_A_MIN, WIN_A_MAX));
+	ATF_REQUIRE(ADD(&w, WIN_C_MIN, WIN_C_MAX));
+	ATF_CHECK(!w.kept);
+	ATF_CHECK_EQ(pcie_kept_count(&kept), 0);
+	ATF_CHECK_EQ(keeps, 0);
+	/* A bridge that goes before the keep gives back nothing, and no more. */
+	pcie_bridge_windows_release(&w, fake_release);
+	ATF_CHECK_EQ(pcie_kept_count(&kept), 0);
+	ATF_CHECK_EQ(pcie_bridge_windows_keep(&w, fake_keep, fake_release), 0);
+	ATF_CHECK_EQ(pcie_kept_count(&kept), 2);
+}
+
 /* A bridge with no memory window keeps nothing and says nothing. */
 ATF_TC_WITHOUT_HEAD(a_bridge_with_no_window_keeps_nothing);
 ATF_TC_BODY(a_bridge_with_no_window_keeps_nothing, tc)
@@ -280,6 +303,7 @@ ATF_TP_ADD_TCS(tp)
 	ATF_TP_ADD_TC(tp, a_refused_window_gives_back_the_others);
 	ATF_TP_ADD_TC(tp, giving_back_one_bridge_leaves_the_others);
 	ATF_TP_ADD_TC(tp, windows_sharing_a_page_are_both_kept);
+	ATF_TP_ADD_TC(tp, nothing_is_kept_until_the_keep);
 	ATF_TP_ADD_TC(tp, a_bridge_with_no_window_keeps_nothing);
 	return (atf_no_error());
 }

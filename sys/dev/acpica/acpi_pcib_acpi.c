@@ -305,8 +305,8 @@ acpi_pcib_acpi_bridge_props(device_t dev, struct acpi_hpcib_softc *sc)
 		mode = region.ecam_read;
 	}
 	r = pcie_bridge_resolve(&id);
-	pcie_bridge_sysctls(dev, &id, &r, mode);
 	pcie_bridge_windows_attach(dev, sc->ap_handle, &r, &sc->ap_windows);
+	pcie_bridge_sysctls(dev, &id, &r, mode, &sc->ap_windows);
 }
 
 static int
@@ -482,7 +482,6 @@ acpi_pcib_acpi_attach(device_t dev)
 	    bus0_seen = 1;
 
     acpi_pcib_fetch_prt(dev, &sc->ap_prt);
-    acpi_pcib_acpi_bridge_props(dev, sc);
 
     error = bus_dma_tag_create(bus_get_dma_tag(dev), 1,
 	0, BUS_SPACE_MAXADDR, BUS_SPACE_MAXADDR,
@@ -503,6 +502,8 @@ acpi_pcib_acpi_attach(device_t dev)
 	error = ENXIO;
 	goto errout;
     }
+    /* The last step that can fail is done: keep the windows, before the children map theirs. */
+    acpi_pcib_acpi_bridge_props(dev, sc);
     bus_attach_children(dev);
     return (0);
 

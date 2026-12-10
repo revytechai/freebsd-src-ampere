@@ -53,6 +53,8 @@ static const bool page_is_ram[PAGES] = { true, true, false, false, false,
 /* The page that is not mapped at all, when a test unmaps one. */
 static u_int unmapped_page;
 static bool some_unmapped;
+/* How many times the rule was asked about a page. */
+static u_int rule_asked;
 
 /* What the pmap was asked to change, in order. */
 #define	CALLS_MAX	16
@@ -78,10 +80,19 @@ fake_kextract(uint64_t va)
 	    WINDOW_PA + page * PAGE_SIZE);
 }
 
+/* An architecture's answer for an address that is mapped nowhere. */
+static uint64_t
+fake_unmapped(uint64_t va __unused)
+{
+
+	return (0);
+}
+
 static int
 fake_rule(uint64_t pa, int attr)
 {
 
+	rule_asked++;
 	return (pcie_memattr_policy(&attrs, attr, pa >= RAM_BASE &&
 	    pa < WINDOW_PA, false));
 }
@@ -108,6 +119,7 @@ reset(void)
 	ncalls = 0;
 	failing_call = 0;
 	some_unmapped = false;
+	rule_asked = 0;
 }
 
 static int
@@ -226,6 +238,25 @@ ATF_TC_BODY(unmapped_page_is_given_the_attribute_asked, tc)
 	CHECK_CALL(3, 4, 1, DEV);
 }
 
+/*
+ * A range that is not mapped anywhere (the architecture answers 0 for each
+ * page) never asks the rule, and is given to the change once with the
+ * attribute that was asked, which refuses it as it always did.
+ */
+ATF_TC_WITHOUT_HEAD(a_range_that_is_not_mapped_never_asks_the_rule);
+ATF_TC_BODY(a_range_that_is_not_mapped_never_asks_the_rule, tc)
+{
+	struct pcie_change_ops unmapped = { .kextract = fake_unmapped,
+	    .page_attr = fake_rule, .change = fake_change };
+
+	reset();
+	ATF_CHECK_EQ(pcie_change_runs(&unmapped, KVA_BASE, PAGES * PAGE_SIZE,
+	    UC), 0);
+	ATF_CHECK_EQ(rule_asked, 0);
+	ATF_REQUIRE_EQ(ncalls, 1);
+	CHECK_CALL(0, 0, PAGES, UC);
+}
+
 /* An empty range, and one that wraps, are given to the change as they are. */
 ATF_TC_WITHOUT_HEAD(empty_and_wrapping_ranges_are_given_as_they_are);
 ATF_TC_BODY(empty_and_wrapping_ranges_are_given_as_they_are, tc)
@@ -252,6 +283,7 @@ ATF_TP_ADD_TCS(tp)
 	ATF_TP_ADD_TC(tp, unaligned_range_is_changed_as_whole_pages);
 	ATF_TP_ADD_TC(tp, a_failing_change_ends_the_walk);
 	ATF_TP_ADD_TC(tp, unmapped_page_is_given_the_attribute_asked);
+	ATF_TP_ADD_TC(tp, a_range_that_is_not_mapped_never_asks_the_rule);
 	ATF_TP_ADD_TC(tp, empty_and_wrapping_ranges_are_given_as_they_are);
 	return (atf_no_error());
 }
