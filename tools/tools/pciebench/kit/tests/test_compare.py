@@ -121,6 +121,25 @@ class CompareTest(unittest.TestCase):
                  if "kmod.0:12:3:0.reg16.wc_map_ps" in l][0]
         self.assertIn("worse", pline)
 
+    def test_the_passes_of_the_module_are_measures_of_their_own(self):
+        keys = ("wc_stream_first_kibps", "wc_stream_second_kibps",
+                "uc_stream_first_kibps", "uc_stream_second_kibps")
+
+        def doc(first, second):
+            runs = [dict({k: str(first if "first" in k else second)
+                          for k in keys}, status="ok", wc_granted="unknown")
+                    for _ in range(3)]
+            return fx.kmod_doc({("0:12:3:0", 16, "aligned"): runs})
+        a, b = self.dirs(("A", [], doc(1000, 3000)), ("B", [], doc(500, 3000)))
+        rc, text = run([a, b])
+        for k in keys:
+            self.assertIn("kmod.0:12:3:0.reg16." + k, text)
+        line = [l for l in text.splitlines()
+                if "kmod.0:12:3:0.reg16.wc_stream_first_kibps" in l][0]
+        self.assertIn("-50.0%", line)
+        # the granted attribute is a word, not a measure
+        self.assertNotIn("wc_granted", text)
+
     def test_json_output_has_the_deltas(self):
         a, b = self.dirs(
             ("A", [fx.measure("m", 100, 1)], None),

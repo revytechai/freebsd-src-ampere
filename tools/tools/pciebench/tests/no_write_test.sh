@@ -32,7 +32,7 @@ kmod_check() {
 	    grep -v -E 'memcpy\(ram, m->base|memcpy\(ram2, ram|memcpy\(&v(8|32), &raw' | \
 	    grep -v -E ':[0-9]+:[[:space:]]*(/\*|\*)'
 	grep -n -E '(\.|->)base' "$1"/kmod/*.c | \
-	    grep -v -E 'pmap_mapdev_attr|[ (!]=[=]? NULL|pmap_unmapdev\([a-z]+\.base|(wc|uc)\.base != NULL|memcpy\(ram, m->base|\(const volatile uint64_t \*\)|\(uintptr_t\)m->base|void[ \t]+\*base;' | \
+	    grep -v -E 'pmap_mapdev_attr|[ (!]=[=]? NULL|pmap_unmapdev\([a-z]+\.base|(wc|uc)\.base != NULL|memcpy\(ram, m->base|pb_granted\((wc|uc)\.base, pb\.(wc|uc)_granted|\(const volatile uint64_t \*\)|\(uintptr_t\)m->base|void[ \t]+\*base;' | \
 	    grep -v -E ':[0-9]+:[[:space:]]*(/\*|\*)'
 }
 

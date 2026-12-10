@@ -17,10 +17,13 @@
 #include <sys/systm.h>
 #include <sys/malloc.h>
 
+#include <vm/vm.h>
+
+#include "keepplan.h"
 #include "units.h"
 
 /* The version of the module, as the string and the parts. */
-#define	PB_VERSION_MAJOR	1
+#define	PB_VERSION_MAJOR	2
 #define	PB_VERSION_MINOR	0
 #define	PB_VERSION_PATCH	0
 #define	PB_VERSION		__XSTRING(PB_VERSION_MAJOR) "."		\
@@ -42,13 +45,19 @@
 #define	PB_SYSCTL_NAME_MAX	96
 /* The text of a selector and of the status. */
 #define	PB_SEL_MAX		32
-#define	PB_STATUS_MAX		128
+#define	PB_STATUS_MAX		192
 /* The unaligned loop reads at this offset from an aligned address. */
 #define	PB_UNALIGNED_OFFSET	1
 /* The sysctls of pcie_device_mappings: the count of emulated accesses, and
  * whether the mappings are on. */
 #define	PB_FIXUPS_SYSCTL	"machdep.pcie_device_mappings.align_fixups"
 #define	PB_ACTIVE_SYSCTL	"machdep.pcie_device_mappings.active"
+
+/* The words of the attribute a mapping got, when the kernel cannot say. */
+#define	PB_GRANTED_UNKNOWN	"unknown"
+#define	PB_GRANTED_MAX		24
+/* The attributes a run maps the BAR with, each in a window of its own. */
+#define	PB_ATTRS		2
 
 /* What pcie_device_mappings is doing, as the module saw it at a run. */
 enum pb_rule {
@@ -64,20 +73,33 @@ struct pb_state {
 	u_int		span;
 	u_int		unaligned_loads;
 	u_int		map_loops;
+	enum pb_keep	keep;
 	/* The results; a rate is in KiB per second, a time in picoseconds. */
 	char		status[PB_STATUS_MAX];
 	uint64_t	bar_length;
 	u_int		rule;
-	uint64_t	wc_stream_kibps, uc_stream_kibps;
+	uint64_t	wc_stream_first_kibps, wc_stream_second_kibps;
+	uint64_t	uc_stream_first_kibps, uc_stream_second_kibps;
+	char		wc_granted[PB_GRANTED_MAX];
+	char		uc_granted[PB_GRANTED_MAX];
 	uint64_t	wc_memcpy_kibps, uc_memcpy_kibps;
 	uint64_t	wc_unaligned_ps, wc_unaligned_fixups;
 	uint64_t	wc_map_ps, uc_map_ps;
 	uint64_t	ram_memcpy_kibps;
 	u_int		runs_done;
+	/* 1: the window of the mapping was read by no earlier run on its BAR. */
+	u_int		wc_windows_fresh, uc_windows_fresh;
 };
 
 extern struct pb_state pb;
 MALLOC_DECLARE(M_PCIEBENCH);
+
+/* What the kernel says about the mappings of a window; pciebench_keep.c. */
+bool	pb_have_keep(void);
+void	pb_granted(const void *base, char *word, size_t len);
+int	pb_keep_bar(vm_paddr_t pa, vm_size_t barlen);
+int	pb_release_bar(vm_paddr_t pa, vm_size_t barlen);
+const char	*pb_errno_word(int error);
 
 /* One run, with the lock of the module held; 0 or an errno, status says why. */
 int	pb_run(void);

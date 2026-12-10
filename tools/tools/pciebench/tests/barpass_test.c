@@ -101,10 +101,30 @@ test_windows_run_out(void)
 	CHECK(first != NULL && second != NULL);
 	if (first != NULL && second != NULL) {
 		CHECK(first->nvalues == 0);
-		CHECK(first->unavailable == UNAVAILABLE_TOO_SMALL);
+		CHECK(first->unavailable == UNAVAILABLE_NOT_COLD);
 		CHECK(strstr(first->reason, "not cold") != NULL);
+		CHECK(strstr(first->reason, "--runs") != NULL);
 		CHECK(second->nvalues == 1);
 	}
+	bench_free(&b);
+
+	/* A cold run then a reused one: the cold value stays, one run is out. */
+	bench_init(&b, 2);
+	bar_measure_window(&b, "0:13:1:0", 20, "uc", buf, sizeof(buf),
+	    TEST_LOADS, true);
+	bar_measure_window(&b, "0:13:1:0", 20, "uc", buf, sizeof(buf),
+	    TEST_LOADS, false);
+	first = find(&b, "bar.pci0:13:1:0.reg20.uc.stream_bw_first");
+	second = find(&b, "bar.pci0:13:1:0.reg20.uc.stream_bw_second");
+	CHECK(first != NULL && second != NULL);
+	if (first != NULL && second != NULL) {
+		CHECK(first->nvalues == 1 && first->nfailed == 1);
+		CHECK(second->nvalues == ATTRS && second->nfailed == 0);
+	}
+	/* Three windows, two attributes: the second run starts fresh and its
+	 * second attribute is the first that is not. */
+	CHECK(bar_window_fresh(1, 0, ATTRS, 3));
+	CHECK(!bar_window_fresh(1, 1, ATTRS, 3));
 	bench_free(&b);
 }
 
@@ -114,7 +134,11 @@ test_pass_words(void)
 
 	CHECK_STR(stream_pass_word(STREAM_PASS_FIRST), "first");
 	CHECK_STR(stream_pass_word(STREAM_PASS_SECOND), "second");
+	/* A value that is no pass is not called "second". */
+	CHECK_STR(stream_pass_word((enum stream_pass)99), "invalid");
+	CHECK_STR(stream_pass_word(STREAM_PASS_COUNT), "invalid");
 	CHECK(STREAM_PASSES == 2);
+	CHECK((int)STREAM_PASS_COUNT == STREAM_PASSES);
 	CHECK((int)STREAM_PASS_FIRST == 0);
 	CHECK((int)STREAM_PASS_SECOND == 1);
 }

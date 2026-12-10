@@ -50,6 +50,7 @@ enum unavailable_code {
 	UNAVAILABLE_TOO_SMALL,		/* the BAR is smaller than the span */
 	UNAVAILABLE_SKIPPED,		/* switched off by an option */
 	UNAVAILABLE_ERROR,		/* a call failed */
+	UNAVAILABLE_NOT_COLD,		/* the window was read before */
 	UNAVAILABLE_COUNT,		/* the number of codes: keep last */
 };
 

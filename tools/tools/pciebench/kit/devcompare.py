@@ -86,9 +86,12 @@ def entry(median, spread, unit, direction, role):
 
 # The keys of a kernel-module result that are measures; the others describe
 # the run (the BAR, the span, the counts of runs, the versions).
-KMOD_MEASURE_KEYS = ("wc_stream_kibps", "uc_stream_kibps", "wc_memcpy_kibps",
-                     "uc_memcpy_kibps", "ram_memcpy_kibps", "wc_unaligned_ps",
-                     "wc_unaligned_fixups", "wc_map_ps", "uc_map_ps")
+KMOD_MEASURE_KEYS = ("wc_stream_kibps", "uc_stream_kibps",
+                     "wc_stream_first_kibps", "wc_stream_second_kibps",
+                     "uc_stream_first_kibps", "uc_stream_second_kibps",
+                     "wc_memcpy_kibps", "uc_memcpy_kibps", "ram_memcpy_kibps",
+                     "wc_unaligned_ps", "wc_unaligned_fixups", "wc_map_ps",
+                     "uc_map_ps")
 
 
 def key_direction(key):

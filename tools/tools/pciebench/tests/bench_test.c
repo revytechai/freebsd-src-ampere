@@ -73,7 +73,8 @@ main(void)
 	CHECK(b.m[6].nvalues == 0);
 	CHECK_STR(unavailable_word(UNAVAILABLE_MAP_REFUSED), "map refused");
 	CHECK_STR(unavailable_word(UNAVAILABLE_NONE), "none");
-	CHECK_STR(unavailable_word(UNAVAILABLE_COUNT - 1), "error");
+	CHECK_STR(unavailable_word(UNAVAILABLE_NOT_COLD), "not cold");
+	CHECK_STR(unavailable_word(UNAVAILABLE_COUNT - 1), "not cold");
 
 	/* A sysctl is found again by its name. */
 	a = bench_sysctl(&b, "machdep.x.y", SYSCTL_KIND_U64);

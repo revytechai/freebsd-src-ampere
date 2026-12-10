@@ -144,7 +144,8 @@ and as uncacheable
 .Pq Li uc .
 Each window is read twice, one pass right after the other.
 The first pass is over a window that no earlier pass of the invocation has
-read; the second is over the same window again.
+read, while there is one (see below); the second is over the same window
+again.
 A device may answer a first read of a window more slowly than a second one
 whatever the attribute of the mapping, so one figure for both would measure
 the device and not the attribute.
@@ -156,14 +157,17 @@ attribute (zero for
 .Li wc ,
 one for
 .Li uc ) .
-Every attribute of every run has a window of its own, so that both first passes
-are cold.
+While the BAR has windows left that no earlier attribute or run has read, each
+attribute takes one of its own, and its first pass is cold.
 A BAR with fewer windows than attributes is not read, with the reason
-.Dq too small .
-When the runs have used every window of a BAR the numbering starts over, and the
-first pass of those runs is not cold: it is left out of the measure, with the
-reason
 .Dq too small ,
+whose text gives the counts and says to reduce
+.Fl -bar-span .
+When the runs have used every window of a BAR the numbering starts over, which
+can happen part way through a run: the first pass of an attribute whose window
+was read before is not cold, so it is left out of that measure for that run,
+with the reason
+.Dq not cold ,
 and the second pass and the latency are still measured.
 Fewer runs, or a smaller
 .Fl -bar-span ,
@@ -283,6 +287,37 @@ of the emulation, and
 counts the emulated accesses.
 .It Va debug.pciebench.map_loops
 The map and unmap pairs that time the cost of a mapping; 0 leaves it out.
+.It Va debug.pciebench.keep
+Whether the range of the BAR is kept around the mappings:
+.Dq off
+(the default) or
+.Dq on ;
+.Va keep_values
+lists the words.
+A kept range is what a driver that owns a window asks of the kernel so that its
+mappings get the attributes it asks for.
+With
+.Dq on
+the module keeps the range of the BAR before it maps it and releases it after
+the run, so the write-combining and the uncacheable mapping get the attributes
+that were asked for (the write-through and the uncacheable of a base kernel)
+and not the Device attributes of the series, and the kernel's plumbing is
+measured with those attributes; the two kernels and the two settings can then
+be compared on every measure, and
+.Va wc_granted
+and
+.Va uc_granted
+say what each mapping really got.
+A kernel that has no kept ranges refuses
+.Dq on
+when it is written
+.Pq Er EOPNOTSUPP ,
+with the status
+.Dq refused: this kernel has no kept ranges ;
+set it to
+.Dq off
+to run without.
+A run whose range cannot be released fails, and says so in the status.
 .It Va debug.pciebench.run
 Writing 1 makes one measurement of the BAR above.
 If it fails, the error is only the number; read
@@ -306,8 +341,21 @@ or the reason the run refused;
 is 0 when the kernel has no
 .Va machdep.pcie_device_mappings ,
 1 when the mappings are off and 2 when they are on;
-.Va wc_stream_kibps , uc_stream_kibps
-are aligned eight-byte loads in order;
+.Va wc_stream_first_kibps , wc_stream_second_kibps , uc_stream_first_kibps , uc_stream_second_kibps
+are aligned eight-byte loads in order, the first pass over a window and the
+second pass over it right after;
+each mapping reads a window of its own, taken in turn from the windows of the
+BAR (the span, or less when the BAR cannot hold two), and a run counts in the
+turn only when it has read its windows;
+.Va wc_windows_fresh , uc_windows_fresh
+say, for each mapping, whether its window was read by no earlier run on the BAR:
+0 means it may have been, because the turn wrapped, the span changed (a window
+of another size covers bytes that the others read), or the module tracks no more
+than eight BARs, and then the first pass of that mapping is not cold;
+.Va wc_granted , uc_granted
+are the attributes the two mappings got, as the kernel names them, or
+.Dq unknown
+on a kernel that cannot say;
 .Va wc_memcpy_kibps , uc_memcpy_kibps
 are
 .Xr memcpy 9

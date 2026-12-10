@@ -40,6 +40,10 @@
 #include "selector.h"
 #include "stream.h"
 #include "sysnum.h"
+#include "window.h"
+
+/* The runs made on each BAR, so that the windows are taken in turn per BAR. */
+static struct window_cursor pb_cursors[WINDOW_CURSORS_MAX];
 
 /* One mapping of the BAR: its address and its size. */
 struct pb_map {
@@ -208,19 +212,31 @@ pb_unaligned(const struct pb_map *m, u_int loads)
 	return (s);
 }
 
-/* The stream and memcpy() rates of one mapping. */
-static void
-pb_read_mapping(const struct pb_map *m, void *ram, uint64_t *stream_kibps,
-    uint64_t *memcpy_kibps)
+/* The rate of one aligned pass over a mapping; the sum is not kept. */
+static uint64_t
+pb_pass(const struct pb_map *m)
 {
 	uint64_t t0, t1;
 
-	/* The loads are not dropped by the compiler; the sum is not kept. */
 	t0 = pb_now_ns();
 	(void)stream_sum((const volatile uint64_t *)(uintptr_t)m->base,
 	    m->size / STREAM_LOAD_BYTES);
 	t1 = pb_now_ns();
-	*stream_kibps = pb_kibps(m->size, t1 - t0);
+	return (pb_kibps(m->size, t1 - t0));
+}
+
+/*
+ * The rates of one mapping: the first pass over its window, the second pass
+ * right after it, and memcpy() out of it.
+ */
+static void
+pb_read_mapping(const struct pb_map *m, void *ram, uint64_t *first_kibps,
+    uint64_t *second_kibps, uint64_t *memcpy_kibps)
+{
+	uint64_t t0, t1;
+
+	*first_kibps = pb_pass(m);
+	*second_kibps = pb_pass(m);
 	t0 = pb_now_ns();
 	memcpy(ram, m->base, m->size);
 	t1 = pb_now_ns();
@@ -281,7 +297,11 @@ pb_clear_results(void)
 
 	pb.bar_length = 0;
 	pb.rule = PB_RULE_ABSENT;
-	pb.wc_stream_kibps = pb.uc_stream_kibps = 0;
+	pb.wc_windows_fresh = pb.uc_windows_fresh = 0;
+	pb.wc_stream_first_kibps = pb.wc_stream_second_kibps = 0;
+	pb.uc_stream_first_kibps = pb.uc_stream_second_kibps = 0;
+	strlcpy(pb.wc_granted, PB_GRANTED_UNKNOWN, sizeof(pb.wc_granted));
+	strlcpy(pb.uc_granted, PB_GRANTED_UNKNOWN, sizeof(pb.uc_granted));
 	pb.wc_memcpy_kibps = pb.uc_memcpy_kibps = 0;
 	pb.wc_unaligned_ps = pb.wc_unaligned_fixups = 0;
 	pb.wc_map_ps = pb.uc_map_ps = 0;
@@ -297,58 +317,57 @@ pb_too_much(vm_size_t size)
 	    PB_PAGE_OPS_MAX);
 }
 
-/* One run, with the topology lock and the lock of the module held. */
+/*
+ * The loads of one run: both mappings, each in a window of its own, the
+ * passes, the unaligned loop.  The mappings are unmapped before it returns.
+ */
 static int
-pb_run_locked(void)
+pb_loads(device_t dev, vm_paddr_t pa, vm_size_t barlen, vm_size_t size,
+    void *ram)
 {
-	device_t dev;
-	vm_paddr_t pa;
-	vm_size_t barlen, size;
 	struct pb_map wc, uc;
-	uint64_t t0, t1, fix0;
-	void *ram;
-	int error;
+	uint64_t nwin = barlen / size, prior, t0, t1, fix0;
+	vm_paddr_t wc_pa, uc_pa;
+	bool known;
+	int error = 0;
 
-	pb_clear_results();
-	error = pb_find_bar(&dev, &pa, &barlen);
-	if (error != 0)
-		return (error);
-	size = rounddown2(MIN((vm_size_t)pb.span, barlen), PAGE_SIZE);
-	if (size < PAGE_SIZE) {
-		pb_fail("refused: the BAR is smaller than a page");
-		return (EINVAL);
-	}
-	if (pb_too_much(size)) {
-		snprintf(pb.status, sizeof(pb.status), "refused: span %ju bytes "
-		    "times map_loops %u is more than %u page operations; lower "
-		    "span or map_loops", (uintmax_t)size, pb.map_loops,
-		    PB_PAGE_OPS_MAX);
-		return (EINVAL);
-	}
-	pb.bar_length = barlen;
-	pb.rule = pb_rule_state();
-	ram = malloc(size, M_PCIEBENCH, M_WAITOK | M_ZERO);
-	pb_ram_control(ram, size);
-
+	/*
+	 * This BAR's turn: the windows after the ones its earlier runs read.
+	 * Each mapping says for itself whether its window is one no run has read
+	 * (a turn that is not known is not fresh); the turn is counted only when
+	 * the windows have been read.
+	 */
+	known = window_cursor_peek(pb_cursors, nitems(pb_cursors), pa, size,
+	    &prior);
+	pb.wc_windows_fresh = known &&
+	    bar_window_fresh(prior, 0, PB_ATTRS, nwin) ? 1 : 0;
+	pb.uc_windows_fresh = known &&
+	    bar_window_fresh(prior, 1, PB_ATTRS, nwin) ? 1 : 0;
+	wc_pa = pa + bar_window_index(prior, 0, PB_ATTRS, nwin) * size;
+	uc_pa = pa + bar_window_index(prior, 1, PB_ATTRS, nwin) * size;
 	wc.size = uc.size = size;
-	wc.base = pmap_mapdev_attr(pa, size, VM_MEMATTR_WRITE_COMBINING);
-	uc.base = pmap_mapdev_attr(pa, size, VM_MEMATTR_UNCACHEABLE);
+	wc.base = pmap_mapdev_attr(wc_pa, size, VM_MEMATTR_WRITE_COMBINING);
+	uc.base = pmap_mapdev_attr(uc_pa, size, VM_MEMATTR_UNCACHEABLE);
 	if (wc.base == NULL || uc.base == NULL) {
 		if (wc.base != NULL)
 			pmap_unmapdev(wc.base, size);
 		if (uc.base != NULL)
 			pmap_unmapdev(uc.base, size);
-		free(ram, M_PCIEBENCH);
 		pb_fail("error: the BAR could not be mapped");
 		return (ENOMEM);
 	}
+	pb_granted(wc.base, pb.wc_granted, sizeof(pb.wc_granted));
+	pb_granted(uc.base, pb.uc_granted, sizeof(pb.uc_granted));
 	/* Decoding and D0 are said again, with the mappings made, before loads. */
 	if (!pb_device_ok(dev)) {
 		error = EBUSY;
 		goto out;
 	}
-	pb_read_mapping(&wc, ram, &pb.wc_stream_kibps, &pb.wc_memcpy_kibps);
-	pb_read_mapping(&uc, ram, &pb.uc_stream_kibps, &pb.uc_memcpy_kibps);
+	pb_read_mapping(&wc, ram, &pb.wc_stream_first_kibps,
+	    &pb.wc_stream_second_kibps, &pb.wc_memcpy_kibps);
+	pb_read_mapping(&uc, ram, &pb.uc_stream_first_kibps,
+	    &pb.uc_stream_second_kibps, &pb.uc_memcpy_kibps);
+	window_cursor_done(pb_cursors, nitems(pb_cursors), pa, size);
 	if (pb.unaligned_loads != 0) {
 		if (!pb_device_ok(dev)) {
 			error = EBUSY;
@@ -365,6 +384,21 @@ pb_run_locked(void)
 out:
 	pmap_unmapdev(wc.base, size);
 	pmap_unmapdev(uc.base, size);
+	return (error);
+}
+
+/* The loads and the map loops of one run, the range kept if it was asked. */
+static int
+pb_measure(device_t dev, vm_paddr_t pa, vm_size_t barlen, vm_size_t size)
+{
+	void *ram;
+	int error;
+
+	pb.bar_length = barlen;
+	pb.rule = pb_rule_state();
+	ram = malloc(size, M_PCIEBENCH, M_WAITOK | M_ZERO);
+	pb_ram_control(ram, size);
+	error = pb_loads(dev, pa, barlen, size, ram);
 	free(ram, M_PCIEBENCH);
 	if (error != 0)
 		return (error);
@@ -384,6 +418,48 @@ out:
 	pb.runs_done++;
 	strlcpy(pb.status, "ok", sizeof(pb.status));
 	return (0);
+}
+
+/* One run, with the topology lock and the lock of the module held. */
+static int
+pb_run_locked(void)
+{
+	struct pb_keep_plan plan;
+	device_t dev;
+	vm_paddr_t pa;
+	vm_size_t barlen, size;
+	int error, released;
+
+	pb_clear_results();
+	error = pb_find_bar(&dev, &pa, &barlen);
+	if (error != 0)
+		return (error);
+	/* Each attribute reads a window of its own: the BAR must hold two. */
+	size = bar_window_size(pb.span, barlen, PB_ATTRS, PAGE_SIZE);
+	if (size < PAGE_SIZE) {
+		pb_fail("refused: the BAR is smaller than a page for each "
+		    "mapping");
+		return (EINVAL);
+	}
+	if (pb_too_much(size)) {
+		snprintf(pb.status, sizeof(pb.status), "refused: span %ju bytes "
+		    "times map_loops %u is more than %u page operations; lower "
+		    "span or map_loops", (uintmax_t)size, pb.map_loops,
+		    PB_PAGE_OPS_MAX);
+		return (EINVAL);
+	}
+	plan = pb_keep_plan(pb_have_keep(), pb.keep);
+	if (plan.refusal != NULL) {
+		pb_fail(plan.refusal);
+		return (EOPNOTSUPP);
+	}
+	if (plan.do_keep && (error = pb_keep_bar(pa, barlen)) != 0)
+		return (error);
+	error = pb_measure(dev, pa, barlen, size);
+	if (plan.do_keep && (released = pb_release_bar(pa, barlen)) != 0 &&
+	    error == 0)
+		error = released;
+	return (error);
 }
 
 int

@@ -30,6 +30,7 @@ struct pb_state pb = {
 	.bar = PCIR_BAR(0),
 	.span = PB_SPAN_DEFAULT,
 	.map_loops = PB_MAP_LOOPS_DEFAULT,
+	.keep = PB_KEEP_OFF,
 	.status = "idle",
 	.rule = PB_RULE_ABSENT,
 };
@@ -87,6 +88,32 @@ pb_sysctl_bar(SYSCTL_HANDLER_ARGS)
 	return (error);
 }
 
+/* The input that keeps the range of the BAR: a word, see keep_values. */
+static int
+pb_sysctl_keep(SYSCTL_HANDLER_ARGS)
+{
+	char v[PB_KEEP_WORD_MAX];
+	enum pb_keep k;
+	int error;
+
+	sx_xlock(&pb_lock);
+	strlcpy(v, pb_keep_word(pb.keep), sizeof(v));
+	error = sysctl_handle_string(oidp, v, sizeof(v), req);
+	if (error == 0 && req->newptr != NULL) {
+		if (!pb_keep_parse(v, &k))
+			error = EINVAL;
+		else if (k == PB_KEEP_ON && !pb_have_keep()) {
+			/* Said now, not at the next run. */
+			strlcpy(pb.status, PB_KEEP_ABSENT_STATUS,
+			    sizeof(pb.status));
+			error = EOPNOTSUPP;
+		} else
+			pb.keep = k;
+	}
+	sx_xunlock(&pb_lock);
+	return (error);
+}
+
 /* An input that is a count, bounded. */
 static int
 pb_sysctl_bounded(SYSCTL_HANDLER_ARGS)
@@ -113,10 +140,16 @@ static const struct {
 } pb_u64_results[] = {
 	{ "bar_length", &pb.bar_length,
 	    "Length of the BAR of the last run, bytes" },
-	{ "wc_stream_kibps", &pb.wc_stream_kibps,
-	    "Aligned 8-byte loads, write-combining, KiB/s" },
-	{ "uc_stream_kibps", &pb.uc_stream_kibps,
-	    "Aligned 8-byte loads, uncacheable, KiB/s" },
+	{ "wc_stream_first_kibps", &pb.wc_stream_first_kibps,
+	    "Aligned 8-byte loads, write-combining, first pass over a window, "
+	    "KiB/s" },
+	{ "wc_stream_second_kibps", &pb.wc_stream_second_kibps,
+	    "Aligned 8-byte loads, write-combining, second pass, KiB/s" },
+	{ "uc_stream_first_kibps", &pb.uc_stream_first_kibps,
+	    "Aligned 8-byte loads, uncacheable, first pass over a window, "
+	    "KiB/s" },
+	{ "uc_stream_second_kibps", &pb.uc_stream_second_kibps,
+	    "Aligned 8-byte loads, uncacheable, second pass, KiB/s" },
 	{ "wc_memcpy_kibps", &pb.wc_memcpy_kibps,
 	    "memcpy out of the mapping, write-combining, KiB/s" },
 	{ "uc_memcpy_kibps", &pb.uc_memcpy_kibps,
@@ -143,6 +176,20 @@ pb_add_results(struct sysctl_oid_list *l)
 	    "Device mappings of PCIe windows at the last run: 0 absent, 1 off, 2 on");
 	SYSCTL_ADD_UINT(&pb_ctx, l, OID_AUTO, "runs", CTLFLAG_RD,
 	    &pb.runs_done, 0, "Runs that finished");
+	SYSCTL_ADD_UINT(&pb_ctx, l, OID_AUTO, "wc_windows_fresh", CTLFLAG_RD,
+	    &pb.wc_windows_fresh, 0, "1 when the window of the write-combining "
+	    "mapping was read by no earlier run on this BAR, 0 when it may have "
+	    "been (the first pass is then not cold)");
+	SYSCTL_ADD_UINT(&pb_ctx, l, OID_AUTO, "uc_windows_fresh", CTLFLAG_RD,
+	    &pb.uc_windows_fresh, 0, "1 when the window of the uncacheable "
+	    "mapping was read by no earlier run on this BAR, 0 when it may have "
+	    "been (the first pass is then not cold)");
+	SYSCTL_ADD_STRING(&pb_ctx, l, OID_AUTO, "wc_granted", CTLFLAG_RD,
+	    pb.wc_granted, sizeof(pb.wc_granted),
+	    "Attribute the write-combining mapping got, as a word, or unknown");
+	SYSCTL_ADD_STRING(&pb_ctx, l, OID_AUTO, "uc_granted", CTLFLAG_RD,
+	    pb.uc_granted, sizeof(pb.uc_granted),
+	    "Attribute the uncacheable mapping got, as a word, or unknown");
 	for (size_t i = 0; i < nitems(pb_u64_results); i++)
 		SYSCTL_ADD_U64(&pb_ctx, l, OID_AUTO, pb_u64_results[i].name,
 		    CTLFLAG_RD, pb_u64_results[i].value, 0,
@@ -173,6 +220,14 @@ pb_add_inputs(struct sysctl_oid_list *l)
 	    CTLTYPE_UINT | CTLFLAG_RW | CTLFLAG_MPSAFE, &pb.map_loops,
 	    PB_MAP_LOOPS_MAX, pb_sysctl_bounded, "IU",
 	    "Map and unmap pairs that time the cost of the mapping; 0 leaves it out");
+	SYSCTL_ADD_PROC(&pb_ctx, l, OID_AUTO, "keep",
+	    CTLTYPE_STRING | CTLFLAG_RW | CTLFLAG_MPSAFE, NULL, 0,
+	    pb_sysctl_keep, "A",
+	    "Keep the range of the BAR around the mappings, so that they get "
+	    "the attributes asked for: see keep_values; refused on a kernel "
+	    "without kept ranges");
+	SYSCTL_ADD_CONST_STRING(&pb_ctx, l, OID_AUTO, "keep_values", CTLFLAG_RD,
+	    PB_KEEP_VALUES, "The words that keep accepts");
 	SYSCTL_ADD_PROC(&pb_ctx, l, OID_AUTO, "run",
 	    CTLTYPE_INT | CTLFLAG_RW | CTLFLAG_MPSAFE, NULL, 0, pb_sysctl_run,
 	    "I", "Write 1 to measure the BAR named above; status says why not");

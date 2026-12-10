@@ -208,7 +208,14 @@ const char *
 stream_pass_word(enum stream_pass pass)
 {
 
-	return (pass == STREAM_PASS_FIRST ? "first" : "second");
+	switch (pass) {
+	case STREAM_PASS_FIRST:
+		return ("first");
+	case STREAM_PASS_SECOND:
+		return ("second");
+	default:
+		return ("invalid");
+	}
 }
 
 static void
@@ -262,53 +269,43 @@ pow2_floor(uint64_t x)
 	return (1ULL << (63 - __builtin_clzll(x)));
 }
 
-uint64_t
-bar_window_index(uint64_t run, size_t attr, size_t nattrs, uint64_t nwin)
-{
-
-	if (nwin == 0)
-		return (0);
-	return ((run * nattrs + attr) % nwin);
-}
-
-bool
-bar_window_fresh(uint64_t run, size_t attr, size_t nattrs, uint64_t nwin)
-{
-
-	return (run * nattrs + attr < nwin);
-}
-
 void
 bar_measure_window(struct bench *b, const char *selstr, int reg,
     const char *tag, const volatile uint64_t *p, uint64_t span,
     uint64_t rand_loads, bool first_is_cold)
 {
 	struct bar_ids i;
-	uint64_t t0, t1, sink = 0;
+	uint64_t t[STREAM_PASSES + 1], sink = 0, r0, r1;
 
 	ids(&i, selstr, reg, tag);
-	/* The same window twice: the first pass cold, the second right after. */
+	/*
+	 * The same window twice and then the random loads, with nothing
+	 * between them but the clock: the results are recorded after the last
+	 * load, so that no bookkeeping can touch the window in between.
+	 */
+	t[STREAM_PASS_FIRST] = now_ns();
 	for (int pass = 0; pass < STREAM_PASSES; pass++) {
-		t0 = now_ns();
 		sink += stream_sum(p, span / STREAM_LOAD_BYTES);
-		t1 = now_ns();
+		t[pass + 1] = now_ns();
+	}
+	r0 = now_ns();
+	sink += random_read(p, span / STREAM_LOAD_BYTES, rand_loads);
+	r1 = now_ns();
+	for (int pass = 0; pass < STREAM_PASSES; pass++) {
 		if (pass == STREAM_PASS_FIRST && !first_is_cold) {
 			bench_unavailable(b, i.pass[pass],
-			    "BAR streaming read bandwidth", UNAVAILABLE_TOO_SMALL,
+			    "BAR streaming read bandwidth", UNAVAILABLE_NOT_COLD,
 			    "this window was read by an earlier run or "
 			    "attribute, so its first pass is not cold; use "
 			    "fewer --runs or a smaller --bar-span");
 			continue;
 		}
 		bench_add_rate(b, i.pass[pass], "BAR streaming read bandwidth",
-		    "MiB/s", ROLE_PROBE, (double)span / UNIT_BYTES_PER_MIB, t0,
-		    t1);
+		    "MiB/s", ROLE_PROBE, (double)span / UNIT_BYTES_PER_MIB,
+		    t[pass], t[pass + 1]);
 	}
-	t0 = now_ns();
-	sink += random_read(p, span / STREAM_LOAD_BYTES, rand_loads);
-	t1 = now_ns();
 	bench_add(b, i.rand, "BAR random read latency", "ns", ROLE_PROBE,
-	    DIR_LOWER_IS_BETTER, (double)(t1 - t0) / (double)rand_loads);
+	    DIR_LOWER_IS_BETTER, (double)(r1 - r0) / (double)rand_loads);
 	(void)sink;
 }
 
@@ -358,7 +355,7 @@ one_attr(struct bench *b, int fd, const struct options *o,
 	}
 	record_mapping(b, &di->sel, bar->reg, attrs[ai].asked,
 	    attrs[ai].value, pbm.pbm_memattr);
-	/* Each attribute of each run reads a window of its own, cold. */
+	/* Each attribute of each run takes the next window in turn. */
 	p = (const volatile uint64_t *)(uintptr_t)((uintptr_t)pbm.pbm_map_base +
 	    (uintptr_t)pbm.pbm_bar_off + (uintptr_t)(bar_window_index(
 	    (uint64_t)b->run, ai, nitems(attrs), nwin) * span));
