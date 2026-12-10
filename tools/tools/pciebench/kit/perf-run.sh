@@ -11,7 +11,9 @@
 # is) holds bin/pciebench, kmods/<TAG>/pciebench_kmod.ko and results/.  It reads
 # devices and writes only files under results/.  Nothing is waited for: the
 # load and the uptime are recorded in meta.json, and the run goes on.  The
-# number of runs is the default of run_perf.py.
+# number of runs is the default of run_perf.py.  The run passes --writes, so the
+# write tests run: a pattern is written into the last window of every display BAR
+# that is probed and read back (pciebench(8), WRITES); drop it to run without.
 set -u
 label=${1:?usage: perf-run.sh LABEL TAG}
 tag=${2:?usage: perf-run.sh LABEL TAG}
@@ -32,4 +34,4 @@ kmod=$home/kmods/$tag/pciebench_kmod.ko
 export PATH=/usr/bin:/bin:/usr/sbin:/sbin:/usr/local/bin
 exec python3 "$here/run_perf.py" "$home/results/$label" \
     --label "$label" --pciebench "$home/bin/pciebench" --kmod "$kmod" \
-    --devperf "$here/devperf.py" --inventory "$inventory"
+    --devperf "$here/devperf.py" --inventory "$inventory" --writes

@@ -27,14 +27,24 @@ LIST_DOC = {"devices": [
 RESULT_DOC = {"schema": {"name": "pciebench.result"}, "measures": []}
 
 
+KERNEL_MAPS = ("\nDirect map:\n0xffff000000000000-0xffff000080000000 rw-"
+               "sX--- WB 0 0 0 0 0\n\nKernel map:\n0xffff0000c0000000-"
+               "0xffff0000c0100000 rw-sX--- WT 0 0 0 0 256\n")
+ACTIVE_SYSCTL = "machdep.pcie_device_mappings.active"
+KEEP_SYSCTL = "debug.pciebench.keep"
+HOLD_SYSCTL = "debug.pciebench.hold"
+SYSCTL_SET_ARGV = 2  # literal: the words of "sysctl name=value"
+
+
 class Fake:
     """Stands for the commands of the host and records every one of them."""
 
-    def __init__(self, refuse_run_for=None):
+    def __init__(self, refuse_run_for=None, series=True):
         self.calls = []
         self.sysctl = {}
         self.refuse_run_for = refuse_run_for
         self.loaded = False
+        self.series = series
 
     def __call__(self, cmd):
         self.calls.append(list(cmd))
@@ -57,6 +67,10 @@ class Fake:
 
     def do_sysctl(self, args):
         if args and args[0] == "-n":
+            if args[1] == ACTIVE_SYSCTL:
+                return (0, "1\n") if self.series else (1, "unknown oid")
+            if args[1] == "vm.pmap.kernel_maps":
+                return 0, KERNEL_MAPS
             return 0, "1\n"
         if len(args) == 1 and "=" in args[0]:
             key, value = args[0].split("=", 1)
@@ -155,6 +169,96 @@ class RunnerTest(unittest.TestCase):
                     "debug.pciebench.unaligned_loads="):
                 self.assertEqual(c[1].split("=")[1], "0")
 
+    def sysctl_sets(self, fake, key):
+        """The values the runner wrote to a sysctl, in order."""
+        return [c[1].split("=", 1)[1] for c in fake.calls
+                if c[0] == "sysctl" and len(c) == SYSCTL_SET_ARGV and
+                c[1].startswith(key + "=")]
+
+    def test_the_kernel_maps_are_saved_with_the_boot(self):
+        self.run_it(Fake())
+        path = os.path.join(self.out, "kernel_maps.txt")
+        with open(path) as f:
+            self.assertEqual(f.read(), KERNEL_MAPS)
+        run = run_perf.RESULT_FILES
+        self.assertIn("kernel_maps.txt", run)
+
+    def test_a_kernel_without_the_maps_has_no_file_and_the_run_goes_on(self):
+        class NoMaps(Fake):
+            def do_sysctl(self, args):
+                if args[:2] == ["-n", "vm.pmap.kernel_maps"]:
+                    return 1, "unknown oid"
+                return super().do_sysctl(args)
+        rc = self.run_it(NoMaps())
+        self.assertEqual(rc, 0)
+        self.assertFalse(os.path.exists(os.path.join(self.out,
+                                                     "kernel_maps.txt")))
+
+    def test_a_series_kernel_is_probed_without_and_with_the_kept_range(self):
+        fake = Fake()
+        self.run_it(fake)
+        # two runs of the one BAR: off, on, in the aligned phase, then again in
+        # the unaligned phase, which is last
+        self.assertEqual(self.sysctl_sets(fake, KEEP_SYSCTL),
+                         ["off"] * 2 + ["on"] * 2 + ["off"] * 2 + ["on"] * 2)
+        kmod = json.load(open(os.path.join(self.out, "kmod.json")))
+        keeps = sorted({r["keep"] for p in kmod["probes"] for r in p["runs"]})
+        self.assertEqual(keeps, ["off", "on"])
+        # the aligned runs of both settings come before any unaligned run
+        loads = self.sysctl_sets(fake, "debug.pciebench.unaligned_loads")
+        first_unaligned = next(i for i, v in enumerate(loads) if v != "0")
+        self.assertTrue(all(v == "0" for v in loads[:first_unaligned]))
+
+    def test_a_base_kernel_is_probed_once_and_never_asked_to_keep(self):
+        fake = Fake(series=False)
+        self.run_it(fake)
+        self.assertEqual(set(self.sysctl_sets(fake, KEEP_SYSCTL)), {"off"})
+        self.assertEqual(self.sysctl_sets(fake, HOLD_SYSCTL), [])
+        self.assertFalse(os.path.exists(os.path.join(self.out,
+                                                     "pciebench-kept.json")))
+        kmod = json.load(open(os.path.join(self.out, "kmod.json")))
+        self.assertEqual({r["keep"] for p in kmod["probes"]
+                          for r in p["runs"]}, {"off"})
+
+    def test_the_tool_runs_once_more_inside_the_kept_range(self):
+        fake = Fake()
+        self.run_it(fake)
+        self.assertTrue(os.path.exists(os.path.join(self.out,
+                                                    "pciebench-kept.json")))
+        holds = self.sysctl_sets(fake, HOLD_SYSCTL)
+        self.assertEqual(holds, ["on", "off"])
+        names = [(i, c) for i, c in enumerate(fake.calls)]
+        on = next(i for i, c in names if c == ["sysctl", HOLD_SYSCTL + "=on"])
+        off = next(i for i, c in names if c == ["sysctl", HOLD_SYSCTL + "=off"])
+        kept = [i for i, c in names if c[0].endswith("pciebench") and
+                "--no-cfg" in c]
+        self.assertEqual(len(kept), 1)
+        self.assertLess(on, kept[0])
+        self.assertLess(kept[0], off)
+        # the module is still loaded for it, and unloaded after
+        unload = max(i for i, c in names if c[0] == "kldunload")
+        self.assertLess(off, unload)
+
+    def test_nothing_is_written_to_a_bar_without_the_writes_option(self):
+        fake = Fake()
+        self.run_it(fake)
+        self.assertFalse(any("--allow-write" in c for c in fake.calls))
+        self.assertEqual(self.sysctl_sets(fake, "debug.pciebench.allow_write"),
+                         [])
+
+    def test_the_writes_option_allows_the_listed_display_bars_only(self):
+        fake = Fake()
+        self.run_it(fake, ["--writes"])
+        bench = [c for c in fake.calls if c[0].endswith("pciebench") and
+                 "--list" not in c]
+        self.assertEqual(len(bench), 2)
+        for c in bench:
+            allowed = [c[i + 1] for i, a in enumerate(c)
+                       if a == "--allow-write"]
+            self.assertEqual(allowed, ["0:12:3:0:16"])
+        self.assertIn("on", self.sysctl_sets(fake,
+                                             "debug.pciebench.allow_write"))
+
     def test_the_module_is_unloaded_at_the_end(self):
         fake = Fake()
         self.run_it(fake)
@@ -177,6 +281,8 @@ class RunnerTest(unittest.TestCase):
         self.run_it(fake)
         allowed = {"pciebench", "kldload", "kldunload", "sysctl", "uname",
                    "kenv", "kldstat", "dmesg", "uptime", "hostname"}
+        # The runner passes --allow-write only with its own --writes option;
+        # this run has none, so no call may carry it.
         for c in fake.calls:
             self.assertIn(os.path.basename(c[0]), allowed, c)
             if os.path.basename(c[0]) == "sysctl":

@@ -116,6 +116,32 @@ pb_sysctl_keep(SYSCTL_HANDLER_ARGS)
 	return (error);
 }
 
+/*
+ * The input that holds the range of the BAR of the inputs kept, so that a
+ * program that maps it between runs gets the attributes it asks for: a word.
+ * A read says whether that BAR is held now.
+ */
+static int
+pb_sysctl_hold(SYSCTL_HANDLER_ARGS)
+{
+	char v[PB_KEEP_WORD_MAX];
+	enum pb_keep k;
+	int error;
+
+	sx_xlock(&pb_lock);
+	strlcpy(v, pb_keep_word(pb_hold_get() ? PB_KEEP_ON : PB_KEEP_OFF),
+	    sizeof(v));
+	error = sysctl_handle_string(oidp, v, sizeof(v), req);
+	if (error == 0 && req->newptr != NULL) {
+		if (pb_keep_parse(v, &k))
+			error = pb_hold_set(k);
+		else
+			error = EINVAL;
+	}
+	sx_xunlock(&pb_lock);
+	return (error);
+}
+
 /* The input that allows the stores of the write test: a word. */
 static int
 pb_sysctl_allow_write(SYSCTL_HANDLER_ARGS)
@@ -266,6 +292,14 @@ pb_add_inputs(struct sysctl_oid_list *l)
 	    "without kept ranges");
 	SYSCTL_ADD_CONST_STRING(&pb_ctx, l, OID_AUTO, "keep_values", CTLFLAG_RD,
 	    PB_KEEP_VALUES, "The words that keep accepts");
+	SYSCTL_ADD_PROC(&pb_ctx, l, OID_AUTO, "hold",
+	    CTLTYPE_STRING | CTLFLAG_RW | CTLFLAG_MPSAFE, NULL, 0,
+	    pb_sysctl_hold, "A",
+	    "Keep the range of the BAR named by device and bar until set off or "
+	    "unloaded, so that programs that map it get the attributes they ask "
+	    "for: see hold_values; refused on a kernel without kept ranges");
+	SYSCTL_ADD_CONST_STRING(&pb_ctx, l, OID_AUTO, "hold_values", CTLFLAG_RD,
+	    PB_KEEP_VALUES, "The words that hold accepts");
 	SYSCTL_ADD_PROC(&pb_ctx, l, OID_AUTO, "allow_write",
 	    CTLTYPE_STRING | CTLFLAG_RW | CTLFLAG_MPSAFE, NULL, 0,
 	    pb_sysctl_allow_write, "A",
@@ -331,6 +365,7 @@ pb_unload(void)
 		sx_xunlock(&pb_lock);
 		return (error);
 	}
+	pb_hold_release_all();
 	sx_xunlock(&pb_lock);
 	sx_destroy(&pb_lock);
 	return (0);

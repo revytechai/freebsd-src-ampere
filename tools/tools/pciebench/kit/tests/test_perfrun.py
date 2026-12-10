@@ -32,6 +32,11 @@ class PerfRunTest(unittest.TestCase):
         for option in ("--devperf", "--inventory", "--kmod", "--pciebench"):
             self.assertEqual(text.count(option + " "), 1, option)
 
+    def test_the_runs_of_a_test_boot_write_into_the_display_bars(self):
+        with open(SCRIPT) as f:
+            text = f.read()
+        self.assertEqual(text.count("--writes"), 2)
+
     def test_a_tag_without_a_module_is_refused(self):
         with tempfile.TemporaryDirectory() as home:
             rc, text = self.run_sh("A-1", "A", home=home)

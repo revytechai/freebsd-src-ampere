@@ -123,3 +123,84 @@ pb_errno_word(int error)
 		return ("see errno(2)");
 	}
 }
+
+/*
+ * The BARs held across runs, so that a program that maps them between two runs
+ * gets the attributes it asks for.  The table is guarded by the topology lock.
+ */
+static struct hold_entry pb_held[HOLD_TABLE_MAX];
+
+/* Is the range of the BAR of the inputs held? */
+bool
+pb_hold_get(void)
+{
+	device_t dev;
+	vm_paddr_t pa;
+	vm_size_t len;
+	bool held = false;
+
+	bus_topo_lock();
+	if (pb_find_bar(&dev, &pa, &len) == 0)
+		held = hold_has(pb_held, nitems(pb_held), pa, len);
+	bus_topo_unlock();
+	return (held);
+}
+
+/* Hold or release the range of the BAR of the inputs; status says why not. */
+int
+pb_hold_set(enum pb_keep want)
+{
+	device_t dev;
+	vm_paddr_t pa;
+	vm_size_t len;
+	int error;
+
+	if (!pb_have_keep()) {
+		strlcpy(pb.status, PB_KEEP_ABSENT_STATUS, sizeof(pb.status));
+		return (EOPNOTSUPP);
+	}
+	bus_topo_lock();
+	error = pb_find_bar(&dev, &pa, &len);
+	if (error == 0 && want == PB_KEEP_ON) {
+		switch (hold_add(pb_held, nitems(pb_held), pa, len)) {
+		case HOLD_FULL:
+			strlcpy(pb.status, "error: too many BARs are held",
+			    sizeof(pb.status));
+			error = ENOSPC;
+			break;
+		case HOLD_ADDED:
+			error = pb_keep_bar(pa, len);
+			if (error != 0)
+				(void)hold_remove(pb_held, nitems(pb_held), pa,
+				    len);
+			break;
+		default:
+			break;
+		}
+	} else if (error == 0) {
+		if (hold_remove(pb_held, nitems(pb_held), pa, len) ==
+		    HOLD_REMOVED && (error = pb_release_bar(pa, len)) != 0)
+			pb_release_status(pb.status, sizeof(pb.status), 0, error,
+			    pb_errno_word(error));
+	}
+	if (error == 0)
+		strlcpy(pb.status, "ok", sizeof(pb.status));
+	bus_topo_unlock();
+	return (error);
+}
+
+/* At unload: every range that is held is released. */
+void
+pb_hold_release_all(void)
+{
+
+	bus_topo_lock();
+	for (size_t i = 0; i < nitems(pb_held); i++) {
+		if (!pb_held[i].used)
+			continue;
+		pb_release_bar((vm_paddr_t)pb_held[i].pa,
+		    (vm_size_t)pb_held[i].len);
+		pb_held[i].used = false;
+	}
+	bus_topo_unlock();
+}

@@ -104,7 +104,7 @@ pb_device_ok(device_t dev)
  * lock is held, and stays held for the whole run, so that the device cannot be
  * detached under the loads.
  */
-static int
+int
 pb_find_bar(device_t *devp, vm_paddr_t *pa, vm_size_t *len)
 {
 	uint32_t domain, barval;

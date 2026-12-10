@@ -21,13 +21,14 @@
 
 #include <vm/vm.h>
 
+#include "holdtab.h"
 #include "keepplan.h"
 #include "units.h"
 #include "writepat.h"
 
 /* The version of the module, as the string and the parts. */
 #define	PB_VERSION_MAJOR	2
-#define	PB_VERSION_MINOR	1
+#define	PB_VERSION_MINOR	2
 #define	PB_VERSION_PATCH	0
 #define	PB_VERSION		__XSTRING(PB_VERSION_MAJOR) "."		\
 				__XSTRING(PB_VERSION_MINOR) "."		\
@@ -102,6 +103,16 @@ struct pb_state {
 
 extern struct pb_state pb;
 MALLOC_DECLARE(M_PCIEBENCH);
+
+/*
+ * The device, the physical address and the length of the BAR of the inputs,
+ * after the checks that make a read safe; the topology lock is held.
+ */
+int	pb_find_bar(device_t *devp, vm_paddr_t *pa, vm_size_t *len);
+/* Hold or release the range of the BAR of the inputs; pciebench_keep.c. */
+int	pb_hold_set(enum pb_keep want);
+bool	pb_hold_get(void);
+void	pb_hold_release_all(void);
 
 /* The stores of the write test; pciebench_write.c. */
 void	pb_write_clear(void);

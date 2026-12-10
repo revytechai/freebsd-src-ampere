@@ -5,10 +5,17 @@
 #   run_perf.py RESULTS-DIR [--label L] [--pciebench PATH] [--kmod PATH]
 #               [--runs N] [--kmod-runs N] [--span BYTES] [--no-kmod]
 #               [--no-unaligned] [--devperf PATH] [--devperf-runs N]
-#               [--inventory DIR]
+#               [--inventory DIR] [--writes]
 #
-# It never writes to a device: pciebench reads, and the kernel probe reads; the
-# only sysctls it writes are the inputs of the probe, debug.pciebench.*.  Every
+# It never writes to a device unless --writes is given: pciebench reads, and the
+# kernel probe reads; the only sysctls it writes are the inputs of the probe,
+# debug.pciebench.*.  With --writes it also allows the write tests (pciebench
+# --allow-write for every display BAR it probes, and the probe's allow_write):
+# a pattern is written into the last window of those BARs and read back, see
+# pciebench(8), WRITES.  On a kernel that has kept ranges the probe runs twice,
+# without and with the range of the BAR kept, and the tool runs once more inside
+# the kept ranges (the probe holds them), saved as pciebench-kept.json.  The
+# sysctl vm.pmap.kernel_maps is saved as kernel_maps.txt.  Every
 # file is written whole and renamed into place, so that a panic in the last
 # step leaves the earlier results on disk.  The unaligned loop, the one that
 # exercises the alignment emulation of a kernel that has it, runs last for that
@@ -39,8 +46,15 @@ CFG_PASSES = 64
 DEFAULT_SPAN = 4 * 1024 * 1024
 DEFAULT_MAP_LOOPS = 2000
 DEFAULT_UNALIGNED_LOADS = 20000
-RESULT_FILES = ("pciebench.json", "kmod.json", "meta.json", "devices.json",
-                "devperf.json")
+RESULT_FILES = ("pciebench.json", "pciebench-kept.json", "kmod.json",
+                "meta.json", "devices.json", "devperf.json", "kernel_maps.txt")
+SERIES_ACTIVE_SYSCTL = SERIES_SYSCTLS + ".active"
+KERNEL_MAPS_SYSCTL = "vm.pmap.kernel_maps"
+KERNEL_MAPS_FILE = "kernel_maps.txt"
+KEPT_FILE = "pciebench-kept.json"
+KEEP_OFF = "off"
+KEEP_ON = "on"
+WRITES_ON = "on"
 PHASE_ALIGNED = "aligned"
 PHASE_UNALIGNED = "unaligned"
 STATUS_OK = "ok"
@@ -71,8 +85,9 @@ def parse_options(argv):
             "devperf": None, "devperf_runs": DEFAULT_DEVPERF_RUNS,
             "inventory": None,
             "span": DEFAULT_SPAN, "no_kmod": False, "no_unaligned": False,
-            "dir": None}
-    flags = {"--no-kmod": "no_kmod", "--no-unaligned": "no_unaligned"}
+            "writes": False, "dir": None}
+    flags = {"--no-kmod": "no_kmod", "--no-unaligned": "no_unaligned",
+             "--writes": "writes"}
     values = {"--label": ("label", str), "--pciebench": ("pciebench", str),
               "--kmod": ("kmod", str), "--devperf": ("devperf", str),
               "--devperf-runs": ("devperf_runs", int),
@@ -115,6 +130,25 @@ def probes_of(devices_doc):
     return out
 
 
+def allow_write_args(probes):
+    """--allow-write DEVICE:REG for every BAR that is probed."""
+    args = []
+    for selector, reg in probes:
+        args += ["--allow-write", "%s:%d" % (selector, reg)]
+    return args
+
+
+def has_series(execute):
+    """Does this kernel have pcie_device_mappings, and so kept ranges?"""
+    rc, _ = execute(["sysctl", "-n", SERIES_ACTIVE_SYSCTL])
+    return rc == 0
+
+
+def set_input(execute, key, value):
+    rc, _ = execute(["sysctl", "%s.%s=%s" % (SYSCTL_PREFIX, key, value)])
+    return rc == 0
+
+
 def sysctl_dump(execute):
     _, text = execute(["sysctl", SYSCTL_PREFIX])
     values = {}
@@ -125,11 +159,15 @@ def sysctl_dump(execute):
     return values
 
 
-def probe_once(execute, selector, reg, span, loads, run):
+def probe_once(execute, selector, reg, span, loads, run, keep=KEEP_OFF,
+               writes=False):
     """One measurement by the kernel probe: its inputs, the run, its results."""
-    for key, value in (("device", selector), ("bar", reg), ("span", span),
-                       ("unaligned_loads", loads),
-                       ("map_loops", DEFAULT_MAP_LOOPS)):
+    inputs = [("device", selector), ("bar", reg), ("span", span),
+              ("unaligned_loads", loads), ("map_loops", DEFAULT_MAP_LOOPS),
+              ("keep", keep)]
+    if writes:
+        inputs.append(("allow_write", WRITES_ON))
+    for key, value in inputs:
         rc, text = execute(["sysctl", "%s.%s=%s" % (SYSCTL_PREFIX, key, value)])
         if rc != 0:
             return {"run": run, "status": "input refused: " + key,
@@ -142,28 +180,72 @@ def probe_once(execute, selector, reg, span, loads, run):
 
 
 def run_kmod(execute, opts, probes, out_dir):
-    """The module: aligned runs of every BAR, then the unaligned loops."""
+    """The module: the aligned runs of every BAR, then the unaligned loops.
+
+    On a kernel with kept ranges each phase runs without and with the range of
+    the BAR kept, and afterwards the tool runs once more inside the kept ranges.
+    """
     rc, text = execute(["kldload", opts["kmod"]])
     if rc != 0:
         return 1, "kldload: " + text.strip()
+    keeps = [KEEP_OFF, KEEP_ON] if has_series(execute) else [KEEP_OFF]
     doc = {"schema": {"name": KMOD_SCHEMA, "version": RUNNER_VERSION},
            "module": opts["kmod"], "span": opts["span"],
            "probes": [{"device": s, "bar": r, "runs": []} for s, r in probes]}
     phases = [(PHASE_ALIGNED, 0)]
     if not opts["no_unaligned"]:
         phases.append((PHASE_UNALIGNED, DEFAULT_UNALIGNED_LOADS))
+    note = (0, "")
     try:
         for phase, loads in phases:
-            for probe in doc["probes"]:
-                for run in range(opts["kmod_runs"]):
-                    r = probe_once(execute, probe["device"], probe["bar"],
-                                   opts["span"], loads, run)
-                    r["phase"] = phase
-                    probe["runs"].append(r)
-                    write_json(out_dir, "kmod.json", doc)
+            run_phase(execute, opts, doc, keeps, phase, loads, out_dir)
+        if KEEP_ON in keeps:
+            note = run_kept(execute, opts, probes, out_dir)
     finally:
         execute(["kldunload", MODULE_NAME])
-    return 0, ""
+    return note
+
+
+def run_phase(execute, opts, doc, keeps, phase, loads, out_dir):
+    """One phase of the module: every BAR, with each setting of the kept range."""
+    for keep in keeps:
+        for probe in doc["probes"]:
+            for run in range(opts["kmod_runs"]):
+                r = probe_once(execute, probe["device"], probe["bar"],
+                               opts["span"], loads, run, keep,
+                               opts["writes"])
+                r["phase"] = phase
+                r["keep"] = keep
+                probe["runs"].append(r)
+                write_json(out_dir, "kmod.json", doc)
+
+
+def run_kept(execute, opts, probes, out_dir):
+    """The tool once more, with every probed BAR held kept by the module."""
+    held, failed = [], []
+    try:
+        for selector, reg in probes:
+            ok = (set_input(execute, "device", selector) and
+                  set_input(execute, "bar", reg) and
+                  set_input(execute, "hold", KEEP_ON))
+            (held if ok else failed).append((selector, reg))
+        if failed:
+            return 1, "could not hold the range of %s" % ", ".join(
+                "%s reg%d" % f for f in failed)
+        cmd = [opts["pciebench"], "--runs", str(opts["runs"]), "--no-cfg",
+               "--no-ram", "--no-exec", "--json"]
+        if opts["writes"]:
+            cmd += allow_write_args(probes)
+        rc, text = execute(cmd)
+        if rc != 0:
+            return rc, text.strip()
+        write_json(out_dir, KEPT_FILE, json.loads(text))
+        return 0, ""
+    finally:
+        for selector, reg in held:
+            set_input(execute, "device", selector)
+            set_input(execute, "bar", reg)
+            set_input(execute, "hold", KEEP_OFF)
 
 
 def collect_meta(execute, opts):
@@ -211,6 +293,9 @@ class Run:
 
     def do_meta(self):
         write_json(self.dir, "meta.json", collect_meta(self.execute, self.opts))
+        rc, text = self.execute(["sysctl", "-n", KERNEL_MAPS_SYSCTL])
+        if rc == 0:
+            write_file(self.dir, KERNEL_MAPS_FILE, text)
         return 0, ""
 
     def do_list(self):
@@ -222,9 +307,11 @@ class Run:
         return 0, ""
 
     def do_bench(self):
-        rc, text = self.execute([self.opts["pciebench"], "--runs",
-                                 str(self.opts["runs"]), "--cfg-passes",
-                                 str(CFG_PASSES), "--json"])
+        cmd = [self.opts["pciebench"], "--runs", str(self.opts["runs"]),
+               "--cfg-passes", str(CFG_PASSES), "--json"]
+        if self.opts["writes"] and self.devices:
+            cmd += allow_write_args(probes_of(self.devices))
+        rc, text = self.execute(cmd)
         if rc != 0:
             return rc, text.strip()
         write_json(self.dir, "pciebench.json", json.loads(text))

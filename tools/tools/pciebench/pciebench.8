@@ -385,6 +385,25 @@ set it to
 to run without.
 A run whose range cannot be released fails, and the status says so after the
 reason of the measure, if that failed first.
+.It Va debug.pciebench.hold
+Keeps the range of the BAR that
+.Va device
+and
+.Va bar
+name, from the write until it is set to
+.Dq off
+or the module is unloaded, and not only during a run:
+.Dq on
+or
+.Dq off ;
+.Va hold_values
+lists the words, and a read says whether the BAR is held now.
+A program that maps the BAR while it is held gets the attributes it asks for,
+so the tool can be run once inside the kept ranges and its figures set beside
+those of the base kernel.
+Up to eight BARs may be held at once.
+A kernel that has no kept ranges refuses
+.Dq on .
 .It Va debug.pciebench.allow_write
 Whether the write test runs:
 .Dq off
