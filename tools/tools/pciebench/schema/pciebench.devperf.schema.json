@@ -1,7 +1,7 @@
 {
   "$schema": "https://json-schema.org/draft/2020-12/schema",
-  "$id": "pciebench.devperf/1.0.0",
-  "title": "pciebench.devperf 1.0.0",
+  "$id": "pciebench.devperf/1.1.0",
+  "title": "pciebench.devperf 1.1.0",
   "description": "The plan or the result of devperf --json: read-only workloads for the storage, network and USB devices.  Additive changes bump the minor version; any other change is a new major version.",
   "type": "object",
   "additionalProperties": false,
@@ -80,6 +80,28 @@
               "type": "string"
             },
             "minItems": 2
+          }
+        }
+      }
+    },
+    "console": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "workloads",
+        "measures"
+      ],
+      "properties": {
+        "workloads": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          }
+        },
+        "measures": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/measure"
           }
         }
       }

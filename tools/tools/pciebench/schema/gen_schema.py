@@ -17,7 +17,7 @@ import sys
 RESULT_VERSION = "2.2.0"
 LIST_VERSION = "1.1.0"
 COMPARE_VERSION = "1.0.0"
-DEVPERF_VERSION = "1.0.0"
+DEVPERF_VERSION = "1.1.0"
 
 # The words that a schema repeats.
 TYPE_INTEGER = "integer"
@@ -235,7 +235,9 @@ DEVPERF = {
         "tool": obj({"name": const("devperf"), KEY_VERSION: ref(KEY_VERSION)}),
         "mode": {"enum": ["plan", "run"]}, "started": STR, "iperf3": STR,
         "devices": array(ref(KEY_DEVICE)),
-        "pairs": array(obj({"ports": array(STR, minItems=2)}))},
+        "pairs": array(obj({"ports": array(STR, minItems=2)})),
+        "console": obj({"workloads": array(STR),
+                        "measures": array(ref("measure"))})},
     KEY_DEFS: {KEY_VERSION: {"oneOf": [VERSION_OK, VERSION_BAD]},
               "selector": SELECTOR, KEY_DEVICE: DEVPERF_DEVICE,
               "measure": {"oneOf": [DEVPERF_YES, DEVPERF_NO]}}}

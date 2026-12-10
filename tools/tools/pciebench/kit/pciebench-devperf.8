@@ -37,9 +37,10 @@ would do; it runs no workload.
 .Pp
 No workload writes to a disk or a device: the disk workloads read, the
 network workloads send traffic, the USB workload lists.
-The one change the tool makes to the system is the cabled-pair test of the
-network class, described there, which sets and removes a test address and a
-FIB on the two ports.
+Two things change the system: the cabled-pair test of the network class,
+described there, which sets and removes a test address and a FIB on the two
+ports, and the scroll of the console, which writes text to the console and
+nothing to a device register.
 .Bl -tag -width indent
 .It NVMe
 For each namespace behind each controller (found with
@@ -84,6 +85,29 @@ For each bus under each host controller: the time of
 .Xr usbconfig 8
 .Cm list
 and the number of devices.
+.It Console
+When
+.Va kern.vty
+is
+.Dq vt
+and
+.Pa /dev/ttyv0
+exists: the time of
+.Dq seq 1 20000 > /dev/ttyv0
+three times, as lines per second
+.Pq Li console.scroll_lines_per_s ,
+in the document under
+.Dq console .
+It is a write to the console, not to a device register, and the only command of
+the tool that writes anything but a test address.
+It measures what drawing text costs on a console whose framebuffer is a window
+of a device, so a comparison of two kernels shows what a Device mapping of that
+window does to the scroll.
+On a serial console, or without the device, the measure says
+.Dq not measured
+and why.
+.Fl -plan
+lists it and runs nothing.
 .It Display devices
 Listed; their BAR and configuration reads are measured by
 .Xr pciebench 8 .

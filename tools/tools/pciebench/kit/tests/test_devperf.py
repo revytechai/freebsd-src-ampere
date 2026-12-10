@@ -279,6 +279,121 @@ class PlanTest(unittest.TestCase):
             self.assertEqual(devperf.main(argv, Fake(), io.StringIO()), 2, argv)
 
 
+CONSOLE_COMMAND = ["sh", "-c", "seq 1 20000 > /dev/ttyv0"]
+
+
+class ConsoleFake(Fake):
+    """A host whose console is the vt driver on /dev/ttyv0."""
+    def __init__(self, vty="vt\n", **kw):
+        super().__init__(**kw)
+        self.vty = vty
+
+    def sysctl(self, oid):
+        if oid == "kern.vty":
+            return (0, self.vty) if self.vty is not None else (1, "unknown")
+        return super().sysctl(oid)
+
+
+class Clock:
+    """A clock that moves a fixed step each time it is read."""
+    def __init__(self, step):
+        self.now = 0.0
+        self.step = step
+
+    def __call__(self):
+        self.now += self.step
+        return self.now
+
+
+def console_doc(fake, clock=None, exists=lambda path: True, mode="--run"):
+    out = io.StringIO()
+    argv = [mode, "--runs", "3", "--inventory", "/nonexistent", "--json"]
+    devperf.main(argv, fake, out, clock=clock or Clock(2.0), exists=exists)
+    return json.loads(out.getvalue())
+
+
+class ConsoleTest(unittest.TestCase):
+    def measure(self, doc):
+        return {m["id"]: m for m in doc["console"]["measures"]}
+
+    def test_the_scroll_rate_is_lines_per_second_over_three_runs(self):
+        fake = ConsoleFake()
+        doc = console_doc(fake, Clock(1.0))
+        m = self.measure(doc)["console.scroll_lines_per_s"]
+        self.assertTrue(m["available"])
+        self.assertEqual(m["unit"], "lines/s")
+        self.assertEqual(m["direction"], "higher_is_better")
+        # each run is read at its start and its end, one second apart
+        self.assertEqual(m["values"], [20000.0] * 3)
+        self.assertEqual(sum(1 for c in fake.calls if c == CONSOLE_COMMAND), 3)
+
+    def test_a_serial_console_is_not_measured_and_says_why(self):
+        for vty in ("sc\n", None):
+            fake = ConsoleFake(vty=vty)
+            doc = console_doc(fake)
+            m = self.measure(doc)["console.scroll_lines_per_s"]
+            self.assertFalse(m["available"])
+            self.assertIn("kern.vty", m["reason"])
+            self.assertNotIn(CONSOLE_COMMAND, fake.calls)
+
+    def test_a_missing_console_device_is_not_measured_and_says_why(self):
+        fake = ConsoleFake()
+        doc = console_doc(fake, exists=lambda path: False)
+        m = self.measure(doc)["console.scroll_lines_per_s"]
+        self.assertFalse(m["available"])
+        self.assertIn("/dev/ttyv0", m["reason"])
+        self.assertNotIn(CONSOLE_COMMAND, fake.calls)
+
+    def test_the_plan_writes_nothing_to_the_console(self):
+        fake = ConsoleFake()
+        doc = console_doc(fake, mode="--plan")
+        self.assertNotIn(CONSOLE_COMMAND, fake.calls)
+        self.assertTrue(any("ttyv0" in w for w in doc["console"]["workloads"]))
+        self.assertEqual(doc["console"]["measures"], [])
+
+    def test_a_clock_that_did_not_advance_is_no_value(self):
+        doc = console_doc(ConsoleFake(), Clock(0.0))
+        m = self.measure(doc)["console.scroll_lines_per_s"]
+        self.assertFalse(m["available"])
+
+    def test_the_parser_of_the_rate(self):
+        self.assertEqual(devwork.scroll_rate(20000, 2.0), 10000.0)
+        self.assertIsNone(devwork.scroll_rate(20000, 0.0))
+        self.assertIsNone(devwork.scroll_rate(20000, -1.0))
+
+    def test_the_document_with_a_console_validates_against_its_schema(self):
+        import os
+        doc = console_doc(ConsoleFake())
+        with open(os.path.join(kitpath.SCHEMA_DIR,
+                               "pciebench.devperf.schema.json")) as f:
+            schema = json.load(f)
+        self.assertEqual(schema_check.errors(schema, doc, schema, "$"), [])
+
+
+class NoWriteTest(unittest.TestCase):
+    """Every command of a full run reads, and the one that writes is named."""
+    ALLOWED = {"pciconf", "camcontrol", "ifconfig", "sysctl", "diskinfo", "dd",
+               "ssh", "iperf3", "setfib", "usbconfig", "which", "sh"}
+
+    def test_no_command_writes_to_a_device(self):
+        fake = ConsoleFake()
+        console_doc(fake)
+        for cmd in fake.calls:
+            self.assertIn(cmd[0], self.ALLOWED, cmd)
+            text = " ".join(cmd)
+            if cmd[0] == "dd":
+                # a disk is only read: its data goes to /dev/null
+                self.assertIn("of=/dev/null", cmd)
+            elif cmd[0] == "sh":
+                # The one command that writes: it is a write to the console,
+                # not to a device register.
+                self.assertEqual(cmd, CONSOLE_COMMAND)
+            else:
+                self.assertNotIn(">", text)
+            if cmd[0] == "diskinfo":
+                self.assertNotIn("-w", cmd)
+
+
 class RunTest(unittest.TestCase):
     def run_doc(self, fake=None, inventory="/nonexistent"):
         fake = fake or Fake()

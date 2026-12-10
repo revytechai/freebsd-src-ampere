@@ -9,6 +9,7 @@
 # value per run), or says why it measured nothing.  The commands are run
 # through the function the caller passes.
 import json
+import os
 import re
 import statistics
 import time
@@ -284,3 +285,48 @@ def pair_run(execute, port_a, port_b, runs):
             execute(cmd)
     return [collect(send, title, UNIT_GBIT, HIGHER, values)], \
         "between %s and %s with setfib" % (port_a, port_b)
+
+
+# The scroll of the console: the vt console, text written to its first
+# terminal.  It is a write to the console, not to a device register.
+CONSOLE_DEVICE = "/dev/ttyv0"
+CONSOLE_VTY_SYSCTL = "kern.vty"
+CONSOLE_VTY_VT = "vt"
+CONSOLE_LINES = 20000  # literal: the named count of lines of the workload
+CONSOLE_RUNS = 3  # literal: the named number of runs of the workload
+CONSOLE_ID = "console.scroll_lines_per_s"
+CONSOLE_TITLE = "Console scroll rate"
+CONSOLE_UNIT = "lines/s"
+CONSOLE_COMMAND = ["sh", "-c", "seq 1 %d > %s" % (CONSOLE_LINES, CONSOLE_DEVICE)]
+CONSOLE_PLAN = ("seq 1 %d > %s, %d times: lines scrolled per second on the vt "
+                "console (a write to the console, not to a device "
+                "register)" % (CONSOLE_LINES, CONSOLE_DEVICE, CONSOLE_RUNS))
+
+
+def scroll_rate(lines, seconds):
+    """Lines per second, or None for a clock that did not advance."""
+    return lines / seconds if seconds > 0 else None
+
+
+def console_unavailable(reason):
+    return [unavailable(CONSOLE_ID, CONSOLE_TITLE, reason)]
+
+
+def console_workload(execute, clock=time.monotonic, exists=os.path.exists):
+    """The scroll rate of the vt console over CONSOLE_RUNS runs, or why not."""
+    rc, text = execute(["sysctl", "-n", CONSOLE_VTY_SYSCTL])
+    vty = text.strip() if rc == EXIT_OK else None
+    if vty != CONSOLE_VTY_VT:
+        return console_unavailable(
+            "%s is %s, not the vt console" % (CONSOLE_VTY_SYSCTL,
+                                              vty or "not readable"))
+    if not exists(CONSOLE_DEVICE):
+        return console_unavailable("%s does not exist" % CONSOLE_DEVICE)
+    rates = []
+    for _ in range(CONSOLE_RUNS):
+        start = clock()
+        rc, _ = execute(CONSOLE_COMMAND)
+        end = clock()
+        rates.append(scroll_rate(CONSOLE_LINES, end - start)
+                     if rc == EXIT_OK else None)
+    return [collect(CONSOLE_ID, CONSOLE_TITLE, CONSOLE_UNIT, HIGHER, rates)]

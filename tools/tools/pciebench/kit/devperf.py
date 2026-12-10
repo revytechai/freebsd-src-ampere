@@ -235,9 +235,23 @@ def text_plan(doc, out):
             out.write("    %-52s %s\n" % (m["id"], value))
     for note in pairs_note([p["ports"] for p in doc["pairs"]]):
         out.write("pair: %s\n" % note)
+    out.write("console: %s\n" % doc["console"]["workloads"][0])
+    for m in doc["console"]["measures"]:
+        value = ("%.6g %s (range %.3g)" % (m["median"], m["unit"],
+                                          m["spread"])
+                 if m["available"] else "not measured: " + m["reason"])
+        out.write("    %-52s %s\n" % (m["id"], value))
 
 
-def main(argv, execute=runcmd.execute, out=sys.stdout):
+def console_entry(execute, run, clock, exists):
+    """The scroll of the console: planned always, measured with --run."""
+    measures = (devwork.console_workload(execute, clock, exists)
+                if run else [])
+    return {"workloads": [devwork.CONSOLE_PLAN], "measures": measures}
+
+
+def main(argv, execute=runcmd.execute, out=sys.stdout,
+         clock=time.monotonic, exists=os.path.exists):
     opts = parse_options(argv)
     if opts is None:
         sys.stderr.write(USAGE)
@@ -250,11 +264,14 @@ def main(argv, execute=runcmd.execute, out=sys.stdout):
         if opts["install"]:
             state = install_missing(execute, entries)
         run_entries(execute, entries, opts["runs"], pairs)
+    doc = document(opts["mode"], entries, pairs, state)
+    doc["console"] = console_entry(execute, opts["mode"] == MODE_RUN, clock,
+                                   exists)
     if opts["json"]:
-        json.dump(document(opts["mode"], entries, pairs, state), out)
+        json.dump(doc, out)
         out.write("\n")
     else:
-        text_plan(document(opts["mode"], entries, pairs, state), out)
+        text_plan(doc, out)
     return 0
 
 
