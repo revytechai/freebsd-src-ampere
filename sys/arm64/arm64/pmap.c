@@ -8940,29 +8940,37 @@ pmap_change_prot(void *va, vm_size_t size, vm_prot_t prot)
 }
 
 /*
- * The pages of the range must be windows, and their entries the attribute of a
- * window asked as write-combining, checked under the pmap lock: a remap
- * between the caller's own check and the change cannot put a page of RAM or a
- * register mapping in the range.  A window mapping is whole pages.
+ * The pages of the range must be windows, their entries the attribute of a
+ * window asked as write-combining, and their physical addresses contiguous,
+ * checked under the pmap lock: a remap between the caller's own check and the
+ * change cannot put a page of RAM or a register mapping in the range, or make
+ * the range non-contiguous.  A window mapping is whole pages.
  */
 static int
 pmap_change_prot_attr_check(void *va, vm_size_t size)
 {
 	vm_offset_t base, end, tmpva;
+	vm_paddr_t pa, first_pa;
 	pt_entry_t pte, *ptep;
 	int lvl;
 
 	base = trunc_page((vm_offset_t)va);
 	end = round_page((vm_offset_t)va + size);
+	first_pa = 0;
 	for (tmpva = base; tmpva < end; tmpva += PAGE_SIZE) {
 		ptep = pmap_pte(kernel_pmap, tmpva, &lvl);
 		if (ptep == NULL || lvl != 3)
 			return (EINVAL);
 		pte = pmap_load(ptep);
+		pa = PTE_TO_PHYS(pte);
 		if ((pte & ATTR_DESCR_MASK) != L3_PAGE ||
-		    !pcie_page_is_window(PTE_TO_PHYS(pte)) ||
+		    !pcie_page_is_window(pa) ||
 		    !pcie_window_attr((pte & ATTR_S1_IDX_MASK) >>
 		    ATTR_S1_IDX_SHIFT))
+			return (EINVAL);
+		if (tmpva == base)
+			first_pa = pa;
+		else if (pa != first_pa + (tmpva - base))
 			return (EINVAL);
 	}
 	return (0);

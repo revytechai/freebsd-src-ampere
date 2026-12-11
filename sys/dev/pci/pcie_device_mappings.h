@@ -229,9 +229,11 @@ bool	pcie_window_attr(int attr);
  * that are not physically contiguous, for a page that is not mapped, and for a
  * page of RAM or a range that a driver keeps.  The caller must own the mapping
  * of the whole range: two windows that are physically adjacent are not told
- * apart.  The kernel checks the range again under the pmap lock before it
- * changes any of it: a page that is not a window, or an entry that is not the
- * attribute of a window asked as write-combining, refuses it.
+ * apart.  On arm64 the kernel checks the range again under the pmap lock
+ * before it changes any of it: a page that is not a window, an entry that is
+ * not the attribute of a window asked as write-combining, or pages that are
+ * not physically contiguous make pcie_window_protect() return EINVAL and
+ * change no mapping; it does not restore an earlier mapping.
  */
 int	pcie_window_protect(void *va, vm_size_t size, vm_prot_t prot);
 /*
