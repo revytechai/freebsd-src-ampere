@@ -13,9 +13,8 @@ ATF_TESTS_C=	pci_host_generic_ecam_test \
 # here as a test of the kernel it runs on.
 PCIEBENCH=	${SRCTOP}/tools/tools/pciebench
 .PATH:		${PCIEBENCH}
-SRCS.pcie_window_compat_test= pcie_window_compat_test.c compat_words.c \
-		compat_access.c compat_rows_map.c compat_rows_access.c \
-		compat_rows_protect.c compat_rows_process.c compat_run.c \
+.include "${PCIEBENCH}/compat.sources.mk"
+SRCS.pcie_window_compat_test= pcie_window_compat_test.c ${COMPATSRCS} \
 		guard.c baraccess.c barattr.c barready.c bartarget.c \
 		devlist.c pcicfg.c
 CFLAGS.pcie_window_compat_test+= -I${PCIEBENCH}

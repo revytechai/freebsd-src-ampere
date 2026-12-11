@@ -29,9 +29,6 @@
 #include "shared/seriesnames.h"
 #include "shared/sysnum.h"
 
-#define	NOT_RUN_DETAIL	"stores are made only into a BAR that --allow-write " \
-			"names, through a mapping the kernel gave a Device " \
-			"attribute"
 /* The counters of superpages the kernel keeps, by architecture. */
 static const char *const promotion_sysctls[] = {
 	"vm.pmap.l2.promotions",
@@ -51,7 +48,7 @@ add_not_run(struct compat_ctx *c, const char *id)
 {
 
 	compat_add(c->bar, id, COMPAT_NOT_RUN, 0, COMPAT_CLASS_SAME,
-	    COMPAT_MEMTYPE_NONE, NOT_RUN_DETAIL);
+	    COMPAT_MEMTYPE_NONE, COMPAT_NOT_RUN_DETAIL);
 }
 
 /* A mapping that can write, made read-only before it was touched, then writable. */

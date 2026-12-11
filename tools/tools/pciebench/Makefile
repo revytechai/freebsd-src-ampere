@@ -12,9 +12,7 @@ PROGS=		pciebench barcompat
 BARSRCS=	barbench.c barready.c baraccess.c barattr.c barwrite.c \
 		bartarget.c barwindow.c baralias.c barcopy.c guard.c
 # What the compatibility suite is made of.
-COMPATSRCS=	compat_words.c compat_access.c compat_rows_map.c \
-		compat_rows_access.c compat_rows_protect.c \
-		compat_rows_process.c compat_run.c
+.include "${.CURDIR}/compat.sources.mk"
 SRCS.pciebench=	pciebench.c bench.c devlist.c pcicfg.c stats.c jsonw.c \
 		version.c cfgbench.c ${BARSRCS} ctlbench.c sysobs.c hostinfo.c \
 		report_text.c report_json.c report_head.c

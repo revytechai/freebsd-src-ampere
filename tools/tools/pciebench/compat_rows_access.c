@@ -21,10 +21,6 @@
 
 #include "compat_internal.h"
 
-#define	NOT_RUN_DETAIL	"stores are made only into a BAR that --allow-write " \
-			"names, through a mapping the kernel gave a Device " \
-			"attribute"
-
 /* The class of an unaligned access: a mapping that can write differs for now. */
 static enum compat_class
 unaligned_class(enum map_access a)
@@ -49,7 +45,7 @@ not_run(struct compat_ctx *c, const char *id, enum compat_class cls)
 {
 
 	compat_add(c->bar, id, COMPAT_NOT_RUN, 0, cls, COMPAT_MEMTYPE_NONE,
-	    NOT_RUN_DETAIL);
+	    COMPAT_NOT_RUN_DETAIL);
 }
 
 /* The loads through one mapping. */

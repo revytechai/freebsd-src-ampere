@@ -25,6 +25,8 @@
 
 /* The exit status of a child that could not report: not an outcome. */
 #define	CHILD_FAILED	(COMPAT_OUTCOME_COUNT + 1)
+_Static_assert(CHILD_FAILED >= COMPAT_OUTCOME_COUNT,
+    "CHILD_FAILED must be outside the outcome range");
 
 enum child_job {
 	CHILD_RO_UNALIGNED,
@@ -96,18 +98,21 @@ compat_rows_process(struct compat_ctx *c)
 			if (job == CHILD_RW_STORE && !store) {
 				compat_add(c->bar, child_id[job],
 				    COMPAT_NOT_RUN, 0, COMPAT_CLASS_SAME,
-				    COMPAT_MEMTYPE_NONE, "stores are made only "
-				    "into a BAR that --allow-write names, "
-				    "through a mapping the kernel gave a Device "
-				    "attribute");
+				    COMPAT_MEMTYPE_NONE,
+				    COMPAT_NOT_RUN_DETAIL);
 				continue;
 			}
 			out = child_outcome(c, (enum child_job)job, &ro, &rw);
-			compat_add(c->bar, child_id[job], out >= (int)
-			    COMPAT_OUTCOME_COUNT ? COMPAT_ERRNO : (enum
-			    compat_outcome)out, out >= (int)
-			    COMPAT_OUTCOME_COUNT ? ECHILD : 0, cls,
-			    COMPAT_MEMTYPE_NONE, NULL);
+			if (out == CHILD_FAILED || out < 0 ||
+			    out >= (int)COMPAT_OUTCOME_COUNT)
+				compat_add(c->bar, child_id[job],
+				    COMPAT_ERRNO, ECHILD, cls,
+				    COMPAT_MEMTYPE_NONE, "the child could not "
+				    "be started, or did not exit normally");
+			else
+				compat_add(c->bar, child_id[job],
+				    (enum compat_outcome)out, 0, cls,
+				    COMPAT_MEMTYPE_NONE, NULL);
 		}
 	}
 	compat_unmap(&ro);

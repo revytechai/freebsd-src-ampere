@@ -64,8 +64,11 @@ def load_boot(directory):
     path = os.path.join(directory, COMPAT_FILE)
     if not os.path.isfile(path):
         raise FileNotFoundError("no %s in %s" % (COMPAT_FILE, directory))
+    doc = read_json(path)
+    if not isinstance(doc, dict) or not isinstance(doc.get("bars"), list):
+        raise ValueError("no 'bars' in %s" % path)
     out = {}
-    for bar in read_json(path)["bars"]:
+    for bar in doc["bars"]:
         if bar["run"]:
             out[(selector_text(bar["device"]), bar["reg"])] = {
                 r["id"]: r for r in bar["rows"]}
@@ -151,16 +154,21 @@ def text(rows, bad, failed, out):
         if not picked:
             continue
         out.write("\n%s:\n" % title)
+        out.write("  %-22s %4s  %-34s %-14s %-14s %s\n" % (
+            "device", "reg", "row", "base", "series", "class"))
         for r in picked:
-            out.write("  pci%s reg %d  %-34s %s -> %s  [%s]\n" % (
-                r["device"], r["reg"], r["id"], r["base"], r["series"],
-                r["class"]))
+            out.write("  %-22s %4d  %-34s %-14s %-14s %s\n" % (
+                "pci%s" % r["device"], r["reg"], r["id"], r["base"],
+                r["series"], r["class"]))
     if bad:
         out.write("\nA mapping that a store went through is Normal "
                   "(a failure):\n")
+        out.write("  %-22s %4s  %-24s %s\n" % ("device", "reg", "row",
+                                             "after"))
         for v in bad:
-            out.write("  pci%s reg %d  %s (after %s)\n" % (
-                v["device"], v["reg"], v["row"], v["stored_through"]))
+            out.write("  %-22s %4d  %-24s %s\n" % (
+                "pci%s" % v["device"], v["reg"], v["row"],
+                v["stored_through"]))
 
 
 def main_compat(base_dirs, series_dirs, as_json, out, err):

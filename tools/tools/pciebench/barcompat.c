@@ -133,10 +133,8 @@ run_device(int fd, const struct options *o, const struct devinfo *di,
 		if (!bar->prefetchable || !bar->enabled)
 			continue;
 		r->nbars++;
-		*out = (struct compat_bar){ .sel = di->sel };
-		out->sel = di->sel;
-		out->reg = bar->reg;
-		out->length = bar->length;
+		*out = (struct compat_bar){ .sel = di->sel, .reg = bar->reg,
+		    .length = bar->length };
 		if (!readable) {
 			strlcpy(out->why, why, sizeof(out->why));
 			continue;

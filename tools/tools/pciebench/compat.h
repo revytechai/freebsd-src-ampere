@@ -115,6 +115,11 @@ struct compat_result {
 	bool			counter;	/* the kernel counts accesses served at EL0 */
 };
 
+/* The detail of a store row that was not run: why it was not. */
+#define	COMPAT_NOT_RUN_DETAIL	"stores are made only into a BAR that " \
+				"--allow-write names, through a mapping the " \
+				"kernel gave a Device attribute"
+
 /* The words of the enums, as the document and the text say them. */
 const char	*compat_outcome_word(enum compat_outcome o);
 const char	*compat_class_word(enum compat_class c);

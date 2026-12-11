@@ -1,3 +1,4 @@
+import contextlib
 import io
 import json
 import os
@@ -97,7 +98,8 @@ class CompatCompareTest(unittest.TestCase):
             "map.rw.fixed_excl": {"outcome": "EEXIST"}}))
         rc, text = self.compat([a], [n])
         self.assertEqual(rc, 1)
-        self.assertIn("ENOMEM -> EEXIST", text)
+        line = [l for l in text.splitlines() if "map.rw.fixed_excl" in l][0]
+        self.assertRegex(line, r"ENOMEM\s+EEXIST")
 
     def test_a_row_not_run_on_a_side_is_not_compared(self):
         a = self.boot("A", stock())
@@ -152,6 +154,29 @@ class CompatCompareTest(unittest.TestCase):
         n = self.boot("N", self.series_rows())
         rc, _ = self.compat([a], [n])
         self.assertEqual(rc, 2)
+
+    def test_the_text_has_column_headers(self):
+        a = self.boot("A", stock())
+        n = self.boot("N", self.series_rows())
+        rc, text = self.compat([a], [n])
+        self.assertEqual(rc, 0, text)
+        self.assertIn("device", text)
+        self.assertIn("row", text)
+        self.assertIn("base", text)
+        self.assertIn("series", text)
+
+    def test_a_document_without_bars_names_the_file(self):
+        for body in ({"schema": {"name": "pciebench.compat"}},
+                     ["bars"], {"bars": None}):
+            path = os.path.join(self.root, "bad")
+            os.makedirs(path, exist_ok=True)
+            with open(os.path.join(path, "compat.json"), "w") as f:
+                json.dump(body, f)
+            err = io.StringIO()
+            with contextlib.redirect_stderr(err):
+                rc, _ = self.compat([path], [path])
+            self.assertEqual(rc, 2)
+            self.assertIn("compat.json", err.getvalue())
 
 
 if __name__ == "__main__":
