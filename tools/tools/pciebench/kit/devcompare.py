@@ -489,9 +489,21 @@ def cost_row(row):
             "verdict": row["verdict"]}
 
 
+def copy_factor(sibling, mismatched):
+    """(whether both rates are there, how many times slower the mismatched one
+    is).  A rate of zero gives a factor of None rather than a division by it."""
+    if sibling is None or mismatched is None:
+        return (False, None)
+    if mismatched["median"] == 0:
+        return (True, None)
+    return (True, sibling["median"] / mismatched["median"])
+
+
 def matched_factors(rows):
     """{id of a mismatched copy rate: {base, series}}: how many times slower a
-    copy whose ends do not match is than the one whose ends do, in each kernel."""
+    copy whose ends do not match is than the one whose ends do, in each kernel.
+    A side that is absent (a base boot whose module predates the copies) is
+    skipped, and the pair is left out unless both kernels have it."""
     by_id = {m["id"]: m for m in rows}
     out = {}
     for mid, m in by_id.items():
@@ -500,11 +512,10 @@ def matched_factors(rows):
         if sibling is None or m["series"] is None or \
                 sibling["series"] is None:
             continue
-        out[mid] = {side: (sib["median"] / mis["median"]
-                           if mis["median"] != 0 else None)
-                    for side, sib, mis in (
-                        ("base", sibling["base"], m["base"]),
-                        ("series", sibling["series"], m["series"]))}
+        base_ok, base = copy_factor(sibling["base"], m["base"])
+        series_ok, series = copy_factor(sibling["series"], m["series"])
+        if base_ok and series_ok:
+            out[mid] = {"base": base, "series": series}
     return out
 
 

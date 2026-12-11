@@ -217,6 +217,13 @@ pb_selftest_run(vm_paddr_t pa, vm_size_t size)
 
 	ram = malloc(size, M_PCIEBENCH, M_WAITOK | M_ZERO);
 	error = pcie_window_protect(ram, size, VM_PROT_READ);
+	/*
+	 * A kernel that wrongly accepts the view has made a malloc'd buffer
+	 * read-only: put it back before it is freed, or the free writes through
+	 * a mapping that cannot write.
+	 */
+	if (error == 0)
+		(void)pb_view_set(ram, size, PB_VIEW_READ_WRITE);
 	free(ram, M_PCIEBENCH);
 	if (error != EINVAL) {
 		strlcpy(pb.selftest, PB_SELFTEST_RAM_ACCEPTED,

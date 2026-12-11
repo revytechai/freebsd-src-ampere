@@ -185,6 +185,22 @@ class ReadViewTest(Base):
         rc, text = self.compare(base, series)
         self.assertEqual(rc, 0, text.splitlines()[0])
 
+    def test_matched_factors_skips_a_side_that_is_absent(self):
+        # A base boot whose module predates the copies (2.5.0) has no copy
+        # rows; the pair must be skipped, not raise TypeError.
+        rows = [
+            {"id": "kmod.13:1:0:0.reg20.copy_toio_mismatched_kibps",
+             "base": {"median": 10000, "spread": 1},
+             "series": {"median": 70000, "spread": 1}},
+            {"id": "kmod.13:1:0:0.reg20.copy_toio_matched_kibps",
+             "base": None,
+             "series": {"median": 140000, "spread": 1}},
+        ]
+        self.assertEqual(devcompare.matched_factors(rows), {})
+        rows[1]["base"] = {"median": 140000, "spread": 1}
+        rows[1]["series"] = None
+        self.assertEqual(devcompare.matched_factors(rows), {})
+
     def test_the_sixteen_byte_first_pass_has_its_own_cold_window(self):
         e = devcompare.kmod_entries(kmod_doc([
             {"wc_stream_first_ldp16_kibps": "26000",
