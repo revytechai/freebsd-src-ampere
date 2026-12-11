@@ -393,7 +393,7 @@ can write is a mapping made with
 .Dv PROT_WRITE ,
 and cannot write is one made without it.
 It is not what the program does with the mapping.
-.Bl -column "write-combining" "write-combining" "Device-nGnRE, bulk" "page of a window" -compact
+.Bl -column "write-combining" "write-combining" "read attribute, see below" "page of a window" -compact
 .It Sy Asked Ta Sy Access Ta Sy Gets Ta Sy Where
 .It uncacheable Ta any Ta Device-nGnRE Ta everywhere
 .It write-combining Ta can write Ta Device-nGnRE, bulk Ta everywhere
@@ -418,17 +418,20 @@ The pmap makes the entry of a mapping from the attribute of the page and the
 permission of the mapping at the one place it makes it, and a change of
 the permission of a kernel mapping that has the read attribute is made with
 its attribute in one locked pass,
-.Fn pcie_window_protect va size prot ,
+.Fn pcie_window_protect "void *va" "vm_size_t size" "vm_prot_t prot" ,
 so that no entry that can write has the read attribute, not even for the length
 of the change.
 The mapping must have been asked as write-combining, which is the attribute
 that the change is the attribute of; a register mapping is not passed to it.
 .Fn pcie_window_protect
-refuses a range that is empty or wraps, one that is not whole pages of one
-window, one with a page that is not mapped, and one with a page of RAM or a
-range that a driver keeps, all with
+refuses a range that is empty or one whose rounded end passes the end of the
+address space, one with a page that is not mapped, and one with a page of RAM
+or a range that a driver keeps, all with
 .Er EINVAL
-before anything is changed; an architecture with no provider answers
+before anything is changed; a range that does not start and end on a page
+boundary is rounded out to whole pages, and the caller must own every page of
+it, or a page it does not own is changed; an architecture with no provider
+answers
 .Er EOPNOTSUPP .
 A change of the permission alone that would make such an entry writable is
 refused with
@@ -493,6 +496,23 @@ served, as the read attribute is Normal.
 The byte-enable fault of the root complexes that need these mappings is
 worked around for every path that makes a mapping, and not for an access that
 a program makes unaligned.
+.Pp
+What the mappings cost, by kind of access, with no number from one machine:
+.Bl -tag -width "unaligned access, mapping can write" -compact
+.It aligned read, mapping cannot write
+As the kernel read a window before the mappings were made: it has the read
+attribute of section 4, and costs no more than it did.
+.It aligned read, mapping can write
+As the table of section 4 says: Device-nGnRE, one request for each load.
+.It read of configuration space
+As section 2 says, which the mappings do not change.
+.It CPU store into a window
+One bus transaction for each store instruction, because the stores are not
+gathered.
+.It unaligned access, mapping can write
+One fault for each, emulated by section 3; through a mapping that cannot write
+it is served, as the read attribute is Normal.
+.El
 .Pp
 The rule is in
 .Pa sys/dev/pci/pcie_device_mappings.h
@@ -639,6 +659,15 @@ accesses of a program are not (section 4).
 They are slower than aligned copies would be, for a fault each, and are correct.
 The aligned copies that the first versions of the series had were for speed
 only and are gone.
+.Pp
+A generic copy that keeps the head and tail aligned and the body wide, for
+.Fn memcpy_toio ,
+.Fn memcpy_fromio
+and
+.Fn memset_io ,
+and for a native driver's readback, is a later step.
+It is written only if the copies are measured at least twice as slow as their
+aligned form; no such measurement is given here.
 .Ss 6. Knobs
 .Bl -tag -width "hw.pci.device_mappings.align_fixups"
 .It Va hw.pci.device_mappings.enable
@@ -756,8 +785,8 @@ repeated entries, release by exact bounds, the capacity and the refusal past
 it, the rule on a kept range, and readers against a writer that adds and
 releases ranges;
 .It
-the aligned copies of section 5, taken out of the source, at every alignment
-and count, with every access of the I/O side aligned;
+the read view of a BAR that shares its page with a neighbour it does not know,
+for a mapping that can write and one that cannot;
 .It
 the decision of section 6 for every combination of detection and knob, the
 words of the knob, a word that is not on the list, which the knob then reads
