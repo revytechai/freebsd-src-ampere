@@ -424,13 +424,28 @@ of the change.
 The mapping must have been asked as write-combining, which is the attribute
 that the change is the attribute of; a register mapping is not passed to it.
 .Fn pcie_window_protect
-refuses a range that is empty or one whose rounded end passes the end of the
-address space, one with a page that is not mapped, and one with a page of RAM
-or a range that a driver keeps, all with
+refuses, with
 .Er EINVAL
-before anything is changed; a range that does not start and end on a page
-boundary is rounded out to whole pages, and the caller must own every page of
-it, or a page it does not own is changed; an architecture with no provider
+and before anything is changed, a range that is empty or wraps the address
+space; a
+.Va va
+or
+.Va size
+that is not a multiple of
+.Dv PAGE_SIZE ;
+a range whose pages are not the physically contiguous pages of a window; a
+range with a page that is not mapped; and a range with a page of RAM or one
+that a driver keeps.
+Align
+.Va va
+and
+.Va size
+to
+.Dv PAGE_SIZE
+and call once for each window.
+Two windows that are physically adjacent are not told apart, so the caller
+must own the mapping of the whole range.
+An architecture with no provider
 answers
 .Er EOPNOTSUPP .
 A change of the permission alone that would make such an entry writable is

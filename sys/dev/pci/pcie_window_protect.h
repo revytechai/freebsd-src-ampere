@@ -44,33 +44,44 @@ struct pcie_protect_ops {
 /*
  * Give the mapping of [va, va + size) the permission of "access" and the
  * attribute that the rule gives a window asked as write-combining for it.
- * Every page of the range must be mapped and be a window: one that is not, a
- * page of RAM or one that a driver keeps among them, refuses the whole range
- * with EINVAL before anything is changed, as does an empty range or one that
- * wraps.  The mapping must be one that was asked as write-combining, which is
- * what the attribute below is the attribute of; a register mapping is not.
- * With the mappings off ("active" false) the attribute of every entry stays
- * as it is, and only the permission changes.  The attribute is the same for
- * every page of a range of windows, so the change is one call, and what
- * "change" answers is the answer.
+ * The range must be physically contiguous pages of a window: a start or a
+ * length that is not on a page boundary, or pages that are not physically
+ * contiguous, refuse the whole range with EINVAL before anything is changed,
+ * as does an empty range or one that wraps.  Every page of it must be mapped
+ * and be a window: one that is not, a page of RAM or one that a driver keeps
+ * among them, refuses it too.  Two windows that are physically adjacent are
+ * not told apart, so the caller must own the mapping of the whole range.  The
+ * mapping must be one that was asked as write-combining, which is what the
+ * attribute below is the attribute of; a register mapping is not.  With the
+ * mappings off ("active" false) the attribute of every entry stays as it is,
+ * and only the permission changes.  The attribute is the same for every page
+ * of a range of windows, so the change is one call, and what "change" answers
+ * is the answer.
  */
 static __inline int
 pcie_protect_runs(const struct pcie_attrs *a, bool active,
     const struct pcie_protect_ops *ops, uint64_t va, uint64_t size,
     enum pcie_mapping_access access)
 {
-	uint64_t base, end, pa;
+	uint64_t base, end, pa, first_pa;
 
-	base = va & ~(uint64_t)PAGE_MASK;
-	end = (va + size + PAGE_MASK) & ~(uint64_t)PAGE_MASK;
-	if (size == 0 || va + size < va || end < base)
+	if (size == 0 || va + size < va ||
+	    (va & PAGE_MASK) != 0 || (size & PAGE_MASK) != 0)
 		return (EINVAL);
+	base = va;
+	end = va + size;
+	first_pa = 0;
 	for (va = base; va < end; va += PAGE_SIZE) {
 		pa = ops->kextract(va);
 		if (pa == PCIE_PROTECT_NOT_MAPPED || !ops->is_window(pa))
 			return (EINVAL);
+		if (va == base)
+			first_pa = pa;
+		/* The pages of a window are contiguous; another's are not. */
+		else if (pa != first_pa + (va - base))
+			return (EINVAL);
 	}
-	return (ops->change(base, end - base, access, active ?
+	return (ops->change(base, size, access, active ?
 	    pcie_memattr_policy(a, a->write_combining, access, false,
 	    false) : PCIE_ATTR_UNCHANGED));
 }

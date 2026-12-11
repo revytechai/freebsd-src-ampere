@@ -219,8 +219,11 @@ bool	pcie_entry_allowed(vm_memattr_t attr, vm_paddr_t pa, bool writable);
  * Give the kernel mapping of [va, va + size), which maps a window and nothing
  * else, the permission of "prot" and the attribute that goes with it, in one
  * pass: no entry is writable with the read attribute, even while the change
- * is made.  EINVAL for a range that is not mapped, or has RAM or a range that
- * a driver keeps in it.  Whole pages.
+ * is made.  "va" and "size" must be multiples of PAGE_SIZE.  EINVAL for pages
+ * that are not physically contiguous, for a page that is not mapped, and for a
+ * page of RAM or a range that a driver keeps.  The caller must own the mapping
+ * of the whole range: two windows that are physically adjacent are not told
+ * apart.
  */
 int	pcie_window_protect(void *va, vm_size_t size, vm_prot_t prot);
 /*
