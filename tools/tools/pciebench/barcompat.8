@@ -79,8 +79,19 @@ refused with
 .Dv SIGSEGV
 and writes nothing.
 .Pp
-The tool needs no kernel source and runs on arm64 and on amd64; on amd64 an
-unaligned access is always served and the rows say so.
+The tool needs no kernel source and runs on arm64 and on amd64.
+An aligned load is served through every attribute, so the outcome is
+.Li served
+and the memory-type field is empty; a fault on any load has the memory-type
+field
+.Li device .
+An unaligned load has the memory-type field
+.Li normal
+only where the kernel counts the accesses it serves for programs; on amd64, and
+on an arm64 kernel that does not count them, the outcome is
+.Li served
+and the memory-type field is empty, because a kernel that serves the access may
+be serving a Device mapping too.
 .Pp
 The options are:
 .Bl -tag -width indent
@@ -106,8 +117,8 @@ The class says how a comparison treats a difference:
 rows must be identical;
 .Li until the EL0 fixup
 rows are the unaligned accesses through a mapping that can write, which a Device
-mapping refuses until the kernel serves them for the program, and so are allowed
-to differ and are listed;
+mapping refuses until the kernel serves them for the program (at exception
+level 0, EL0), and so are allowed to differ and are listed;
 .Li granted word
 rows carry the attribute the request returns, which a series documents as the
 attribute the mapping got.
@@ -128,6 +139,11 @@ Print the version.
 It exits 64 for a wrong option and 69 when
 .Pa /dev/pci
 cannot be opened; it must be run as root.
+It exits 1 when no BAR was run: either no display device with a prefetchable
+BAR of two windows was found, or one or more eligible BARs were found and none
+could be run (too small, not readable, or another reason), and standard error
+names each BAR and its reason.
+A run that tested nothing is not taken for a run that passed.
 .Sh SEE ALSO
 .Xr pcie_device_mappings 4 ,
 .Xr pciebench 8 ,

@@ -17,7 +17,9 @@
  * It needs root, and skips when there is no BAR to map.  It stores only when
  * the configuration variable allow_write names the BAR (domain:bus:slot:
  * function:register, as pciebench --allow-write does), and only through a
- * mapping the kernel gave a Device attribute.
+ * mapping the kernel gave a Device attribute; without allow_write, or under a
+ * Normal grant, the store rows are "not run", and the test still checks the
+ * mapping and the loads, which hold on every kernel.
  */
 
 #include <sys/types.h>
@@ -114,6 +116,13 @@ ATF_TC_BODY(window_mapping_rules, tc)
 	memset(&bar, 0, sizeof(bar));
 	compat_run_bar(fd, &f.t, &bar, compat_have_counter());
 	ATF_REQUIRE(bar.run);
+	/* The mapping is granted, and its aligned loads are served. */
+	r = row(&bar, "map.ro.plain");
+	ATF_REQUIRE(r != NULL);
+	ATF_CHECK(r->outcome == COMPAT_OK);
+	r = row(&bar, "load.aligned.ro");
+	ATF_REQUIRE(r != NULL);
+	ATF_CHECK(r->outcome == COMPAT_SERVED);
 	/* The kernel never writes into a window that cannot be written. */
 	r = row(&bar, "kernel.read_into_readonly");
 	ATF_REQUIRE(r != NULL);

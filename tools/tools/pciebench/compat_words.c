@@ -122,3 +122,13 @@ compat_word_last(struct compat_bar *bar, const char *word)
 		strlcpy(bar->row[bar->nrows - 1].word, word,
 		    sizeof(bar->row[0].word));
 }
+
+bool
+compat_any_run(const struct compat_result *r)
+{
+
+	for (size_t i = 0; i < r->nbars; i++)
+		if (r->bar[i].run && r->bar[i].nrows > 0)
+			return (true);
+	return (false);
+}

@@ -1,7 +1,7 @@
 {
   "$schema": "https://json-schema.org/draft/2020-12/schema",
-  "$id": "pciebench.compat/1.0.0",
-  "title": "pciebench.compat 1.0.0",
+  "$id": "pciebench.compat/1.1.0",
+  "title": "pciebench.compat 1.1.0",
   "description": "What an application sees through the windows of the BARs, as barcompat --json prints it, row by row.  Additive changes bump the minor version; any other change is a new major version.",
   "type": "object",
   "additionalProperties": false,

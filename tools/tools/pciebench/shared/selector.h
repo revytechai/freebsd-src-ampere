@@ -19,6 +19,7 @@
 #else
 #include <stdbool.h>
 #include <stdint.h>
+#include <stdio.h>
 #include <stdlib.h>
 #endif
 
@@ -27,6 +28,16 @@
 #define	SEL_BUS_MAX	255
 #define	SEL_SLOT_MAX	31
 #define	SEL_FUNC_MAX	7
+
+/* Write a selector as "domain:bus:slot:function". */
+static inline void
+sel_fields_format(uint32_t domain, uint8_t bus, uint8_t slot, uint8_t func,
+    char *buf, size_t len)
+{
+
+	snprintf(buf, len, "%u:%u:%u:%u", (unsigned)domain, (unsigned)bus,
+	    (unsigned)slot, (unsigned)func);
+}
 
 /* Read a selector; false if it is not four decimal fields within range. */
 static inline bool

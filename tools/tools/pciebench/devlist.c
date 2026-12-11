@@ -25,9 +25,8 @@ void
 sel_format(const struct pcisel *sel, char *buf, size_t len)
 {
 
-	snprintf(buf, len, "%u:%u:%u:%u", (unsigned)sel->pc_domain,
-	    (unsigned)sel->pc_bus, (unsigned)sel->pc_dev,
-	    (unsigned)sel->pc_func);
+	sel_fields_format(sel->pc_domain, sel->pc_bus, sel->pc_dev,
+	    sel->pc_func, buf, len);
 }
 
 bool

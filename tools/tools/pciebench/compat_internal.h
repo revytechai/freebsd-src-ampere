@@ -66,6 +66,13 @@ bool	compat_may_probe_store(const struct compat_ctx *c,
 /* The access, guarded; a load also says the memory type it saw. */
 struct compat_probe	compat_do(const struct compat_ctx *c,
 	    const struct compat_view *v, enum compat_access kind);
+/*
+ * The memory type an unaligned load says, from the kernel's count of the
+ * accesses it served for programs: Device when the count advanced, Normal
+ * when it did not, none when there is no count or it went backwards.
+ */
+enum compat_memtype	compat_memtype_from_counter(uint64_t before,
+	    uint64_t after, bool counted);
 /* The same, at an address given: the window of another mapping or a page. */
 struct compat_probe	compat_do_at(const struct compat_ctx *c, uintptr_t addr,
 	    enum compat_access kind);

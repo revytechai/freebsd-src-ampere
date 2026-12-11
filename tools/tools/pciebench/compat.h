@@ -28,9 +28,9 @@
 
 /* The version of the document the suite writes, as a string. */
 #define	COMPAT_SCHEMA_NAME	"pciebench.compat"
-#define	COMPAT_SCHEMA_VERSION	"1.0.0"
+#define	COMPAT_SCHEMA_VERSION	"1.1.0"
 #define	COMPAT_TOOL_NAME	"barcompat"
-#define	COMPAT_TOOL_VERSION	"1.0.0"
+#define	COMPAT_TOOL_VERSION	"1.1.0"
 
 #define	COMPAT_ID_MAX		64
 #define	COMPAT_DETAIL_MAX	160
@@ -124,6 +124,11 @@ const char	*compat_errno_name(int err, char *buf, size_t len);
 /* The word of a row: the outcome, or the name of its errno. */
 const char	*compat_row_word(const struct compat_row *r, char *buf,
 		    size_t len);
+/* Did any BAR of the run run?  A run with none has nothing to test. */
+bool	compat_any_run(const struct compat_result *r);
+/* Print the document, and return the exit status of a run. */
+int	compat_finish(const struct compat_result *r, const struct hostinfo *h,
+	    bool json, FILE *out, FILE *err);
 
 /* Give the last row a word of its own (a granted attribute is not an outcome). */
 void	compat_word_last(struct compat_bar *bar, const char *word);

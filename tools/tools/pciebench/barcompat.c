@@ -67,7 +67,8 @@ usage(FILE *out)
 	    "                   store into the last window of this BAR; at most %d\n"
 	    "  -V, --version    print the version\n"
 	    "Exit status: 0 on success, 64 on a wrong option, 69 when /dev/pci "
-	    "cannot be\nopened, 1 on other errors.\n",
+	    "cannot be\nopened, 1 on other errors, including a run that tested "
+	    "no BAR.\n",
 	    COMPAT_SCHEMA_NAME, COMPAT_SCHEMA_VERSION, WRITE_TARGETS_MAX);
 }
 
@@ -154,7 +155,7 @@ main(int argc, char **argv)
 	struct hostinfo h;
 	static struct compat_result r;
 	bool json = false;
-	int fd, error;
+	int fd, error, status = EXIT_SUCCESS;
 
 	parse(&o, &json, argc, argv);
 	hostinfo_read(&h);
@@ -183,11 +184,8 @@ main(int argc, char **argv)
 		if (dl.dev[d].display && (!o.have_dev ||
 		    sel_equal(&dl.dev[d].sel, &o.dev)))
 			run_device(fd, &o, &dl.dev[d], &r);
-	if (json)
-		compat_report_json(stdout, &r, &h);
-	else
-		compat_report_text(stdout, &r);
+	status = compat_finish(&r, &h, json, stdout, stderr);
 	devlist_free(&dl);
 	close(fd);
-	return (EXIT_SUCCESS);
+	return (status);
 }

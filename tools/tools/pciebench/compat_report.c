@@ -10,9 +10,11 @@
  * pciebench.compat) and a table of the rows.  Both are written from the result.
  */
 
+#include <stdlib.h>
 #include <string.h>
 
 #include "compat.h"
+#include "shared/selector.h"
 #include "jsonw.h"
 #include "report_head.h"
 
@@ -90,7 +92,8 @@ compat_report_text(FILE *out, const struct compat_result *r)
 	for (size_t i = 0; i < r->nbars; i++) {
 		const struct compat_bar *b = &r->bar[i];
 
-		sel_format(&b->sel, selstr, sizeof(selstr));
+		sel_fields_format(b->sel.pc_domain, b->sel.pc_bus,
+		    b->sel.pc_dev, b->sel.pc_func, selstr, sizeof(selstr));
 		fprintf(out, "pci%s reg %d:%s%s\n", selstr, b->reg,
 		    b->run ? "" : " not run: ", b->run ? "" : b->why);
 		for (size_t k = 0; k < b->nrows; k++)
@@ -99,4 +102,41 @@ compat_report_text(FILE *out, const struct compat_result *r)
 			    compat_memtype_word(b->row[k].memtype),
 			    b->row[k].detail);
 	}
+}
+
+/*
+ * The document of a run and its exit status: success, or a failure with the
+ * reason on the error stream when no BAR ran.
+ */
+int
+compat_finish(const struct compat_result *r, const struct hostinfo *h,
+    bool json, FILE *out, FILE *err)
+{
+
+	if (json)
+		compat_report_json(out, r, h);
+	else
+		compat_report_text(out, r);
+	if (compat_any_run(r))
+		return (EXIT_SUCCESS);
+	if (r->nbars == 0) {
+		fprintf(err, "barcompat: no display device with a prefetchable "
+		    "BAR of two windows was found (see pciebench --list)\n");
+		return (EXIT_FAILURE);
+	}
+	/* One line per BAR that was found and did not run, then the remedy. */
+	for (size_t i = 0; i < r->nbars; i++) {
+		const struct compat_bar *b = &r->bar[i];
+		char sel[SEL_TEXT_MAX];
+
+		if (b->run && b->nrows > 0)
+			continue;
+		sel_fields_format(b->sel.pc_domain, b->sel.pc_bus,
+		    b->sel.pc_dev, b->sel.pc_func, sel, sizeof(sel));
+		fprintf(err, "barcompat: pci%s reg %d could not be run: %s\n",
+		    sel, b->reg, b->run ? "no row was recorded" : b->why);
+	}
+	fprintf(err, "barcompat: no BAR was tested; fix the reason above or "
+	    "select another display device (see pciebench --list)\n");
+	return (EXIT_FAILURE);
 }

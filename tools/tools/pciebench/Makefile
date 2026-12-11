@@ -50,7 +50,8 @@ TESTSRC_barrw=	${BARSRCS} report_text.c bench.c devlist.c stats.c
 TESTSRC_baralias=	${BARSRCS} report_text.c bench.c devlist.c stats.c
 TESTSRC_barcopy=	${BARSRCS} report_text.c bench.c devlist.c stats.c
 TESTSRC_barwrite=	${BARSRCS} report_text.c bench.c devlist.c stats.c
-TESTSRC_compat=	${COMPATSRCS} guard.c baraccess.c barattr.c
+TESTSRC_compat=	${COMPATSRCS} compat_report.c jsonw.c report_head.c \
+		version.c guard.c baraccess.c barattr.c
 TESTSRC_writepat=	${BARSRCS} report_text.c bench.c devlist.c stats.c
 TESTSRC_seriesnames=	stats.c
 TESTSRC_keepplan=	stats.c

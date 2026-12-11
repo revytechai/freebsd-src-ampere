@@ -153,11 +153,34 @@ compat_have_counter(void)
 	return (counter_read(&v));
 }
 
+enum compat_memtype
+compat_memtype_from_counter(uint64_t before, uint64_t after, bool counted)
+{
+
+	if (!counted)
+		return (COMPAT_MEMTYPE_NONE);
+	if (after > before)
+		return (COMPAT_MEMTYPE_DEVICE);
+	if (after == before)
+		return (COMPAT_MEMTYPE_NORMAL);
+	/* The counter went backwards: it is not comparable across the read. */
+	return (COMPAT_MEMTYPE_NONE);
+}
+
 static bool
 is_load(enum compat_access kind)
 {
 
 	return (kind == ACCESS_LOAD_ALIGNED || kind == ACCESS_LOAD_UNALIGNED_8 ||
+	    kind == ACCESS_LOAD_UNALIGNED_PAIR);
+}
+
+/* An unaligned load: the only access whose being served can say Normal. */
+static bool
+is_unaligned_load(enum compat_access kind)
+{
+
+	return (kind == ACCESS_LOAD_UNALIGNED_8 ||
 	    kind == ACCESS_LOAD_UNALIGNED_PAIR);
 }
 
@@ -174,9 +197,20 @@ compat_do_at(const struct compat_ctx *c, uintptr_t addr,
 	if (served) {
 		if (is_load(kind)) {
 			r.outcome = COMPAT_SERVED;
-			r.memtype = COMPAT_MEMTYPE_NORMAL;
-			if (counted && counter_read(&after) && after > before)
-				r.memtype = COMPAT_MEMTYPE_DEVICE;
+			r.memtype = COMPAT_MEMTYPE_NONE;
+			/*
+			 * An unaligned load that is served says Normal only
+			 * where the kernel counts the accesses it served for
+			 * the program: a kernel that serves them without a
+			 * counter may be serving a Device mapping too (the EL0
+			 * fixup), so the row says nothing there.  An aligned
+			 * load is served through every attribute, so it never
+			 * says a memory type; only its fault does.
+			 */
+			if (is_unaligned_load(kind) && counted &&
+			    counter_read(&after))
+				r.memtype = compat_memtype_from_counter(before,
+				    after, true);
 		} else if (kind == ACCESS_STORE_ALIGNED && !j.ok) {
 			r.outcome = COMPAT_CHANGED;	/* read back differently */
 		}
@@ -260,5 +294,6 @@ compat_may_probe_store(const struct compat_ctx *c, const struct compat_view *v)
 {
 
 	return (c->t->may_write && v->base != NULL &&
-	    v->access == MAP_ACCESS_READ_ONLY);
+	    v->access == MAP_ACCESS_READ_ONLY &&
+	    bar_attr_is_device(v->granted));
 }
