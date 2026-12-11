@@ -19,7 +19,6 @@
 
 #include <sys/ioctl.h>
 #include <sys/mman.h>
-#include <sys/sysctl.h>
 #include <sys/types.h>
 #include <sys/pciio.h>
 
@@ -33,7 +32,6 @@
 #include "pciebench.h"
 #include "shared/copyshape.h"
 #include "shared/seriesnames.h"
-#include "shared/sysnum.h"
 #include "shared/writepat.h"
 
 /* Copies of one shape in a timed pass: enough to time, few enough to be brief. */
@@ -100,19 +98,8 @@ copy_do(void *arg)
 static bool
 copy_fixups_user(uint64_t *out)
 {
-	char name[SYSCTL_NAME_MAX];
-	uint64_t raw = 0;
-	size_t len;
 
-	for (size_t which = 0; which < SERIES_PREFIXES; which++) {
-		if (!series_name(name, sizeof(name), which,
-		    COPY_FIXUPS_SUFFIX))
-			continue;
-		len = sizeof(raw);
-		if (sysctlbyname(name, &raw, &len, NULL, 0) == 0)
-			return (sysctl_number(&raw, len, out));
-	}
-	return (false);
+	return (series_sysctl_number(COPY_FIXUPS_SUFFIX, out));
 }
 
 static void

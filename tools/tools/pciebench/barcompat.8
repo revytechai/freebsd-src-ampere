@@ -1,0 +1,136 @@
+.\"-
+.\" SPDX-License-Identifier: BSD-2-Clause
+.\"
+.\" Copyright (c) 2026 REVYTECH, Inc.
+.\" Copyright (c) 2026 Mark LaPointe
+.\"
+.Dd December 10, 2026
+.Dt BARCOMPAT 8
+.Os
+.Sh NAME
+.Nm barcompat
+.Nd what an application sees through the windows of PCIe BARs, as words
+.Sh SYNOPSIS
+.Nm
+.Op Fl -json
+.Op Fl -device Ar domain:bus:slot:function
+.Op Fl -allow-write Ar domain:bus:slot:function:register
+.Nm
+.Fl V
+.Sh DESCRIPTION
+The
+.Nm
+utility maps the last window of each prefetchable memory BAR of the display
+devices, as an application does through
+.Dv PCIOCBARMMAP ,
+and records what the application observes, row by row, as one word each:
+whether a request for a mapping is granted and with which errno it is refused;
+the attribute the kernel says it gave; whether loads of one to sixteen bytes,
+an unaligned load and an unaligned load pair are served; whether stores of every
+width read back, whether the
+.Xr memcpy 3
+of a page, at an aligned offset and at offset one, and the
+.Xr memset 3
+of a page go through; what
+.Xr mprotect 2
+adding and removing write, a
+.Xr fork 2 ,
+.Xr mlock 2 ,
+and a read of
+.Xr read 2
+into the window do; whether pages of a window are made into superpages; and
+what a request on
+.Pa /dev/pci
+opened for reading only returns.
+.Pp
+The rows say what a program sees, never whether a kernel is right.
+Two kernels are compared with
+.Xr pciebench-compare 8
+and its
+.Fl -compat
+mode, which says whether an application that worked on the first still works
+on the second.
+.Pp
+An unaligned access is how a program learns the memory type of its mapping:
+a mapping of Normal memory serves it, a mapping of Device memory refuses it with
+.Dv SIGBUS .
+Every row that makes one records, beside its outcome, the memory type that this
+says
+.Pq Li normal No or Li device ;
+where the kernel counts the accesses it serves for programs (the
+.Va align_fixups_user
+sysctl of the Device mappings, under
+.Va hw.pci.device_mappings
+or, on the older kernel,
+.Va machdep.pcie_device_mappings ) ,
+a served access that was counted says Device.
+.Pp
+Nothing is written, except into a BAR that
+.Fl -allow-write
+names, and there only through a mapping that the kernel gave a Device attribute
+(a store through a Normal mapping of a window is the case of the erratum and is
+never made): on a kernel that gives the mapping a Normal attribute the rows that
+store are
+.Dq not run .
+The stores go into the last window of the BAR, and only into BARs of a display
+device that no driver but the display stub owns.
+A store is also tried through a mapping that cannot write, to show that it is
+refused with
+.Dv SIGSEGV
+and writes nothing.
+.Pp
+The tool needs no kernel source and runs on arm64 and on amd64; on amd64 an
+unaligned access is always served and the rows say so.
+.Pp
+The options are:
+.Bl -tag -width indent
+.It Fl -json
+One JSON document, schema
+.Li pciebench.compat
+(version in the document, as an object with the string and its three parts),
+in
+.Pa schema/ .
+Each row has an
+.Li id ,
+an
+.Li outcome
+word, the
+.Li memory_type
+.Pq Li none , normal , device ,
+a
+.Li class
+and a
+.Li detail .
+The class says how a comparison treats a difference:
+.Li same
+rows must be identical;
+.Li until the EL0 fixup
+rows are the unaligned accesses through a mapping that can write, which a Device
+mapping refuses until the kernel serves them for the program, and so are allowed
+to differ and are listed;
+.Li granted word
+rows carry the attribute the request returns, which a series documents as the
+attribute the mapping got.
+.It Fl -device Ar domain:bus:slot:function
+Only this device, in decimal.
+.It Fl -allow-write Ar domain:bus:slot:function:register
+Allow the stores into the last window of this BAR; repeat for more, at most
+eight.
+The register is the BAR offset that
+.Xr pciebench 8
+.Fl -list
+prints.
+.It Fl V , Fl -version
+Print the version.
+.El
+.Sh EXIT STATUS
+.Ex -std
+It exits 64 for a wrong option and 69 when
+.Pa /dev/pci
+cannot be opened; it must be run as root.
+.Sh SEE ALSO
+.Xr pcie_device_mappings 4 ,
+.Xr pciebench 8 ,
+.Xr pciebench-compare 8
+.Sh AUTHORS
+.An Mark LaPointe

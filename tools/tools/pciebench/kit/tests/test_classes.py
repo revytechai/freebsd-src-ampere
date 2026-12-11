@@ -15,7 +15,11 @@ fx = kitpath.load("fixtures")
 GPU = (13, 1, 0, 0, 0x10de, 0x2d04)
 NIC = (2, 2, 0, 0, 0x14e4, 0x1752)
 NEW = (12, 3, 0, 0, 0x1002, 0x7480)
-FIRST = "bar.pci13:1:0:0.reg20.wc.stream_bw_first"
+# The first pass over a window through a mapping that can write is a cost of the
+# fix; through one that cannot it is not (WC_FIRST).
+FIRST = "bar.pci13:1:0:0.reg20.rw.stream_bw_first"
+WC_FIRST = "bar.pci13:1:0:0.reg20.wc.stream_bw_first"
+UC_FIRST = "bar.pci13:1:0:0.reg20.uc.stream_bw_first"
 SECOND = "bar.pci13:1:0:0.reg20.wc.stream_bw_second"
 WRITE8 = "bar.pci13:1:0:0.reg20.wc.write_bw_8"
 WRITE16 = "bar.pci13:1:0:0.reg20.uc.write_bw_16"
@@ -42,11 +46,22 @@ def run(argv):
 
 class ClassTest(unittest.TestCase):
     def test_which_measures_the_fix_changes(self):
-        changed = (FIRST, WRITE8, WRITE16, KMOD_FIRST, KMOD_UNALIGNED, CONSOLE,
-                   "kmod.13:1:0:0.reg20.uc_stream_first_kibps",
+        changed = (FIRST, WRITE8, WRITE16, KMOD_UNALIGNED, CONSOLE,
+                   "bar.pci13:1:0:0.reg20.rw.stream_bw_second",
+                   "bar.pci13:1:0:0.reg20.rw.random_latency",
+                   "bar.pci13:1:0:0.reg20.rw.libc_memset_kibps",
+                   "kmod.13:1:0:0.reg20.wc_stream_first_ldp16_kibps",
+                   "kmod.13:1:0:0.reg20.wc_stream_second_ldp16_kibps",
+                   "kmod.13:1:0:0.reg20.copy_toio_matched_kibps",
+                   "kmod.13:1:0:0.reg20.copy_fromio_mismatched_kibps",
+                   "kmod.13:1:0:0.reg20.copy_memset_mismatched_kibps",
+                   "kmod.13:1:0:0.reg20.copy_fixups_mismatched",
                    "kmod.13:1:0:0.reg20.wc_write16_kibps",
                    "kmod.13:1:0:0.reg20.wc_unaligned_fixups")
         unchanged = (SECOND, LATENCY, MISMATCHES, NIC_ID, TOTAL_ID, "ram.copy",
+                     WC_FIRST, UC_FIRST, KMOD_FIRST,
+                     "kmod.13:1:0:0.reg20.uc_stream_first_kibps",
+                     "bar.pci13:1:0:0.reg20.dev.alias_readback_matches",
                      "exec.loop", "kmod.13:1:0:0.reg20.wc_stream_second_kibps",
                      "kmod.13:1:0:0.reg20.wc_memcpy_kibps",
                      "kmod.13:1:0:0.reg20.wc_map_ps",
@@ -92,6 +107,102 @@ class Base(unittest.TestCase):
 
     def compare(self, base, series, *flags):
         return run(list(flags) + base + ["--"] + series)
+
+
+def kmod_doc(runs):
+    """One probe's runs, each a dict of the values of one run of the module."""
+    return {"schema": {"name": "pciebench.kmod-result",
+                       "version": fx.version("1.0.0")},
+            "probes": [{"device": "13:1:0:0", "bar": 20, "runs": [
+                {"run": i, "phase": "aligned", "status": "ok", "values": v}
+                for i, v in enumerate(runs)]}]}
+
+
+class ReadViewTest(Base):
+    """A mapping that cannot write reads as fast as before; what needs a mapping
+    that can write is a cost, and a kernel with a copy of its own makes no
+    unaligned access in it."""
+    def test_the_first_pass_of_a_mapping_that_cannot_write_is_judged(self):
+        base = self.boots("A", [GPU], [[(WC_FIRST, 21, 1), (UC_FIRST, 21, 1)]] * 3)
+        series = self.boots("B", [GPU], [[(WC_FIRST, 14, 1),
+                                          (UC_FIRST, 21, 1)]] * 3)
+        rc, text = self.compare(base, series)
+        self.assertEqual(rc, 1)
+        self.assertIn(WC_FIRST + " slower", text.splitlines()[0])
+        self.assertNotIn(UC_FIRST + " slower", text.splitlines()[0])
+
+    def test_the_read_write_first_pass_is_still_a_cost(self):
+        base = self.boots("A", [GPU], [[(WC_FIRST, 21, 1), (FIRST, 21, 1)]] * 3)
+        series = self.boots("B", [GPU], [[(WC_FIRST, 21, 1),
+                                          (FIRST, 14, 1)]] * 3)
+        rc, text = self.compare(base, series)
+        self.assertEqual(rc, 0, text.splitlines()[0])
+        self.assertIn(FIRST, text.split("Cost of the Device mappings")[1])
+
+    def copy_boots(self, prefix, matched, mismatched, framework=None,
+                   fixups=0):
+        runs = []
+        for _ in range(3):
+            v = {"copy_toio_matched_kibps": str(matched),
+                 "copy_toio_mismatched_kibps": str(mismatched),
+                 "copy_fixups_mismatched": str(fixups)}
+            if framework is not None:
+                v["copy_framework"] = framework
+            runs.append(dict(v))
+        return self.boots(prefix, [GPU], [[(SECOND, 73, 2)]] * 3,
+                          kmod=[kmod_doc(runs)] * 3)
+
+    def test_the_copies_are_costs_with_the_factor_of_their_alignment(self):
+        base = self.copy_boots("A", 140000, 10000)
+        series = self.copy_boots("B", 140000, 70000)
+        rc, js = self.compare(base, series, "--json")
+        doc = json.loads(js)
+        row = [c for c in doc["costs"] if c["id"].endswith(
+            "copy_toio_mismatched_kibps")][0]
+        self.assertEqual(row["class"], "changed_by_fix")
+        self.assertAlmostEqual(row["matched_over_mismatched"]["base"], 14.0)
+        self.assertAlmostEqual(row["matched_over_mismatched"]["series"], 2.0)
+        rc, text = self.compare(base, series)
+        self.assertEqual(rc, 0, text.splitlines()[0])
+        self.assertIn("matched/mismatched: base x14.00, series x2.00", text)
+
+    def test_a_kernel_with_its_own_copy_must_make_no_unaligned_access(self):
+        base = self.copy_boots("A", 140000, 10000, "no", 64)
+        series = self.copy_boots("B", 140000, 140000, "yes", 4)
+        rc, text = self.compare(base, series)
+        self.assertEqual(rc, 1)
+        self.assertIn("copy_fixups_mismatched is 4", text.splitlines()[0])
+        rc, js = self.compare(base, series, "--json")
+        self.assertEqual(json.loads(js)["status"], "fail")
+        self.assertEqual(json.loads(js)["copy_fixups"][0]["median"], 4)
+
+    def test_without_its_own_copy_the_fixups_are_a_cost_only(self):
+        base = self.copy_boots("A", 140000, 10000, "no", 64)
+        series = self.copy_boots("B", 140000, 10000, "no", 64)
+        rc, text = self.compare(base, series)
+        self.assertEqual(rc, 0, text.splitlines()[0])
+        series = self.copy_boots("C", 140000, 140000, "yes", 0)
+        rc, text = self.compare(base, series)
+        self.assertEqual(rc, 0, text.splitlines()[0])
+
+    def test_the_sixteen_byte_first_pass_has_its_own_cold_window(self):
+        e = devcompare.kmod_entries(kmod_doc([
+            {"wc_stream_first_ldp16_kibps": "26000",
+             "ldp16_windows_fresh": "1"},
+            {"wc_stream_first_ldp16_kibps": "70000",
+             "ldp16_windows_fresh": "0"},
+            {"wc_stream_first_ldp16_kibps": "26500",
+             "ldp16_windows_fresh": "1"}]))
+        m = e["kmod.13:1:0:0.reg20.wc_stream_first_ldp16_kibps"]
+        self.assertEqual((m["median"], m["spread"]), (26250, 500))
+        self.assertEqual(m["unit"], "KiB/s")
+
+    def test_the_counts_of_the_copies_have_a_unit_and_no_direction(self):
+        e = devcompare.kmod_entries(kmod_doc([
+            {"copy_fixups_matched": "0", "copy_fixups_mismatched": "64"}]))
+        m = e["kmod.13:1:0:0.reg20.copy_fixups_mismatched"]
+        self.assertEqual(m["unit"], "count")
+        self.assertEqual(m["direction"], "neutral")
 
 
 class CostTest(Base):

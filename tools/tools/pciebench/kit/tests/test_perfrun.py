@@ -29,7 +29,8 @@ class PerfRunTest(unittest.TestCase):
     def test_each_option_is_passed_once(self):
         with open(SCRIPT) as f:
             text = f.read()
-        for option in ("--devperf", "--inventory", "--kmod", "--pciebench"):
+        for option in ("--devperf", "--inventory", "--kmod", "--pciebench",
+                       "--barcompat"):
             self.assertEqual(text.count(option + " "), 1, option)
 
     def test_the_runs_of_a_test_boot_write_into_the_display_bars(self):

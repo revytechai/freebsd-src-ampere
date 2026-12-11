@@ -5,7 +5,7 @@
 #   run_perf.py RESULTS-DIR [--label L] [--pciebench PATH] [--kmod PATH]
 #               [--runs N] [--kmod-runs N] [--span BYTES] [--no-kmod]
 #               [--no-unaligned] [--devperf PATH] [--devperf-runs N]
-#               [--inventory DIR] [--writes]
+#               [--inventory DIR] [--writes] [--barcompat PATH] [--no-compat]
 #
 # It never writes to a device unless --writes is given: pciebench reads, and the
 # kernel probe reads; the only sysctls it writes are the inputs of the probe,
@@ -20,7 +20,10 @@
 # file is written whole and renamed into place, so that a panic in the last
 # step leaves the earlier results on disk.  The unaligned loop, the one that
 # exercises the alignment emulation of a kernel that has it, runs last for that
-# reason.  The directory holds meta.json, devices.json, pciebench.json, kmod.json,
+# reason.  After pciebench the compatibility suite runs on every boot
+# (barcompat --json, with --allow-write for the probed BARs under --writes),
+# saved as compat.json; --no-compat leaves it out.  The directory holds
+# meta.json, devices.json, pciebench.json, compat.json, kmod.json,
 # summary.txt (the text summary), status.json and, at the end, the file "done"
 # ("ok" or "failed").  Exit 0 if
 # every step worked, 1 if one failed, 2 for a wrong option.
@@ -52,12 +55,14 @@ CFG_PASSES = 64
 DEFAULT_SPAN = 4 * 1024 * 1024
 DEFAULT_MAP_LOOPS = 2000
 DEFAULT_UNALIGNED_LOADS = 20000
-RESULT_FILES = ("pciebench.json", "pciebench-kept.json", "kmod.json",
+RESULT_FILES = ("pciebench.json", "pciebench-kept.json", "compat.json", "kmod.json",
                 "meta.json", "devices.json", "devperf.json", "kernel_maps.txt")
 SERIES_ACTIVE_SUFFIX = ".active"
 KERNEL_MAPS_SYSCTL = "vm.pmap.kernel_maps"
 KERNEL_MAPS_FILE = "kernel_maps.txt"
 KEPT_FILE = "pciebench-kept.json"
+COMPAT_FILE = "compat.json"
+COMPAT_PROGRAM = "barcompat"
 KEEP_OFF = "off"
 KEEP_ON = "on"
 WRITES_ON = "on"
@@ -92,10 +97,12 @@ def parse_options(argv):
             "devperf": None, "devperf_runs": DEFAULT_DEVPERF_RUNS,
             "inventory": None,
             "span": DEFAULT_SPAN, "no_kmod": False, "no_unaligned": False,
-            "writes": False, "dir": None}
+            "writes": False, "dir": None, "barcompat": None,
+            "no_compat": False}
     flags = {"--no-kmod": "no_kmod", "--no-unaligned": "no_unaligned",
-             "--writes": "writes"}
+             "--writes": "writes", "--no-compat": "no_compat"}
     values = {"--label": ("label", str), "--pciebench": ("pciebench", str),
+              "--barcompat": ("barcompat", str),
               "--kmod": ("kmod", str), "--devperf": ("devperf", str),
               "--devperf-runs": ("devperf_runs", int),
               "--inventory": ("inventory", str), "--runs": ("runs", int),
@@ -330,6 +337,23 @@ class Run:
         write_json(self.dir, "pciebench.json", json.loads(text))
         return 0, ""
 
+    def barcompat_path(self):
+        """The compatibility suite: named, or next to pciebench."""
+        if self.opts["barcompat"]:
+            return self.opts["barcompat"]
+        return os.path.join(os.path.dirname(self.opts["pciebench"]),
+                            COMPAT_PROGRAM)
+
+    def do_compat(self):
+        cmd = [self.barcompat_path(), "--json"]
+        if self.opts["writes"] and self.devices:
+            cmd += allow_write_args(probes_of(self.devices))
+        rc, text = self.execute(cmd)
+        if rc != 0:
+            return rc, text.strip()
+        write_json(self.dir, COMPAT_FILE, json.loads(text))
+        return 0, ""
+
     def do_devperf(self):
         cmd = ["python3", self.opts["devperf"], "--run", "--json", "--runs",
                str(self.opts["devperf_runs"]), "--install-missing"]
@@ -355,6 +379,8 @@ class Run:
         self.step("meta", self.do_meta)
         self.step("devices", self.do_list)
         self.step("pciebench", self.do_bench)
+        if not self.opts["no_compat"]:
+            self.step("compat", self.do_compat)
         if self.opts["devperf"]:
             self.step("devperf", self.do_devperf)
         if not self.opts["no_kmod"]:

@@ -35,5 +35,6 @@ kmod=$home/kmods/$tag/pciebench_kmod.ko
 [ -f "$kmod" ] || { echo "perf-run.sh: no module for $tag at $kmod" >&2; exit 2; }
 export PATH=/usr/bin:/bin:/usr/sbin:/sbin:/usr/local/bin
 exec python3 "$here/run_perf.py" "$home/results/$label" \
-    --label "$label" --pciebench "$home/bin/pciebench" --kmod "$kmod" \
+    --label "$label" --pciebench "$home/bin/pciebench" \
+    --barcompat "$home/bin/barcompat" --kmod "$kmod" \
     --devperf "$here/devperf.py" --inventory "$inventory" --writes

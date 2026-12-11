@@ -45,7 +45,11 @@ tool_check() {
 	    fn == "copy_refusal" && armed && /return \(UNAVAILABLE_NOT_WRITABLE\)/ {
 		guard = 1 }
 	    fn == "bar_copy_run" && /copy_refusal\(/ { refused = 1 }
-	    fn == "bar_copy_run" && /copy_shapes\(/ { calls++; if (!refused) bad = 1 }
+	    fn == "bar_copy_run" && /^\telse$/ { elsed = NR }
+	    fn == "bar_copy_run" && /copy_shapes\(/ {
+		calls++
+		if (!refused || NR - elsed != 1) bad = 1
+	    }
 	    END { exit (!guard || bad || calls != 1) }' "$1/barcopy.c" || \
 	    echo "barcopy.c: the copies are not behind a check for a Device attribute"
 	# The stores of the write test are called from one place, under the gate.
@@ -64,14 +68,54 @@ tool_check() {
 	fi
 }
 
+# The compatibility suite: compat_access.c is its one file that stores, and its
+# stores are made by compat_do() for the store kinds, which a row calls only
+# after compat_may_store() or compat_may_probe_store() said yes.  No other file of
+# the suite holds a pointer that can store or moves bytes.
+compat_check() {
+	grep -n 'volatile' "$1"/compat_rows_*.c "$1"/compat_run.c \
+	    "$1"/compat_report.c "$1"/compat_words.c "$1"/barcompat.c | \
+	    grep -v 'const volatile' | grep -v -E ':[0-9]+:[[:space:]]*(/\*|\*)'
+	grep -n -E 'memcpy\(|memset\(|memmove\(|write_stores_[0-9]+\(' \
+	    "$1"/compat_rows_*.c "$1"/compat_run.c "$1"/compat_report.c \
+	    "$1"/compat_words.c "$1"/barcompat.c
+	grep -n -E 'PCIIO_BAR_MMAP_RW|PROT_WRITE' "$1"/compat_rows_*.c \
+	    "$1"/compat_run.c "$1"/compat_report.c "$1"/compat_words.c \
+	    "$1"/barcompat.c | grep -v -E 'mprotect\(' | \
+	    grep -v -E ':[0-9]+:[[:space:]]*(/\*|\*)'
+	for f in "$1"/compat_rows_*.c; do
+		awk -v f="$f" '
+		    /compat_may_(probe_)?store\(/ { last = NR }
+		    /compat_do\(.*ACCESS_(STORE|LIBC)_/ && !/libc_row\(/ {
+			if (NR - last > 8)
+				print f ":" NR ": a store with no check before it"
+		    }
+		    /ACCESS_(STORE|LIBC)_/ && !/compat_do\(/ && !/libc_row\(/ && !/^[[:space:]]*(\/\*|\*)/ {
+			if (NR - last > 8)
+				print f ":" NR ": a store kind with no check before it"
+		    }' "$f"
+	done
+	# libc_row() holds the check for the three copies that it is called for.
+	grep -A6 '^libc_row(' "$1/compat_rows_access.c" | \
+	    grep -q 'compat_may_store(' || \
+	    echo "compat_rows_access.c: libc_row() makes a copy with no check"
+}
+
 kmod_check() {
+	# The files that read.  pciebench_copyw.c is the second file that stores
+	# into a window, and the only other one that may call memcpy or memset.
+	reading=$(ls "$1"/kmod/*.c | grep -v 'pciebench_copyw\.c')
 	grep -n -E 'pci_write_config|bus_write_|bus_space_write|pci_set_powerstate|pci_enable_|pci_disable_|pci_release_|memset\(|bzero\(|bcopy\(|memmove\(|atomic_(store|set|clear|add|subtract|swap|cmpset|fcmpset)' \
-	    "$1"/kmod/*.c "$1"/shared/*.h
+	    $reading "$1"/shared/*.h
+	grep -n -E 'pci_write_config|bus_write_|bus_space_write|pci_set_powerstate|pci_enable_|pci_disable_|pci_release_|bzero\(|bcopy\(|memmove\(|atomic_(store|set|clear|add|subtract|swap|cmpset|fcmpset)' \
+	    "$1"/kmod/pciebench_copyw.c
 	# Only the write file stores into a window: the volatile pointers and the
-	# stores of the pattern.
+	# stores of the pattern.  An instruction written by hand is a load pair.
 	grep -n 'volatile' "$1"/kmod/*.c "$1"/kmod/*.h "$1"/shared/stream.h | \
 	    grep -v 'const volatile' | grep -v 'pciebench_write\.c' | \
-	    grep -v '^[^:]*:[0-9]*: *\(/\*\|\*\)'
+	    grep -v '__volatile__' | grep -v '^[^:]*:[0-9]*: *\(/\*\|\*\)'
+	grep -n -E '__asm__|asm volatile|asm \(' "$1"/kmod/*.c | \
+	    grep -v -E '__asm__ __volatile__\("ldp '
 	grep -n -E 'write_stores_[0-9]+\(|__uint128_t' "$1"/kmod/*.c | \
 	    grep -v 'pciebench_write\.c'
 	if [ "$(grep -c 'pb_write_run(' "$1/kmod/pciebench_probe.c")" != 1 ] ||
@@ -79,20 +123,30 @@ kmod_check() {
 	    grep -A2 'allow_write != PB_WRITE_ON' | grep -q 'return'; then
 		echo "kmod: pb_write_run is not called once, or does not return unless allowed"
 	fi
+	# The copies into a window are made from one place: after the gate of the
+	# write test, in pb_write_run, through the Device mapping it made.
+	grep -n 'pb_copyw_run(' "$1"/kmod/*.c | grep -v 'pciebench_copyw\.c' | \
+	    awk -F: '{ n++ } END { if (n + 0 != 1) print "kmod: pb_copyw_run is called from " n + 0 " places, not one" }'
+	awk '/^pb_write_run\(/ { fn = 1 }
+	    /^}/ { fn = 0 }
+	    fn && /allow_write != PB_WRITE_ON/ { gate = NR }
+	    fn && /pb_copyw_run\(/ { if (!gate) bad = 1; calls++ }
+	    END { exit (bad || calls != 1) }' "$1/kmod/pciebench_write.c" || \
+	    echo "kmod: pb_copyw_run is not called once, after the gate of the write test"
 	grep -n '__DEVOLATILE' "$1"/kmod/*.c
 	# Every memcpy, and every use of the mapping, is one that is known to read:
 	# a copy whose source is the mapping, a cast to a const volatile pointer,
 	# the unmap, and the map itself.
-	grep -n -E 'memcpy\(' "$1"/kmod/*.c | \
-	    grep -v -E 'memcpy\(ram, m->base|memcpy\(ram2, ram|memcpy\(&v(8|32), &raw' | \
+	grep -n -E 'memcpy\(' $reading | \
+	    grep -v -E 'memcpy\(ram, m->base|memcpy\(ram2, ram|memcpy\(&v(8|32), &raw|memcpy\(ram, window, n\)' | \
 	    grep -v -E ':[0-9]+:[[:space:]]*(/\*|\*)'
 	grep -n -E '(\.|->)base' "$1"/kmod/*.c | \
-	    grep -v -E 'pmap_mapdev_attr|[ (!]=[=]? NULL|pmap_unmapdev\([a-z]+\.base|(wc|uc)\.base != NULL|memcpy\(ram, m->base|pb_granted\((wc|uc)\.base, pb\.(wc|uc)_granted|\(const volatile uint64_t \*\)|\(uintptr_t\)m->base|void[ \t]+\*base;' | \
+	    grep -v -E 'pmap_mapdev_attr|[ (!]=[=]? NULL|pmap_unmapdev\([a-z]+\.base|(wc|uc|ldp)\.base != NULL|memcpy\(ram, m->base|pb_granted\((wc|uc)\.base, pb\.(wc|uc)_granted|\(const volatile uint64_t \*\)|\(uintptr_t\)m->base|void[ \t]+\*base;|(pb_view_set|pb_pass_ldp16|pb_copy_from_window|pb_unaligned)\([a-z]+(\.|->)base,' | \
 	    grep -v -E ':[0-9]+:[[:space:]]*(/\*|\*)'
 }
 
 fail=0
-found=$(tool_check "$src"; kmod_check "$src")
+found=$(tool_check "$src"; compat_check "$src"; kmod_check "$src")
 if [ -n "$found" ]; then
 	echo "no_write: a way to write to a device is in the source:"
 	echo "$found"
@@ -108,7 +162,7 @@ try() {
 	cp -R "$src/kmod" "$src/shared" "$tmp/c/"
 	cp "$src"/*.c "$tmp/c/"
 	printf '%s\n' "$2" >> "$tmp/c/$1"
-	if [ -z "$(tool_check "$tmp/c"; kmod_check "$tmp/c")" ]; then
+	if [ -z "$(tool_check "$tmp/c"; compat_check "$tmp/c"; kmod_check "$tmp/c")" ]; then
 		echo "no_write: the check accepts: $2"
 		fail=1
 	fi
@@ -143,28 +197,62 @@ try kmod/pciebench_probe.c 'void f(device_t d) { pci_write_config(d, 4, 0, 2); }
 try kmod/pciebench_probe.c 'void f(struct pb_map *m, void *r) { memcpy(m->base, r, 8); }'
 try kmod/pciebench_probe.c 'void f(struct pb_map *m) { *(uint64_t *)m->base = 0; }'
 try kmod/pciebench_probe.c 'void f(struct pb_map wc) { *(char *)wc.base = 0; }'
+try compat_rows_access.c '
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+void f(struct compat_ctx *c, struct compat_view *v) { compat_do(c, v, ACCESS_STORE_ONE); }'
+try compat_rows_map.c 'void f(volatile int *p) { *p = 0; }'
+try compat_rows_protect.c 'void f(void *a, void *b) { memcpy(a, b, 8); }'
+try compat_report.c 'int w = PCIIO_BAR_MMAP_RW;'
+try barcompat.c 'void f(volatile uint64_t *p) { write_stores_8(p, 8, 1); }'
 # Copies that are not behind the check of the attribute must be refused too.
 rm -rf "$tmp/c"
 mkdir -p "$tmp/c"
 cp -R "$src/kmod" "$src/shared" "$tmp/c/"
 cp "$src"/*.c "$tmp/c/"
 sed 's/bar_attr_is_device(/bar_attr_is_other(/' "$src/barcopy.c" > "$tmp/c/barcopy.c"
-if [ -z "$(tool_check "$tmp/c"; kmod_check "$tmp/c")" ]; then
+if [ -z "$(tool_check "$tmp/c"; compat_check "$tmp/c"; kmod_check "$tmp/c")" ]; then
 	echo "no_write: the check accepts copies with no check of the attribute"
 	fail=1
 fi
 # The same with the check there and its refusal taken out.
 sed 's/return (UNAVAILABLE_NOT_WRITABLE);/return (UNAVAILABLE_NONE);/' \
     "$src/barcopy.c" > "$tmp/c/barcopy.c"
-if [ -z "$(tool_check "$tmp/c"; kmod_check "$tmp/c")" ]; then
+if [ -z "$(tool_check "$tmp/c"; compat_check "$tmp/c"; kmod_check "$tmp/c")" ]; then
 	echo "no_write: the check accepts a check of the attribute that refuses nothing"
+	fail=1
+fi
+# The copies after a refusal that is not taken, with no else, are no copies behind it.
+sed '/^\telse$/d' "$src/barcopy.c" > "$tmp/c/barcopy.c"
+if [ -z "$(tool_check "$tmp/c"; compat_check "$tmp/c"; kmod_check "$tmp/c")" ]; then
+	echo "no_write: the check accepts copies that follow the refusal unconditionally"
 	fail=1
 fi
 # And a mention of the check in a comment, with the check gone, is no check.
 { echo '/* bar_attr_is_device(x) is the check that matters */'
     sed 's/if (!bar_attr_is_device(/if (!unrelated(/' "$src/barcopy.c"; } \
     > "$tmp/c/barcopy.c"
-if [ -z "$(tool_check "$tmp/c"; kmod_check "$tmp/c")" ]; then
+if [ -z "$(tool_check "$tmp/c"; compat_check "$tmp/c"; kmod_check "$tmp/c")" ]; then
 	echo "no_write: the check accepts a mention of the check in a comment"
 	fail=1
 fi
@@ -175,7 +263,7 @@ cp -R "$src/kmod" "$src/shared" "$tmp/c/"
 cp "$src"/*.c "$tmp/c/"
 sed 's/^\(.*allow_write != PB_WRITE_ON.*\)$/\1 {}/; /^\t\treturn;$/d' \
     "$src/kmod/pciebench_write.c" > "$tmp/c/kmod/pciebench_write.c"
-if [ -z "$(tool_check "$tmp/c"; kmod_check "$tmp/c")" ]; then
+if [ -z "$(tool_check "$tmp/c"; compat_check "$tmp/c"; kmod_check "$tmp/c")" ]; then
 	echo "no_write: the check accepts a gate with no return"
 	fail=1
 fi

@@ -140,6 +140,9 @@ pb_write_run(device_t dev, vm_paddr_t pa, vm_size_t barlen, vm_size_t size)
 	}
 	holds = pb_write_mapping(base, size, &pb.dev_write8_kibps,
 	    &pb.dev_write16_kibps);
+	/* The copies follow the stores, through the same Device mapping. */
+	if (holds && pb.write_mismatches == 0)
+		pb_copyw_run(base, size);
 	pmap_unmapdev(base, size);
 	if (!holds)
 		strlcpy(pb.write_status, PB_WRITE_STATUS_NOT_WRITABLE,

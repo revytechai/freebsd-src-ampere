@@ -25,6 +25,8 @@ LIST_DOC = {"devices": [
                "length": 1 << 25, "is64": True, "skipped": True}]}]}
 
 RESULT_DOC = {"schema": {"name": "pciebench.result"}, "measures": []}
+COMPAT_DOC = {"schema": {"name": "pciebench.compat"}, "counter": False,
+              "bars": []}
 
 
 KERNEL_MAPS = ("\nDirect map:\n0xffff000000000000-0xffff000080000000 rw-"
@@ -46,6 +48,7 @@ class Fake:
         self.calls = []
         self.sysctl = {}
         self.refuse_run_for = refuse_run_for
+        self.compat_rc = 0
         self.loaded = False
         self.series = series
 
@@ -56,6 +59,8 @@ class Fake:
             if "--list" in cmd:
                 return 0, json.dumps(LIST_DOC)
             return 0, json.dumps(RESULT_DOC)
+        if name == "barcompat":
+            return self.compat_rc, json.dumps(COMPAT_DOC)
         if name == "python3" and "devperf.py" in cmd[1]:
             return 0, json.dumps({"mode": "run", "devices": []})
         if name == "kldload":
@@ -124,8 +129,8 @@ class RunnerTest(unittest.TestCase):
         self.assertEqual(doc["mode"], "run")
         steps = [s["name"] for s in json.load(
             open(os.path.join(self.out, "status.json")))["steps"]]
-        self.assertEqual(steps, ["meta", "devices", "pciebench", "devperf",
-                                 "kmod", "summary"])
+        self.assertEqual(steps, ["meta", "devices", "pciebench", "compat",
+                                 "devperf", "kmod", "summary"])
         cmd = [c for c in fake.calls if c[0] == "python3"][0]
         self.assertIn("--install-missing", cmd)
         self.assertEqual(cmd[cmd.index("--runs") + 1], "2")
@@ -275,6 +280,54 @@ class RunnerTest(unittest.TestCase):
         self.assertNotIn("on", self.sysctl_sets(
             fake, "debug.pciebench.allow_write"))
 
+    def compat_calls(self, fake):
+        return [c for c in fake.calls if os.path.basename(c[0]) == "barcompat"]
+
+    def test_the_compatibility_suite_runs_on_every_boot(self):
+        fake = Fake()
+        self.run_it(fake)
+        calls = self.compat_calls(fake)
+        self.assertEqual(len(calls), 1)
+        self.assertEqual(calls[0], ["/x/barcompat", "--json"])
+        doc = json.load(open(os.path.join(self.out, "compat.json")))
+        self.assertEqual(doc["schema"]["name"], "pciebench.compat")
+
+    def test_the_suite_is_found_beside_the_tool_or_named(self):
+        fake = Fake()
+        self.run_it(fake, ["--barcompat", "/elsewhere/barcompat"])
+        self.assertEqual(self.compat_calls(fake)[0][0], "/elsewhere/barcompat")
+
+    def test_the_suite_stores_only_with_the_writes_option_and_only_listed_bars(
+            self):
+        fake = Fake()
+        self.run_it(fake)
+        self.assertNotIn("--allow-write", self.compat_calls(fake)[0])
+        fake = Fake()
+        self.tearDown()
+        self.setUp()
+        self.run_it(fake, ["--writes"])
+        call = self.compat_calls(fake)[0]
+        allowed = [call[i + 1] for i, a in enumerate(call)
+                   if a == "--allow-write"]
+        self.assertEqual(allowed, ["0:12:3:0:16"])
+
+    def test_the_suite_can_be_left_out(self):
+        fake = Fake()
+        self.run_it(fake, ["--no-compat"])
+        self.assertEqual(self.compat_calls(fake), [])
+        self.assertFalse(os.path.exists(os.path.join(self.out, "compat.json")))
+
+    def test_a_suite_that_fails_is_recorded_and_the_next_steps_run(self):
+        fake = Fake()
+        fake.compat_rc = 1
+        rc = self.run_it(fake)
+        self.assertNotEqual(rc, 0)
+        steps = {s["name"]: s["rc"] for s in json.load(
+            open(os.path.join(self.out, "status.json")))["steps"]}
+        self.assertNotEqual(steps["compat"], 0)
+        self.assertEqual(steps["kmod"], 0)
+        self.assertFalse(os.path.exists(os.path.join(self.out, "compat.json")))
+
     def test_the_writes_option_allows_the_listed_display_bars_only(self):
         fake = Fake()
         self.run_it(fake, ["--writes"])
@@ -330,7 +383,8 @@ class RunnerTest(unittest.TestCase):
     def test_no_command_can_write_to_a_device(self):
         fake = Fake()
         self.run_it(fake)
-        allowed = {"pciebench", "kldload", "kldunload", "sysctl", "uname",
+        allowed = {"pciebench", "barcompat", "kldload", "kldunload", "sysctl",
+                   "uname",
                    "kenv", "kldstat", "dmesg", "uptime", "hostname"}
         # The runner passes --allow-write only with its own --writes option;
         # this run has none, so no call may carry it.

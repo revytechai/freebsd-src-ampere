@@ -7,8 +7,7 @@
 
 /*
  * The BARs that --allow-write names: the parse of "domain:bus:slot:function:
- * register", whether a BAR is one of them, and the note for a name that matches
- * no prefetchable BAR of a display device.  No store is made here.
+ * register", and whether a BAR is one of them.  No store is made here.
  */
 
 #include <sys/types.h>
@@ -62,42 +61,4 @@ write_target_allowed(const struct options *o, const struct pcisel *sel,
 		if (o->allow[i].reg == reg && sel_equal(&o->allow[i].sel, sel))
 			return (true);
 	return (false);
-}
-
-/* Is there, in the list, a display device with this prefetchable BAR? */
-static bool
-write_target_found(const struct bench *b, const struct options *o,
-    const struct write_target *t)
-{
-
-	if (o->have_dev && !sel_equal(&o->dev, &t->sel))
-		return (true);		/* left out by --device, not by mistake */
-	for (size_t d = 0; d < b->devs.n; d++) {
-		const struct devinfo *di = &b->devs.dev[d];
-
-		if (!di->display || !sel_equal(&di->sel, &t->sel))
-			continue;
-		for (size_t i = 0; i < di->nbar; i++)
-			if (di->bar[i].reg == t->reg && di->bar[i].prefetchable)
-				return (true);
-	}
-	return (false);
-}
-
-void
-bar_write_unmatched(struct bench *b, const struct options *o)
-{
-	char selstr[SEL_TEXT_MAX], id[MEASURE_ID_MAX];
-
-	for (size_t i = 0; i < o->nallow; i++) {
-		if (write_target_found(b, o, &o->allow[i]))
-			continue;
-		sel_format(&o->allow[i].sel, selstr, sizeof(selstr));
-		snprintf(id, sizeof(id), "bar." SEL_PREFIX "%s.reg%d.write",
-		    selstr, o->allow[i].reg);
-		bench_unavailable(b, id, "BAR stores", UNAVAILABLE_NO_DEVICE,
-		    "--allow-write names no prefetchable memory BAR of a display "
-		    "device; nothing was written; run --list and copy the "
-		    "selector and the register of the BAR from it");
-	}
 }

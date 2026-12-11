@@ -23,18 +23,29 @@
 # unaligned accesses, the console) is a table of costs, never a verdict.  With
 # --kept the series is judged on its figures taken with the ranges of the BARs
 # kept (the attributes that were asked for), on every measure.
+#
+#   compare.py [--json] --compat BASE-DIR... -- SERIES-DIR...
+#
+# What applications see through the windows of the BARs (compat.json of
+# barcompat), row by row, the base kernel being what they were written against:
+# PASS when every row is identical, but the rows that a series may change for
+# now (see compatcompare.py), and no mapping that a store went through is of
+# Normal memory; FAIL otherwise.  Exit 0, 1, or 2 for no results.
 import json
 import os
 import sys
 
+import compatcompare
 import devcompare
 
 USAGE = ("usage: compare.py DIR [DIR ...] [--json]\n"
-         "       compare.py [--json] [--kept] BASE-DIR... -- SERIES-DIR...\n")
+         "       compare.py [--json] [--kept] BASE-DIR... -- SERIES-DIR...\n"
+         "       compare.py [--json] --compat BASE-DIR... -- SERIES-DIR...\n")
 GROUP_SEPARATOR = "--"
 SCHEMA_NAME = "pciebench.compare"
 SCHEMA_VERSION = {"string": "1.0.0", "major": 1, "minor": 0, "patch": 0}
 FLAG_KEPT = "--kept"
+FLAG_COMPAT = "--compat"
 FLAG_JSON = "--json"
 NEUTRAL = devcompare.NEUTRAL
 STATE_OK = "ok"
@@ -181,10 +192,14 @@ def main_groups(argv, out):
     flags = [a for a in head if a.startswith("--")]
     base = [a for a in head if not a.startswith("--")]
     if (not base or not series or
-            any(f not in (FLAG_JSON, FLAG_KEPT) for f in flags) or
+            any(f not in (FLAG_JSON, FLAG_KEPT, FLAG_COMPAT) for f in flags) or
+            (FLAG_COMPAT in flags and FLAG_KEPT in flags) or
             any(a.startswith("--") for a in series)):
         sys.stderr.write(USAGE)
         return 2
+    if FLAG_COMPAT in flags:
+        return compatcompare.main_compat(base, series, FLAG_JSON in flags,
+                                         out, sys.stderr)
     return devcompare.main_devices(base, series, FLAG_JSON in flags, out,
                                    sys.stderr, FLAG_KEPT in flags)
 

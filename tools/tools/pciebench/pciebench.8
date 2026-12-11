@@ -576,7 +576,42 @@ are
 .Fn pmap_mapdev_attr
 and
 .Fn pmap_unmapdev
-for the span, per pair: the cost that the rule adds to a mapping.
+for the span, per pair: the cost that the rule adds to a mapping;
+.Va wc_stream_first_ldp16_kibps , wc_stream_second_ldp16_kibps
+are aligned sixteen-byte loads, a pair of registers, over a mapping that can
+write, the first and the second pass, 0 where the architecture has no such load;
+.Va ldp16_windows_fresh
+says whether the window of that pass was read by no earlier run, as
+.Va wc_windows_fresh
+does;
+.Va copy_fromio_matched_kibps , copy_fromio_mismatched_kibps
+are copies of a page out of a window into RAM whose two ends sit at one place
+modulo sixteen or not, and
+.Va copy_fixups_matched , copy_fixups_mismatched
+are the accesses the kernel served for them;
+.Va copy_toio_matched_kibps , copy_toio_mismatched_kibps , copy_memset_matched_kibps , copy_memset_mismatched_kibps
+are the same for copies into the window and fills of it, 0 when the write test
+did not run;
+.Va read_view
+is
+.Dq on
+when the passes of the write-combining and uncacheable mappings were made
+through a read-only view of them, or the reason they were not;
+.Va copy_framework
+is
+.Dq yes
+when the module was built against a kernel that has a copy of its own for
+windows, and
+.Dq no
+otherwise; with
+.Dq yes
+the copy fixups must be 0;
+.Va selftest
+takes 1 to run the module's self-test of the kernel's refusals, and
+.Va selftest_status
+says what it found
+.Pq Dq not run , Dq ok ,
+or the refusal that failed.
 The module version is
 .Va debug.pciebench.version
 with
@@ -603,6 +638,7 @@ Five runs, as JSON, for a comparison:
 .Dl "pciebench --runs 5 --json > result.json"
 .Sh SEE ALSO
 .Xr pci 4 ,
+.Xr barcompat 8 ,
 .Xr pciconf 8
 .Sh AUTHORS
 .An Mark LaPointe

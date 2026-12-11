@@ -16,16 +16,22 @@ import re
 import statistics
 
 SCHEMA_NAME = "pciebench.compare.devices"
-SCHEMA_VERSION = {"string": "1.2.0", "major": 1, "minor": 2, "patch": 0}
+SCHEMA_VERSION = {"string": "1.3.0", "major": 1, "minor": 3, "patch": 0}
 
 # What the fix changes by its nature, and what it must leave alone.  A measure
 # of the first class is reported as a cost and never fails the comparison; a
 # measure of the second fails it when it is slower.
 MEASURE_CLASS_UNCHANGED_BY_FIX = "unchanged_by_fix"
 MEASURE_CLASS_CHANGED_BY_FIX = "changed_by_fix"
+# The first pass of a mapping that cannot write is not in the class: a kernel
+# gives such a mapping the read attribute of the architecture, so its first pass
+# is what it was without the fix, and a miss is a failure.  What stays in the
+# class is what needs a mapping that can write (the rw row and the stores), the
+# sixteen-byte load passes, the copies and the unaligned loop.
 CHANGED_BY_FIX = re.compile(
-    r"\.stream_bw_first$|_stream_first_kibps$|\.write_bw_\d+$|"
-    r"_write\d+_kibps$|\.wc_unaligned_(ps|fixups)$|(^|\.)console\.")
+    r"\.rw\.|_ldp16_kibps$|(^|\.)copy_(toio|fromio|memset|fixups)_|"
+    r"\.write_bw_\d+$|_write\d+_kibps$|\.wc_unaligned_(ps|fixups)$|"
+    r"(^|\.)console\.")
 # How the comparison is made: the kernels as they are, or the series' kernel
 # with the BARs kept, which gives the attributes that were asked for.
 MODE_FIX = "fix"
@@ -39,6 +45,14 @@ KEPT_FILE = "pciebench-kept.json"
 # _kibps goes with wc_windows_fresh.
 FIRST_PASS_SUFFIX = "_stream_first_kibps"
 FRESH_SUFFIX = "_windows_fresh"
+# The first pass of the sixteen-byte loads has a window of its own.
+LDP16_FIRST_KEY = "wc_stream_first_ldp16_kibps"
+LDP16_FRESH_KEY = "ldp16_windows_fresh"
+# Whether the kernel has a copy of its own for a window: said by the module.
+COPY_FRAMEWORK_KEY = "copy_framework"
+COPY_FRAMEWORK_YES = "yes"
+COPY_FIXUPS = re.compile(r"(^|\.)copy_fixups_(matched|mismatched)$")
+COPY_RATE = re.compile(r"^(.*copy_(?:toio|fromio|memset)_)mismatched_kibps$")
 MAPS_FILE = "kernel_maps.txt"
 # The kernel maps: a mapping asked as write-combining or uncacheable may become
 # Device; nothing else may change.
@@ -145,7 +159,14 @@ KMOD_MEASURE_KEYS = ("wc_stream_kibps", "uc_stream_kibps",
                      "dev_write8_kibps", "dev_write16_kibps",
                      "write_mismatches",
                      "wc_unaligned_ps", "wc_unaligned_fixups", "wc_map_ps",
-                     "uc_map_ps")
+                     "uc_map_ps", LDP16_FIRST_KEY,
+                     "wc_stream_second_ldp16_kibps",
+                     "copy_toio_matched_kibps", "copy_toio_mismatched_kibps",
+                     "copy_fromio_matched_kibps",
+                     "copy_fromio_mismatched_kibps",
+                     "copy_memset_matched_kibps",
+                     "copy_memset_mismatched_kibps",
+                     "copy_fixups_matched", "copy_fixups_mismatched")
 
 
 def key_direction(key):
@@ -168,7 +189,8 @@ def pciebench_entries(doc):
 
 
 UNITS = {"_kibps": "KiB/s", "_ps": "ps", "fixups": "count",
-         "write_mismatches": "count"}
+         "write_mismatches": "count", "_matched": "count",
+         "_mismatched": "count"}
 
 
 def key_unit(key):
@@ -189,6 +211,15 @@ def number_of(key, text):
     return number if math.isfinite(number) else None
 
 
+def fresh_key(key):
+    """The key that says whether the first pass of this key was cold, or None."""
+    if key == LDP16_FIRST_KEY:
+        return LDP16_FRESH_KEY
+    if key.endswith(FIRST_PASS_SUFFIX):
+        return key[:-len(FIRST_PASS_SUFFIX)] + FRESH_SUFFIX
+    return None
+
+
 def probe_values(probe):
     """{(key, phase, keep): [numbers]} of the measure keys of one BAR's runs.
 
@@ -203,9 +234,7 @@ def probe_values(probe):
             continue
         keep = run.get("keep", KEEP_OFF)
         for key, text in run["values"].items():
-            if key.endswith(FIRST_PASS_SUFFIX) and run["values"].get(
-                    key[:-len(FIRST_PASS_SUFFIX)] + FRESH_SUFFIX,
-                    "1") == "0":
+            if run["values"].get(fresh_key(key), "1") == "0":
                 continue
             number = number_of(key, text)
             if number is not None:
@@ -460,12 +489,39 @@ def cost_row(row):
             "verdict": row["verdict"]}
 
 
+def matched_factors(rows):
+    """{id of a mismatched copy rate: {base, series}}: how many times slower a
+    copy whose ends do not match is than the one whose ends do, in each kernel."""
+    by_id = {m["id"]: m for m in rows}
+    out = {}
+    for mid, m in by_id.items():
+        hit = COPY_RATE.match(mid)
+        sibling = by_id.get(hit.group(1) + "matched_kibps") if hit else None
+        if sibling is None or m["series"] is None or \
+                sibling["series"] is None:
+            continue
+        out[mid] = {side: (sib["median"] / mis["median"]
+                           if mis["median"] != 0 else None)
+                    for side, sib, mis in (
+                        ("base", sibling["base"], m["base"]),
+                        ("series", sibling["series"], m["series"]))}
+    return out
+
+
 def costs_of(devices, controls):
     """The measures that the fix changes by its nature, in both kernels."""
     rows = [m for d in devices for m in d["measures"]] + list(controls)
-    return [cost_row(m) for m in rows
-            if m["class"] == MEASURE_CLASS_CHANGED_BY_FIX and
-            m["series"] is not None and m["verdict"] != VERDICT_LOST]
+    pairs = matched_factors(rows)
+    out = []
+    for m in rows:
+        if m["class"] != MEASURE_CLASS_CHANGED_BY_FIX or \
+                m["series"] is None or m["verdict"] == VERDICT_LOST:
+            continue
+        row = cost_row(m)
+        if m["id"] in pairs:
+            row["matched_over_mismatched"] = pairs[m["id"]]
+        out.append(row)
+    return out
 
 
 def not_judge_totals(controls, devices):
@@ -633,6 +689,32 @@ def granted_report(base_dirs, series_dirs):
     return out
 
 
+def copy_framework_of(directory):
+    """True when the module of this boot said the kernel has a copy of its own
+    for a window (it was built against one), False when it said not, None when
+    it said nothing."""
+    path = os.path.join(directory, KMOD_FILE)
+    if not os.path.isfile(path):
+        return None
+    for probe in read_json(path)["probes"]:
+        for run in probe["runs"]:
+            word = run["values"].get(COPY_FRAMEWORK_KEY)
+            if run["status"] == "ok" and word is not None:
+                return word == COPY_FRAMEWORK_YES
+    return None
+
+
+def copy_fixups_found(series_dirs, series_by_id):
+    """The measures of copy fixups of a series kernel that has its own copy of
+    a window and still counts one: that copy is to make no unaligned access."""
+    if not any(copy_framework_of(d) for d in series_dirs):
+        return []
+    return [{"id": mid, "median": max(e["median"] for e in entries)}
+            for mid, entries in sorted(series_by_id.items())
+            if COPY_FIXUPS.search(mid) and
+            max(e["median"] for e in entries) != 0]
+
+
 def build(base_dirs, series_dirs, kept=False):
     mode = MODE_KEPT if kept else MODE_FIX
     base = [load_boot(d, kept) for d in base_dirs]
@@ -653,7 +735,8 @@ def build(base_dirs, series_dirs, kept=False):
     compared = [d for d in devices if d["measures"]]
     failed = [d for d in devices if d["verdict"] in FAILING]
     forbidden = [c for c in maps["changes"] if not c["allowed"]]
-    if failed or forbidden or no_kept:
+    copy_fixups = copy_fixups_found(series_dirs, group_entries(series))
+    if failed or forbidden or no_kept or copy_fixups:
         status = STATUS_FAIL
     else:
         status = STATUS_PASS if compared else STATUS_NONE
@@ -663,7 +746,7 @@ def build(base_dirs, series_dirs, kept=False):
             "devices": devices, "controls": controls,
             "costs": costs_of(devices, controls), "kernel_maps": maps,
             "granted": granted_report(base_dirs, series_dirs),
-            "kept_missing": no_kept}
+            "kept_missing": no_kept, "copy_fixups": copy_fixups}
 
 
 def _sel_order(sel):
@@ -712,6 +795,9 @@ def headline(doc):
     items += [map_text(c) + " (not a mapping asked as write-combining or "
               "uncacheable)" for c in doc["kernel_maps"]["changes"]
               if not c["allowed"]]
+    items += ["%s is %g: the kernel's copy of a window must make no "
+              "unaligned access" % (c["id"], c["median"])
+              for c in doc.get("copy_fixups", [])]
     if doc["kept_missing"]:
         items.append("no run inside the kept ranges (%s) in: %s" % (
             KEPT_FILE, ", ".join(doc["kept_missing"])))
@@ -752,6 +838,16 @@ def factor_text(c):
     return "n/a" if f is None else "x%.2f" % f
 
 
+def pair_text(c):
+    """The slowdown of a copy whose ends do not match, in each kernel."""
+    p = c.get("matched_over_mismatched")
+    if p is None:
+        return ""
+    word = lambda f: "n/a" if f is None else "x%.2f" % f
+    return "  matched/mismatched: base %s, series %s" % (word(p["base"]),
+                                                          word(p["series"]))
+
+
 def text_costs(doc, out):
     out.write("\nCost of the Device mappings (what the fix changes by its "
               "nature; reported, never judged; factor is how many times "
@@ -759,9 +855,10 @@ def text_costs(doc, out):
     if not doc["costs"]:
         out.write("  (no such measure in both kernels)\n")
     for c in doc["costs"]:
-        out.write("%-52s %s | %s %s (+-%.3g, +-%.3g)\n" % (
+        out.write("%-52s %s | %s %s (+-%.3g, +-%.3g)%s\n" % (
             c["id"], stats_text(c["base"]), stats_text(c["series"]),
-            factor_text(c), c["spread_base"] / 2, c["spread_series"] / 2))
+            factor_text(c), c["spread_base"] / 2, c["spread_series"] / 2,
+            pair_text(c)))
 
 
 def text_granted(doc, out):

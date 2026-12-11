@@ -7,7 +7,9 @@
 # The base linker (/usr/bin/ld) must be the one that is used.
 
 KMOD=		pciebench_kmod
-SRCS=		pciebench_kmod.c pciebench_probe.c pciebench_keep.c pciebench_write.c bus_if.h device_if.h pci_if.h
+SRCS=		pciebench_kmod.c pciebench_probe.c pciebench_cost.c \
+		pciebench_view.c pciebench_keep.c pciebench_write.c \
+		pciebench_copyw.c bus_if.h device_if.h pci_if.h
 WARNS?=		6
 CFLAGS+=	-I${.CURDIR}/../shared
 

@@ -9,69 +9,16 @@
 
 #include "jsonw.h"
 #include "pciebench.h"
+#include "report_head.h"
 #include "stats.h"
-
-static void
-write_version(struct jsonw *w, const char *s)
-{
-	struct version v;
-
-	version_parse(s, &v);
-	version_write_json(w, &v);
-}
-
-static void
-write_sel(struct jsonw *w, const struct pcisel *sel)
-{
-
-	jsonw_object_begin(w);
-	jsonw_key(w, "domain");
-	jsonw_u64(w, sel->pc_domain);
-	jsonw_key(w, "bus");
-	jsonw_u64(w, sel->pc_bus);
-	jsonw_key(w, "slot");
-	jsonw_u64(w, sel->pc_dev);
-	jsonw_key(w, "function");
-	jsonw_u64(w, sel->pc_func);
-	jsonw_object_end(w);
-}
 
 static void
 write_head(struct jsonw *w, const char *schema_name,
     const char *schema_version, const struct hostinfo *h)
 {
 
-	jsonw_key(w, "schema");
-	jsonw_object_begin(w);
-	jsonw_key(w, "name");
-	jsonw_string(w, schema_name);
-	jsonw_key(w, "version");
-	write_version(w, schema_version);
-	jsonw_object_end(w);
-	jsonw_key(w, "tool");
-	jsonw_object_begin(w);
-	jsonw_key(w, "name");
-	jsonw_string(w, "pciebench");
-	jsonw_key(w, "version");
-	write_version(w, PCIEBENCH_VERSION);
-	jsonw_object_end(w);
-	jsonw_key(w, "host");
-	jsonw_object_begin(w);
-	jsonw_key(w, "hostname");
-	jsonw_string(w, h->hostname);
-	jsonw_key(w, "machine");
-	jsonw_string(w, h->machine);
-	jsonw_key(w, "os_release");
-	jsonw_string(w, h->osrelease);
-	jsonw_key(w, "kernel_ident");
-	jsonw_string(w, h->kern_ident);
-	jsonw_key(w, "kernel_version");
-	jsonw_string(w, h->kern_version);
-	jsonw_key(w, "ncpu");
-	jsonw_u64(w, (uint64_t)h->ncpu);
-	jsonw_object_end(w);
-	jsonw_key(w, "started");
-	jsonw_string(w, h->started);
+	report_write_head(w, schema_name, schema_version, "pciebench",
+	    PCIEBENCH_VERSION, h);
 }
 
 static void
@@ -86,7 +33,7 @@ write_devices(struct jsonw *w, const struct devlist *dl,
 
 		jsonw_object_begin(w);
 		jsonw_key(w, "selector");
-		write_sel(w, &d->sel);
+		report_write_sel(w, &d->sel);
 		jsonw_key(w, "vendor");
 		jsonw_u64(w, d->vendor);
 		jsonw_key(w, "device");
@@ -240,7 +187,7 @@ report_json(FILE *out, const struct bench *b, const struct options *o,
 	for (size_t i = 0; i < b->nmap; i++) {
 		jsonw_object_begin(&w);
 		jsonw_key(&w, "device");
-		write_sel(&w, &b->map[i].sel);
+		report_write_sel(&w, &b->map[i].sel);
 		jsonw_key(&w, "reg");
 		jsonw_u64(&w, (uint64_t)b->map[i].reg);
 		jsonw_key(&w, "asked");

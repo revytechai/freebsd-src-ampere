@@ -34,6 +34,8 @@ struct pb_state pb = {
 	.allow_write = PB_WRITE_OFF,
 	.write_status = "not run",
 	.status = "idle",
+	.selftest = "not run",
+	.read_view = "not run",
 	.rule = PB_RULE_ABSENT,
 };
 
@@ -53,6 +55,22 @@ pb_sysctl_run(SYSCTL_HANDLER_ARGS)
 		return (EINVAL);
 	sx_xlock(&pb_lock);
 	error = pb_run();
+	sx_xunlock(&pb_lock);
+	return (error);
+}
+
+static int
+pb_sysctl_selftest(SYSCTL_HANDLER_ARGS)
+{
+	int v = 0, error;
+
+	error = sysctl_handle_int(oidp, &v, 0, req);
+	if (error != 0 || req->newptr == NULL)
+		return (error);
+	if (v != 1)
+		return (EINVAL);
+	sx_xlock(&pb_lock);
+	error = pb_selftest();
 	sx_xunlock(&pb_lock);
 	return (error);
 }
@@ -205,6 +223,39 @@ static const struct {
 	    "memcpy out of the mapping, uncacheable, KiB/s" },
 	{ "ram_memcpy_kibps", &pb.ram_memcpy_kibps,
 	    "memcpy between buffers of RAM, KiB/s (control)" },
+	{ "wc_stream_first_ldp16_kibps", &pb.wc_stream_first_ldp16_kibps,
+	    "Aligned 16-byte loads (a pair of registers), a mapping that can "
+	    "write, first pass over a window, KiB/s; 0 where the architecture "
+	    "has none" },
+	{ "wc_stream_second_ldp16_kibps", &pb.wc_stream_second_ldp16_kibps,
+	    "Aligned 16-byte loads, a mapping that can write, second pass, "
+	    "KiB/s" },
+	{ "copy_fromio_matched_kibps", &pb.copy_fromio_kibps[PB_COPY_MATCHED],
+	    "Copy of a page out of a window into RAM, both ends at one place "
+	    "modulo 16, KiB/s" },
+	{ "copy_fromio_mismatched_kibps",
+	    &pb.copy_fromio_kibps[PB_COPY_MISMATCHED],
+	    "Copy of a page out of a window into RAM, the ends not at one place "
+	    "modulo 16, KiB/s" },
+	{ "copy_toio_matched_kibps", &pb.copy_toio_kibps[PB_COPY_MATCHED],
+	    "Copy of a page from RAM into a window, ends matched, KiB/s; 0 if "
+	    "the write test did not run" },
+	{ "copy_toio_mismatched_kibps",
+	    &pb.copy_toio_kibps[PB_COPY_MISMATCHED],
+	    "Copy of a page from RAM into a window, ends not matched, KiB/s; 0 "
+	    "if the write test did not run" },
+	{ "copy_memset_matched_kibps", &pb.copy_memset_kibps[PB_COPY_MATCHED],
+	    "Fill of a page of a window with zeros at an aligned offset, KiB/s; "
+	    "0 if the write test did not run" },
+	{ "copy_memset_mismatched_kibps",
+	    &pb.copy_memset_kibps[PB_COPY_MISMATCHED],
+	    "Fill of a page of a window with zeros at an unaligned offset, KiB/s; "
+	    "0 if the write test did not run" },
+	{ "copy_fixups_matched", &pb.copy_fixups[PB_COPY_MATCHED],
+	    "Accesses the kernel served for the copies whose ends match "
+	    "(pcie_device_mappings)" },
+	{ "copy_fixups_mismatched", &pb.copy_fixups[PB_COPY_MISMATCHED],
+	    "Accesses the kernel served for the copies whose ends do not match" },
 	{ "write_mismatches", &pb.write_mismatches,
 	    "Words of the write test that did not read back; 0 if not run" },
 	{ "dev_write8_kibps", &pb.dev_write8_kibps,
@@ -248,6 +299,22 @@ pb_add_results(struct sysctl_oid_list *l)
 	    "mapping was read by no earlier run on this BAR, 0 when it may have "
 	    "been (the first pass is then not cold); means something only when "
 	    "status is ok");
+	SYSCTL_ADD_UINT(&pb_ctx, l, OID_AUTO, "ldp16_windows_fresh", CTLFLAG_RD,
+	    &pb.ldp16_windows_fresh, 0, "1 when the window of the sixteen-byte "
+	    "loads was read by no earlier run on this BAR, 0 when it may have "
+	    "been (the first pass is then not cold); means something only when "
+	    "status is ok");
+	SYSCTL_ADD_STRING(&pb_ctx, l, OID_AUTO, "read_view", CTLFLAG_RD,
+	    pb.read_view, sizeof(pb.read_view), "on when the passes of the "
+	    "write-combining and uncacheable mappings were made through a read "
+	    "view of them, or why not");
+	SYSCTL_ADD_CONST_STRING(&pb_ctx, l, OID_AUTO, "copy_framework",
+	    CTLFLAG_RD, pb_copy_framework_word(), "yes when this module was built "
+	    "against a kernel that has a copy of its own for windows, no "
+	    "otherwise: with yes the copy fixups must be 0");
+	SYSCTL_ADD_STRING(&pb_ctx, l, OID_AUTO, "selftest_status", CTLFLAG_RD,
+	    pb.selftest, sizeof(pb.selftest), "not run, ok, or what the "
+	    "self-test of the kernel's refusals found");
 	SYSCTL_ADD_STRING(&pb_ctx, l, OID_AUTO, "wc_granted", CTLFLAG_RD,
 	    pb.wc_granted, sizeof(pb.wc_granted),
 	    "Attribute the write-combining mapping got, as a word, or unknown");
@@ -308,6 +375,12 @@ pb_add_inputs(struct sysctl_oid_list *l)
 	    "to a device otherwise");
 	SYSCTL_ADD_CONST_STRING(&pb_ctx, l, OID_AUTO, "allow_write_values",
 	    CTLFLAG_RD, PB_WRITE_VALUES, "The words that allow_write accepts");
+	SYSCTL_ADD_PROC(&pb_ctx, l, OID_AUTO, "selftest",
+	    CTLTYPE_INT | CTLFLAG_RW | CTLFLAG_MPSAFE, NULL, 0,
+	    pb_sysctl_selftest, "I", "Write 1 to run the self-test of the "
+	    "kernel's refusals on the window named above; it changes the "
+	    "protection of a mapping of its own and stores nothing; "
+	    "selftest_status says what it found");
 	SYSCTL_ADD_PROC(&pb_ctx, l, OID_AUTO, "run",
 	    CTLTYPE_INT | CTLFLAG_RW | CTLFLAG_MPSAFE, NULL, 0, pb_sysctl_run,
 	    "I", "Write 1 to measure the BAR named above; status says why not");

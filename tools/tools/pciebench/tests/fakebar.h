@@ -109,7 +109,9 @@ ioctl(int fd __unused, unsigned long req, ...)
 		return (-1);
 	}
 	pbm->pbm_memattr = give.memattr;
-	pbm->pbm_map_base = mmap(NULL, fb_bytes, give.prot, MAP_SHARED,
+	pbm->pbm_map_base = mmap((pbm->pbm_flags & PCIIO_BAR_MMAP_FIXED) != 0 ?
+	    pbm->pbm_map_base : NULL, fb_bytes, give.prot, MAP_SHARED |
+	    ((pbm->pbm_flags & PCIIO_BAR_MMAP_FIXED) != 0 ? MAP_FIXED : 0),
 	    give.file, 0);
 	if (pbm->pbm_map_base == MAP_FAILED)
 		return (-1);

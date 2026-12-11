@@ -21,6 +21,7 @@
 
 #include <vm/vm.h>
 
+#include "copyshape.h"
 #include "holdtab.h"
 #include "keepplan.h"
 #include "seriesnames.h"
@@ -29,7 +30,7 @@
 
 /* The version of the module, as the string and the parts. */
 #define	PB_VERSION_MAJOR	2
-#define	PB_VERSION_MINOR	4
+#define	PB_VERSION_MINOR	5
 #define	PB_VERSION_PATCH	0
 #define	PB_VERSION		__XSTRING(PB_VERSION_MAJOR) "."		\
 				__XSTRING(PB_VERSION_MINOR) "."		\
@@ -65,8 +66,15 @@
 /* The words of the attribute a mapping got, when the kernel cannot say. */
 #define	PB_GRANTED_UNKNOWN	"unknown"
 #define	PB_GRANTED_MAX		24
-/* The attributes a run maps the BAR with, each in a window of its own. */
-#define	PB_ATTRS		2
+/*
+ * The mappings a run reads, each in a window of its own: write-combining,
+ * uncacheable, and write-combining again for the sixteen-byte loads, which
+ * stays a mapping that can write (never made read-only) and so keeps whatever
+ * attribute the kernel gives such a mapping.
+ */
+#define	PB_ATTRS		3
+/* The index of the window of the sixteen-byte load passes among them. */
+#define	PB_ATTR_LDP16		2
 
 /*
  * The attribute that the write test asks for itself: an uncached, non-gathering
@@ -86,6 +94,41 @@ enum pb_rule {
 	PB_RULE_ON,
 };
 
+/* The alignment classes of a copy: both ends at one place modulo sixteen, or not. */
+enum pb_copy_class {
+	PB_COPY_MATCHED,
+	PB_COPY_MISMATCHED,
+	PB_COPY_CLASSES,		/* keep last */
+};
+
+/* The rates of the copies of a class, KiB/s, and the accesses served for them. */
+struct pb_copy_rates {
+	uint64_t	kibps[PB_COPY_CLASSES];
+	uint64_t	fixups[PB_COPY_CLASSES];
+};
+
+/* A mapping of a window is made read-only for the passes, and writable again. */
+enum pb_view {
+	PB_VIEW_READ,
+	PB_VIEW_READ_WRITE,
+};
+
+/* The words of the status of the read view, and of what the kernel has. */
+#define	PB_READ_VIEW_ON		"on"
+#define	PB_READ_VIEW_ABSENT	"not run: this kernel has no read view of a window"
+#define	PB_READ_VIEW_ERROR	"error: the read view of a mapping was refused"
+#define	PB_COPY_FRAMEWORK_YES	"yes"
+#define	PB_COPY_FRAMEWORK_NO	"no"
+/* The words of the self-test. */
+#define	PB_SELFTEST_NOT_RUN	"not run"
+#define	PB_SELFTEST_OK		"ok"
+#define	PB_SELFTEST_ABSENT	"not run: this kernel has no read view of a window"
+#define	PB_SELFTEST_RAM_ACCEPTED "failed: a view of RAM was accepted"
+#define	PB_SELFTEST_NO_MAP	"error: the window could not be mapped"
+#define	PB_SELFTEST_NO_VIEW	"error: the read view of the window was refused"
+#define	PB_SELFTEST_BARE_PROT	"failed: a bare change of protection made a read view writable"
+#define	PB_SELFTEST_ATTR_WRITABLE "failed: a change of attribute made a read view writable"
+
 struct pb_state {
 	/* The inputs. */
 	char		device[PB_SEL_MAX];
@@ -101,6 +144,15 @@ struct pb_state {
 	u_int		rule;
 	uint64_t	wc_stream_first_kibps, wc_stream_second_kibps;
 	uint64_t	uc_stream_first_kibps, uc_stream_second_kibps;
+	char		read_view[PB_STATUS_MAX];
+	char		selftest[PB_STATUS_MAX];
+	uint64_t	wc_stream_first_ldp16_kibps, wc_stream_second_ldp16_kibps;
+	u_int		ldp16_windows_fresh;
+	/* The copies out of a window, into it, and the fills of it, by class. */
+	uint64_t	copy_fromio_kibps[PB_COPY_CLASSES];
+	uint64_t	copy_toio_kibps[PB_COPY_CLASSES];
+	uint64_t	copy_memset_kibps[PB_COPY_CLASSES];
+	uint64_t	copy_fixups[PB_COPY_CLASSES];
 	char		wc_granted[PB_GRANTED_MAX];
 	char		uc_granted[PB_GRANTED_MAX];
 	uint64_t	wc_memcpy_kibps, uc_memcpy_kibps;
@@ -141,6 +193,31 @@ void	pb_granted(const void *base, char *word, size_t len);
 int	pb_keep_bar(vm_paddr_t pa, vm_size_t barlen);
 int	pb_release_bar(vm_paddr_t pa, vm_size_t barlen);
 const char	*pb_errno_word(int error);
+
+/* The accesses the kernel served so far, or 0 where it does not count them. */
+uint64_t	pb_fixups(void);
+
+/* Reads through a window that cannot be written; pciebench_view.c. */
+bool		pb_have_view(void);
+int		pb_view_set(void *va, vm_size_t size, enum pb_view view);
+uint64_t	pb_pass_ldp16(const void *base, vm_size_t size, bool *ran);
+const char	*pb_copy_framework_word(void);
+void		pb_copy_from_window(const void *base, vm_size_t size, void *ram,
+		    struct pb_copy_rates *r);
+/* The self-test of the kernel's refusals on the window named by the inputs. */
+void		pb_selftest_run(vm_paddr_t pa, vm_size_t size);
+int		pb_selftest(void);
+
+/* The copies into a window, only with allow_write; pciebench_copyw.c. */
+void		pb_copyw_run(void *window, vm_size_t size);
+
+/* The cost of the mappings and of the loops; pciebench_cost.c. */
+uint64_t	pb_now_ns(void);
+uint64_t	pb_kibps(uint64_t bytes, uint64_t ns);
+uint64_t	pb_unaligned(const void *base, vm_size_t size, u_int loads);
+uint64_t	pb_map_cost(vm_paddr_t pa, vm_size_t size, vm_memattr_t attr,
+		    u_int loops, int *error);
+void		pb_ram_control(void *ram, vm_size_t size);
 
 /* One run, with the lock of the module held; 0 or an errno, status says why. */
 int	pb_run(void);

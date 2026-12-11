@@ -21,15 +21,21 @@
 #include <sys/param.h>
 #include <sys/systm.h>
 #else
+#include <sys/types.h>
+#include <sys/sysctl.h>
 #include <stdbool.h>
 #include <stddef.h>
 #include <stdio.h>
+
+#include "sysnum.h"
 #endif
 
 #define	SERIES_PREFIX_NEW	"hw.pci.device_mappings"
 #define	SERIES_PREFIX_OLD	"machdep.pcie_device_mappings"
 /* The number of prefixes: the new name first, then the old. */
 #define	SERIES_PREFIXES		2
+/* The room for a prefix and a suffix, with the dot between them. */
+#define	SERIES_NAME_MAX		96
 
 /* Prefix number which as "prefix.suffix"; false if there is none or no room. */
 static inline bool
@@ -61,5 +67,28 @@ series_first(char *buf, size_t len, const char *suffix,
 			return ((int)which);
 	return (-1);
 }
+
+#ifndef _KERNEL
+/*
+ * The number of the first sysctl of the series named by suffix, if one exists:
+ * the count of the accesses a kernel served at EL0 is read this way.
+ */
+static inline bool
+series_sysctl_number(const char *suffix, uint64_t *out)
+{
+	char name[SERIES_NAME_MAX];
+	uint64_t raw = 0;
+	size_t len;
+
+	for (size_t which = 0; which < SERIES_PREFIXES; which++) {
+		if (!series_name(name, sizeof(name), which, suffix))
+			continue;
+		len = sizeof(raw);
+		if (sysctlbyname(name, &raw, &len, NULL, 0) == 0)
+			return (sysctl_number(&raw, len, out));
+	}
+	return (false);
+}
+#endif	/* !_KERNEL */
 
 #endif	/* _PCIEBENCH_SERIESNAMES_H_ */

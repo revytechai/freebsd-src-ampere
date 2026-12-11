@@ -18,6 +18,12 @@
 .Fl -
 .Ar series-dir ...
 .Nm
+.Op Fl -json
+.Fl -compat
+.Ar base-dir ...
+.Fl -
+.Ar series-dir ...
+.Nm
 .Ar dir
 .Op Ar dir ...
 .Op Fl -json
@@ -58,9 +64,9 @@ and is not part of the verdict of a device.
 .Pp
 The measures are of two classes, named in the JSON by
 .Dq class .
-Those that the fix changes by its nature (a store into a window, the first read
-pass over a window the device has not served lately, an unaligned access, the
-scroll of the console:
+Those that the fix changes by its nature (a store into a window, a read through
+a mapping that can write, the sixteen-byte loads of a window, the copies into
+and out of it, an unaligned access, the scroll of the console:
 .Li changed_by_fix )
 are never part of the verdict.
 They are listed under
@@ -69,9 +75,9 @@ always, with the median of each kernel, the factor (how many times slower the
 other kernel is: 1 is the same, 2 is twice as slow, below 1 is faster) and the
 spread of each kernel, so that the cost is read and decided on and never
 hidden.
-Every other measure (configuration reads of each device, aligned reads, second
-passes, latency, the cost of a mapping, the devices that have a driver, the
-controls:
+Every other measure (configuration reads of each device, aligned reads, the
+first and second pass and the latency through a mapping that cannot write, the
+cost of a mapping, the devices that have a driver, the controls:
 .Li unchanged_by_fix )
 must not be slower.
 .Pp
@@ -95,6 +101,23 @@ The first line of the output is the verdict:
 The lines below it list the devices and the detail of every measure, then the
 costs, then the kernel maps.
 .Pp
+The first pass over a window through a mapping that cannot write is
+.Li unchanged_by_fix :
+a kernel that gives such a mapping the read attribute of the architecture reads
+it as fast as the base kernel, and a miss fails the comparison.
+Against a kernel that does not (one where every window mapping is Device) that
+measure is the red that the change is for.
+The copies of the kernel module
+.Pq Li copy_toio_*, copy_fromio_*, copy_memset_*
+are listed with the factor by which a copy whose two ends do not sit at the same
+place modulo sixteen is slower than one whose ends do, for each kernel side by
+side, and the accesses the kernel served for them
+.Pq Li copy_fixups_* .
+When the module says
+.Pq Va copy_framework No = Li yes
+that the kernel was built with a copy of its own for windows, the series must
+make no such access, and a count that is not 0 fails the comparison.
+.Pp
 The kernel maps
 .Pq Pa kernel_maps.txt ,
 the sysctl vm.pmap.kernel_maps of a boot, are compared by address between the
@@ -115,6 +138,7 @@ a kernel are merged first: a range keeps an attribute when every boot has it so,
 and a range whose attribute differs between boots of one kernel is counted
 (unstable) and not judged.
 The disk measures of
+.Xr barcompat 8 ,
 .Xr pciebench-devperf 8
 are matched by controller and namespace, never by the name of the disk.
 .Pp
@@ -133,6 +157,39 @@ attribute.
 With one directory, or several without
 .Fl - ,
 the older table of every measure is printed instead.
+.Pp
+With
+.Fl -compat
+the directories hold
+.Pa compat.json
+of
+.Xr barcompat 8 ,
+and the comparison is of what applications see through the windows of the BARs,
+row by row, the base kernel being what they were written against.
+A row that is not
+.Dq same
+under both kernels and whose class is
+.Dq same
+fails; a row whose class is
+.Dq until the EL0 fixup
+(an unaligned access through a mapping that can write, which a Device mapping
+refuses until the kernel serves it for the program) or
+.Dq granted word
+(the attribute that a request reports it gave, which a series documents) may
+differ and is listed.
+A row that was
+.Dq not run
+under either kernel (a store is made only through a Device mapping of a BAR that
+was named) is not compared; rows that the boots of one kernel do not agree on
+are not judged.
+Independently of the base, a mapping that a store went through must not be of
+Normal memory: the unaligned load through it, after the store, must not be
+served as by Normal memory.
+The exit status is 0 for a pass, 1 for a failure and 2 when no BAR was run under
+both kernels;
+.Fl -json
+writes a document of schema
+.Dq pciebench.compat.compare .
 .Pp
 .Fl -json
 writes one document of schema
@@ -156,4 +213,5 @@ A directory has no results, a wrong option, or no device is present under both
 kernels.
 .El
 .Sh SEE ALSO
+.Xr barcompat 8 ,
 .Xr pciebench 8

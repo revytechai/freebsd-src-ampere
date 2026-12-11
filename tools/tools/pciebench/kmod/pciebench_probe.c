@@ -50,25 +50,6 @@ struct pb_map {
 	vm_size_t		size;
 };
 
-static uint64_t
-pb_now_ns(void)
-{
-	struct timespec ts;
-
-	nanouptime(&ts);
-	return ((uint64_t)ts.tv_sec * UNIT_NS_PER_SEC + (uint64_t)ts.tv_nsec);
-}
-
-/* A rate, in KiB per second, of bytes moved in a time; 0 for no time. */
-static uint64_t
-pb_kibps(uint64_t bytes, uint64_t ns)
-{
-
-	if (ns == 0)
-		return (0);
-	return (bytes / UNIT_BYTES_PER_KIB * UNIT_NS_PER_SEC / ns);
-}
-
 static void
 pb_fail(const char *why)
 {
@@ -190,7 +171,7 @@ pb_rule_state(void)
 	return (active != 0 ? PB_RULE_ON : PB_RULE_OFF);
 }
 
-static uint64_t
+uint64_t
 pb_fixups(void)
 {
 	uint64_t v;
@@ -201,30 +182,6 @@ pb_fixups(void)
 	}
 	pb.fixups_present = 1;
 	return (v);
-}
-
-/*
- * Eight-byte loads at an address that is not eight-byte aligned.  On a
- * mapping where the kernel emulates the access this is the cost of the
- * emulation; on a mapping that allows it, the cost of the load.
- */
-static uint64_t
-pb_unaligned(const struct pb_map *m, u_int loads)
-{
-	uint64_t s = 0;
-	size_t room = (m->size - PB_UNALIGNED_OFFSET - STREAM_LOAD_BYTES) /
-	    STREAM_LOAD_BYTES;
-	size_t i = 0;
-
-	for (u_int n = 0; n < loads; n++) {
-		const volatile uint64_t *p = (const volatile uint64_t *)
-		    ((uintptr_t)m->base + PB_UNALIGNED_OFFSET +
-		    i * STREAM_LOAD_BYTES);
-
-		s += *p;
-		i = (i + 1) % room;
-	}
-	return (s);
 }
 
 /* The rate of one aligned pass over a mapping; the sum is not kept. */
@@ -258,53 +215,6 @@ pb_read_mapping(const struct pb_map *m, void *ram, uint64_t *first_kibps,
 	*memcpy_kibps = pb_kibps(m->size, t1 - t0);
 }
 
-/*
- * The time of mapping and unmapping the BAR, in picoseconds per pair; 0 when
- * there are no loops.  A signal ends the loops: the error is the signal's.
- */
-static uint64_t
-pb_map_cost(vm_paddr_t pa, vm_size_t size, vm_memattr_t attr, u_int loops,
-    int *error)
-{
-	uint64_t t0, t1;
-	u_int done;
-
-	if (loops == 0)
-		return (0);
-	t0 = pb_now_ns();
-	for (done = 0; done < loops; done++) {
-		void *va;
-
-		if (done % PB_SIGNAL_CHECK_EVERY == 0 &&
-		    (*error = sig_intr()) != 0)
-			break;
-		va = pmap_mapdev_attr(pa, size, attr);
-		if (va == NULL) {
-			*error = ENOMEM;
-			break;
-		}
-		pmap_unmapdev(va, size);
-	}
-	t1 = pb_now_ns();
-	if (done == 0)
-		return (0);
-	return ((t1 - t0) * UNIT_PS_PER_NS / done);
-}
-
-/* The control: the same memcpy() between two buffers of RAM. */
-static void
-pb_ram_control(void *ram, vm_size_t size)
-{
-	void *ram2 = malloc(size, M_PCIEBENCH, M_WAITOK | M_ZERO);
-	uint64_t t0, t1;
-
-	t0 = pb_now_ns();
-	memcpy(ram2, ram, size);
-	t1 = pb_now_ns();
-	pb.ram_memcpy_kibps = pb_kibps(size, t1 - t0);
-	free(ram2, M_PCIEBENCH);
-}
-
 /* The results of a run that did not happen are not those of the one before. */
 static void
 pb_clear_results(void)
@@ -314,7 +224,12 @@ pb_clear_results(void)
 	pb.fixups_present = 0;
 	pb.rule = PB_RULE_ABSENT;
 	pb_write_clear();
-	pb.wc_windows_fresh = pb.uc_windows_fresh = 0;
+	pb.wc_windows_fresh = pb.uc_windows_fresh = pb.ldp16_windows_fresh = 0;
+	strlcpy(pb.read_view, PB_READ_VIEW_ABSENT, sizeof(pb.read_view));
+	pb.wc_stream_first_ldp16_kibps = pb.wc_stream_second_ldp16_kibps = 0;
+	for (u_int c = 0; c < PB_COPY_CLASSES; c++)
+		pb.copy_fromio_kibps[c] = pb.copy_toio_kibps[c] =
+		    pb.copy_memset_kibps[c] = pb.copy_fixups[c] = 0;
 	pb.wc_stream_first_kibps = pb.wc_stream_second_kibps = 0;
 	pb.uc_stream_first_kibps = pb.uc_stream_second_kibps = 0;
 	strlcpy(pb.wc_granted, PB_GRANTED_UNKNOWN, sizeof(pb.wc_granted));
@@ -335,17 +250,68 @@ pb_too_much(vm_size_t size)
 }
 
 /*
- * The loads of one run: both mappings, each in a window of its own, the
- * passes, the unaligned loop.  The mappings are unmapped before it returns.
+ * The first and the second pass of sixteen-byte loads over a mapping, in KiB
+ * per second; 0 where the architecture has no such load.
+ */
+static void
+pb_ldp16_passes(const struct pb_map *m)
+{
+	uint64_t t0, t1;
+	bool ran;
+
+	t0 = pb_now_ns();
+	(void)pb_pass_ldp16(m->base, m->size, &ran);
+	t1 = pb_now_ns();
+	if (!ran)
+		return;
+	pb.wc_stream_first_ldp16_kibps = pb_kibps(m->size, t1 - t0);
+	t0 = pb_now_ns();
+	(void)pb_pass_ldp16(m->base, m->size, &ran);
+	t1 = pb_now_ns();
+	pb.wc_stream_second_ldp16_kibps = pb_kibps(m->size, t1 - t0);
+}
+
+/*
+ * The mappings that are read by the passes of a window that cannot be written
+ * are made read-only when the kernel has a view for that, and the word says
+ * what happened.  Both or none: a mapping left writable is not a read view.
+ */
+static bool
+pb_views_on(const struct pb_map *wc, const struct pb_map *uc)
+{
+
+	if (!pb_have_view()) {
+		strlcpy(pb.read_view, PB_READ_VIEW_ABSENT, sizeof(pb.read_view));
+		return (false);
+	}
+	if (pb_view_set(wc->base, wc->size, PB_VIEW_READ) != 0)
+		goto refused;
+	if (pb_view_set(uc->base, uc->size, PB_VIEW_READ) != 0) {
+		(void)pb_view_set(wc->base, wc->size, PB_VIEW_READ_WRITE);
+		goto refused;
+	}
+	strlcpy(pb.read_view, PB_READ_VIEW_ON, sizeof(pb.read_view));
+	return (true);
+refused:
+	strlcpy(pb.read_view, PB_READ_VIEW_ERROR, sizeof(pb.read_view));
+	return (false);
+}
+
+/*
+ * The loads of one run: the three mappings, each in a window of its own, the
+ * passes, the copies out of a window, the unaligned loop.  The mappings that are
+ * read through a read view are made writable again, and all are unmapped, before
+ * it returns.
  */
 static int
 pb_loads(device_t dev, vm_paddr_t pa, vm_size_t barlen, vm_size_t size,
     void *ram)
 {
-	struct pb_map wc, uc;
+	struct pb_map wc, uc, ldp;
+	struct pb_copy_rates rates;
 	uint64_t nwin = barlen / size, prior, t0, t1, fix0;
-	vm_paddr_t wc_pa, uc_pa;
-	bool known;
+	vm_paddr_t wc_pa, uc_pa, ldp_pa;
+	bool known, view;
 	int error = 0;
 
 	/*
@@ -360,19 +326,27 @@ pb_loads(device_t dev, vm_paddr_t pa, vm_size_t barlen, vm_size_t size,
 	    bar_window_fresh(prior, 0, PB_ATTRS, nwin) ? 1 : 0;
 	pb.uc_windows_fresh = known &&
 	    bar_window_fresh(prior, 1, PB_ATTRS, nwin) ? 1 : 0;
+	pb.ldp16_windows_fresh = known &&
+	    bar_window_fresh(prior, PB_ATTR_LDP16, PB_ATTRS, nwin) ? 1 : 0;
 	wc_pa = pa + bar_window_index(prior, 0, PB_ATTRS, nwin) * size;
 	uc_pa = pa + bar_window_index(prior, 1, PB_ATTRS, nwin) * size;
-	wc.size = uc.size = size;
+	ldp_pa = pa + bar_window_index(prior, PB_ATTR_LDP16, PB_ATTRS, nwin) *
+	    size;
+	wc.size = uc.size = ldp.size = size;
 	wc.base = pmap_mapdev_attr(wc_pa, size, VM_MEMATTR_WRITE_COMBINING);
 	uc.base = pmap_mapdev_attr(uc_pa, size, VM_MEMATTR_UNCACHEABLE);
-	if (wc.base == NULL || uc.base == NULL) {
+	ldp.base = pmap_mapdev_attr(ldp_pa, size, VM_MEMATTR_WRITE_COMBINING);
+	if (wc.base == NULL || uc.base == NULL || ldp.base == NULL) {
 		if (wc.base != NULL)
 			pmap_unmapdev(wc.base, size);
 		if (uc.base != NULL)
 			pmap_unmapdev(uc.base, size);
+		if (ldp.base != NULL)
+			pmap_unmapdev(ldp.base, size);
 		pb_fail("error: the BAR could not be mapped");
 		return (ENOMEM);
 	}
+	view = pb_views_on(&wc, &uc);
 	pb_granted(wc.base, pb.wc_granted, sizeof(pb.wc_granted));
 	pb_granted(uc.base, pb.uc_granted, sizeof(pb.uc_granted));
 	/* Decoding and D0 are said again, with the mappings made, before loads. */
@@ -384,6 +358,12 @@ pb_loads(device_t dev, vm_paddr_t pa, vm_size_t barlen, vm_size_t size,
 	    &pb.wc_stream_second_kibps, &pb.wc_memcpy_kibps);
 	pb_read_mapping(&uc, ram, &pb.uc_stream_first_kibps,
 	    &pb.uc_stream_second_kibps, &pb.uc_memcpy_kibps);
+	pb_ldp16_passes(&ldp);
+	pb_copy_from_window(ldp.base, size, ram, &rates);
+	for (u_int c = 0; c < PB_COPY_CLASSES; c++) {
+		pb.copy_fromio_kibps[c] = rates.kibps[c];
+		pb.copy_fixups[c] += rates.fixups[c];
+	}
 	window_cursor_done(pb_cursors, nitems(pb_cursors), pa, size);
 	if (pb.unaligned_loads != 0) {
 		if (!pb_device_ok(dev)) {
@@ -392,15 +372,20 @@ pb_loads(device_t dev, vm_paddr_t pa, vm_size_t barlen, vm_size_t size,
 		}
 		fix0 = pb_fixups();
 		t0 = pb_now_ns();
-		(void)pb_unaligned(&wc, pb.unaligned_loads);
+		(void)pb_unaligned(ldp.base, size, pb.unaligned_loads);
 		t1 = pb_now_ns();
 		pb.wc_unaligned_fixups = pb_fixups() - fix0;
 		pb.wc_unaligned_ps = (t1 - t0) * UNIT_PS_PER_NS /
 		    pb.unaligned_loads;
 	}
 out:
+	if (view) {
+		(void)pb_view_set(wc.base, size, PB_VIEW_READ_WRITE);
+		(void)pb_view_set(uc.base, size, PB_VIEW_READ_WRITE);
+	}
 	pmap_unmapdev(wc.base, size);
 	pmap_unmapdev(uc.base, size);
+	pmap_unmapdev(ldp.base, size);
 	return (error);
 }
 

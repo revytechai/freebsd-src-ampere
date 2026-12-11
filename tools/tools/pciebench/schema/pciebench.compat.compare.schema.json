@@ -1,0 +1,190 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "pciebench.compat.compare/1.0.0",
+  "title": "pciebench.compat.compare 1.0.0",
+  "description": "The comparison of what applications see under two kernels that compare.py --compat --json prints.  Additive changes bump the minor version; any other change is a new major version.",
+  "type": "object",
+  "additionalProperties": false,
+  "required": [
+    "schema",
+    "status",
+    "boots",
+    "rows",
+    "violations"
+  ],
+  "properties": {
+    "schema": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "name",
+        "version"
+      ],
+      "properties": {
+        "name": {
+          "const": "pciebench.compat.compare"
+        },
+        "version": {
+          "$ref": "#/$defs/version"
+        }
+      }
+    },
+    "status": {
+      "enum": [
+        "pass",
+        "fail"
+      ]
+    },
+    "boots": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "base",
+        "series"
+      ],
+      "properties": {
+        "base": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "series": {
+          "type": "integer",
+          "minimum": 0
+        }
+      }
+    },
+    "rows": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "device",
+          "reg",
+          "id",
+          "class",
+          "base",
+          "series",
+          "verdict"
+        ],
+        "properties": {
+          "device": {
+            "type": "string"
+          },
+          "reg": {
+            "type": "integer",
+            "minimum": 0
+          },
+          "id": {
+            "type": "string"
+          },
+          "class": {
+            "enum": [
+              "same",
+              "until the EL0 fixup",
+              "granted word"
+            ]
+          },
+          "base": {
+            "type": "string"
+          },
+          "series": {
+            "type": "string"
+          },
+          "verdict": {
+            "enum": [
+              "identical",
+              "different",
+              "allowed",
+              "not compared"
+            ]
+          }
+        }
+      }
+    },
+    "violations": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "device",
+          "reg",
+          "row",
+          "stored_through"
+        ],
+        "properties": {
+          "device": {
+            "type": "string"
+          },
+          "reg": {
+            "type": "integer",
+            "minimum": 0
+          },
+          "row": {
+            "type": "string"
+          },
+          "stored_through": {
+            "type": "string"
+          }
+        }
+      }
+    }
+  },
+  "$defs": {
+    "version": {
+      "oneOf": [
+        {
+          "type": "object",
+          "additionalProperties": false,
+          "required": [
+            "string",
+            "major",
+            "minor",
+            "patch"
+          ],
+          "properties": {
+            "string": {
+              "type": "string"
+            },
+            "major": {
+              "type": "integer",
+              "minimum": 0
+            },
+            "minor": {
+              "type": "integer",
+              "minimum": 0
+            },
+            "patch": {
+              "type": "integer",
+              "minimum": 0
+            },
+            "suffix": {
+              "type": "string"
+            }
+          }
+        },
+        {
+          "type": "object",
+          "additionalProperties": false,
+          "required": [
+            "string",
+            "available",
+            "reason"
+          ],
+          "properties": {
+            "string": {
+              "type": "string"
+            },
+            "available": {
+              "const": false
+            },
+            "reason": {
+              "type": "string"
+            }
+          }
+        }
+      ]
+    }
+  }
+}
