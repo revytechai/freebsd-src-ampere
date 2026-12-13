@@ -222,6 +222,7 @@ pb_clear_results(void)
 
 	pb.bar_length = 0;
 	pb.fixups_present = 0;
+	pb.misaligned_ok = 0;
 	pb.rule = PB_RULE_ABSENT;
 	pb_write_clear();
 	pb.wc_windows_fresh = pb.uc_windows_fresh = pb.ldp16_windows_fresh = 0;
@@ -365,7 +366,8 @@ pb_loads(device_t dev, vm_paddr_t pa, vm_size_t barlen, vm_size_t size,
 		pb.copy_fixups[c] += rates.fixups[c];
 	}
 	window_cursor_done(pb_cursors, nitems(pb_cursors), pa, size);
-	if (pb.unaligned_loads != 0) {
+	if (pb.unaligned_loads != 0 &&
+	    align_unaligned_loop_allowed(pb_fixup_state())) {
 		if (!pb_device_ok(dev)) {
 			error = EBUSY;
 			goto out;

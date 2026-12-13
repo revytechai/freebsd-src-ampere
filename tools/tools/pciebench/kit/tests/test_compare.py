@@ -121,6 +121,29 @@ class CompareTest(unittest.TestCase):
                  if "kmod.0:12:3:0.reg16.wc_map_ps" in l][0]
         self.assertIn("worse", pline)
 
+    def test_rows_not_run_for_want_of_the_fixup_are_not_compared(self):
+        # A kernel without the alignment fixup did not make the misaligned
+        # accesses: their rows are 0 in the module, and 0 is not a rate.
+        def doc(present):
+            return fx.kmod_doc({
+                ("0:12:3:0", 16, "aligned"): [
+                    {"wc_stream_kibps": "1000", "misaligned_ok": present,
+                     "copy_toio_matched_kibps": "900",
+                     "copy_toio_mismatched_kibps": "0",
+                     "copy_fixups_mismatched": "0"}],
+                ("0:12:3:0", 16, "unaligned"): [
+                    {"wc_unaligned_ps": "0", "wc_unaligned_fixups": "0",
+                     "misaligned_ok": present}]})
+        a, b = self.dirs(("A", [], doc("0")), ("B", [], doc("0")))
+        rc, text = run([a, b])
+        self.assertIn("kmod.0:12:3:0.reg16.copy_toio_matched_kibps", text)
+        for key in ("copy_toio_mismatched_kibps", "copy_fixups_mismatched",
+                    "wc_unaligned_ps", "wc_unaligned_fixups"):
+            self.assertNotIn("reg16." + key, text)
+        a, b = self.dirs(("A", [], doc("1")), ("B", [], doc("1")))
+        rc, text = run([a, b])
+        self.assertIn("reg16.copy_toio_mismatched_kibps", text)
+
     def test_the_passes_of_the_module_are_measures_of_their_own(self):
         keys = ("wc_stream_first_kibps", "wc_stream_second_kibps",
                 "uc_stream_first_kibps", "uc_stream_second_kibps")

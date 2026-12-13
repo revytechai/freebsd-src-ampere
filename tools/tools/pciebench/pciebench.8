@@ -432,6 +432,13 @@ counts the emulated accesses; a kernel that has no
 (amd64 emulates nothing) leaves
 .Va fixups_present
 at 0, and the count is then not measured, which is not an error.
+On such an arm64 kernel (amd64 serves them in hardware and is not affected) a misaligned access to a Device mapping is a panic, so the
+module makes none: the unaligned loop and the copies and fills whose two ends
+are not both sixteen-byte aligned are
+.Dq not run: no kernel alignment fixup ,
+their keys stay 0,
+.Va misaligned_ok
+reads 0, and the comparison leaves them out.
 .It Va debug.pciebench.map_loops
 The map and unmap pairs that time the cost of a mapping; 0 leaves it out.
 .It Va debug.pciebench.keep

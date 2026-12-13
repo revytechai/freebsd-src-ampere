@@ -31,7 +31,7 @@ TESTDIR=	${.OBJDIR}/tests
 # test of a header alone (keepplan, window) lists stats.c, which it does not
 # use: the rule below needs one source to link.
 TESTS=		stats jsonw version bench devlist devlist_read stream sysnum \
-		barsafe barpass barrw barwrite baralias barcopy writepat compat keepplan seriesnames window holdtab text cfg
+		barsafe barpass barrw barwrite baralias barcopy writepat compat keepplan seriesnames window holdtab text cfg alignpolicy
 TESTSRC_stats=	stats.c
 TESTSRC_jsonw=	jsonw.c
 TESTSRC_version=	version.c jsonw.c
@@ -55,6 +55,7 @@ TESTSRC_seriesnames=	stats.c
 TESTSRC_keepplan=	stats.c
 TESTSRC_window=	stats.c
 TESTSRC_holdtab=	stats.c
+TESTSRC_alignpolicy=	stats.c
 
 test: all
 	@mkdir -p ${TESTDIR}
@@ -66,6 +67,7 @@ test: all
 	@${TESTDIR}/${t}_test
 .endfor
 	@sh ${.CURDIR}/tests/no_write_test.sh ${.CURDIR}
+	@sh ${.CURDIR}/tests/align_use_test.sh ${.CURDIR}
 	@sh ${.CURDIR}/tests/write_asm_test.sh ${.CURDIR} ${.OBJDIR}
 	@sh ${.CURDIR}/tests/schema_test.sh ${.CURDIR} ${.OBJDIR}
 	@python3 -I -m unittest discover -s ${.CURDIR}/kit/tests

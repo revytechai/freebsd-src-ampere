@@ -284,6 +284,11 @@ pb_add_results(struct sysctl_oid_list *l)
 	    &pb.fixups_present, 0, "1 when the kernel counts emulated accesses "
 	    "(align_fixups exists), 0 when it does not: wc_unaligned_fixups is "
 	    "then not measured");
+	SYSCTL_ADD_UINT(&pb_ctx, l, OID_AUTO, "misaligned_ok", CTLFLAG_RD,
+	    &pb.misaligned_ok, 0, "1 when the run made misaligned accesses to "
+	    "the windows (the hardware serves them, or the kernel has the "
+	    "fixup), 0 when it made none for want of the fixup: the rows of "
+	    "those accesses are then not run and stay 0");
 	SYSCTL_ADD_UINT(&pb_ctx, l, OID_AUTO, "runs", CTLFLAG_RD,
 	    &pb.runs_done, 0, "Runs that finished");
 	SYSCTL_ADD_STRING(&pb_ctx, l, OID_AUTO, "write_status", CTLFLAG_RD,

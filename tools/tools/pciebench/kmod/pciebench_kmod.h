@@ -21,6 +21,7 @@
 
 #include <vm/vm.h>
 
+#include "alignpolicy.h"
 #include "copyshape.h"
 #include "holdtab.h"
 #include "keepplan.h"
@@ -165,6 +166,7 @@ struct pb_state {
 	uint64_t	dev_write8_kibps, dev_write16_kibps;
 	u_int		runs_done;
 	u_int		fixups_present;	/* 1: the kernel counts emulated accesses */
+	u_int		misaligned_ok;	/* 1: misaligned accesses were made */
 	/* 1: the window of the mapping was read by no earlier run on its BAR. */
 	u_int		wc_windows_fresh, uc_windows_fresh;
 };
@@ -196,6 +198,7 @@ const char	*pb_errno_word(int error);
 
 /* The accesses the kernel served so far, or 0 where it does not count them. */
 uint64_t	pb_fixups(void);
+enum align_fixup	pb_fixup_state(void);
 
 /* Reads through a window that cannot be written; pciebench_view.c. */
 bool		pb_have_view(void);

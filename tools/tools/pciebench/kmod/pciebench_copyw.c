@@ -62,9 +62,13 @@ pb_copyw_to(char *window, const char *ram, struct pb_copy_rates *r)
 	uint64_t bytes[PB_COPY_CLASSES] = { 0 }, ns[PB_COPY_CLASSES] = { 0 };
 	uint64_t t0, fix0;
 	unsigned int cls;
+	enum align_fixup fixup = pb_fixup_state();
 
 	for (size_t w = 0; w < nitems(pb_to_window_offset); w++) {
 		for (size_t m = 0; m < nitems(pb_to_ram_offset); m++) {
+			if (!align_copy_allowed(fixup, pb_to_window_offset[w],
+			    pb_to_ram_offset[m]))
+				continue;
 			cls = copy_ends_match(pb_to_window_offset[w],
 			    pb_to_ram_offset[m]) ? PB_COPY_MATCHED :
 			    PB_COPY_MISMATCHED;
@@ -93,8 +97,12 @@ pb_copyw_set(char *window, struct pb_copy_rates *r)
 	uint64_t bytes[PB_COPY_CLASSES] = { 0 }, ns[PB_COPY_CLASSES] = { 0 };
 	uint64_t t0, fix0;
 	unsigned int cls;
+	enum align_fixup fixup = pb_fixup_state();
 
 	for (size_t w = 0; w < nitems(pb_to_window_offset); w++) {
+		if (!align_copy_allowed(fixup, pb_to_window_offset[w],
+		    COPY_RAM_OFFSET_0))
+			continue;
 		cls = copy_ends_match(pb_to_window_offset[w], COPY_RAM_OFFSET_0) ?
 		    PB_COPY_MATCHED : PB_COPY_MISMATCHED;
 		fix0 = pb_fixups();

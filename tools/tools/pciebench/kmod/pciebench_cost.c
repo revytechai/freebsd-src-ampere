@@ -45,6 +45,26 @@ pb_kibps(uint64_t bytes, uint64_t ns)
 }
 
 /*
+ * Is a misaligned access to a window served?  Where the hardware serves it
+ * (not arm64) yes; on arm64 only where the kernel has the fixup, which its
+ * counter says.  Said again in misaligned_ok.
+ */
+enum align_fixup
+pb_fixup_state(void)
+{
+	enum align_fixup state;
+
+	(void)pb_fixups();
+#ifdef __aarch64__
+	state = align_state(0, pb.fixups_present);
+#else
+	state = align_state(1, pb.fixups_present);
+#endif
+	pb.misaligned_ok = state == ALIGN_FIXUP_PRESENT;
+	return (state);
+}
+
+/*
  * Eight-byte loads at an address that is not eight-byte aligned.  On a
  * mapping where the kernel emulates the access this is the cost of the
  * emulation; on a mapping that allows it, the cost of the load.

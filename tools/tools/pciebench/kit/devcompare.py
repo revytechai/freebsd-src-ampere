@@ -45,6 +45,14 @@ KEPT_FILE = "pciebench-kept.json"
 # _kibps goes with wc_windows_fresh.
 FIRST_PASS_SUFFIX = "_stream_first_kibps"
 FRESH_SUFFIX = "_windows_fresh"
+# A kernel without the alignment fixup panics on a misaligned access to a
+# window, so the module makes none there: the rows of the shapes that are not
+# aligned and the unaligned loop are "not run: no kernel alignment fixup", and
+# are not compared (the module's misaligned_ok is 0 for the run).
+MISALIGNED_OK_KEY = "misaligned_ok"
+NO_FIXUP_NOT_RUN = re.compile(
+    r"^(wc_unaligned_(ps|fixups)|copy_[a-z]+_mismatched(_kibps)?|"
+    r"copy_fixups_mismatched)$")
 # The first pass of the sixteen-byte loads has a window of its own.
 LDP16_FIRST_KEY = "wc_stream_first_ldp16_kibps"
 LDP16_FRESH_KEY = "ldp16_windows_fresh"
@@ -233,7 +241,10 @@ def probe_values(probe):
         if run["status"] != "ok":
             continue
         keep = run.get("keep", KEEP_OFF)
+        no_fixup = run["values"].get(MISALIGNED_OK_KEY) == "0"
         for key, text in run["values"].items():
+            if no_fixup and NO_FIXUP_NOT_RUN.match(key):
+                continue
             if run["values"].get(fresh_key(key), "1") == "0":
                 continue
             number = number_of(key, text)

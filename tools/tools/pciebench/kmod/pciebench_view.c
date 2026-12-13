@@ -161,12 +161,16 @@ pb_copy_from_window(const void *base, vm_size_t size, void *ram,
 {
 	uint64_t bytes[2] = { 0, 0 }, ns[2] = { 0, 0 }, t0, fix0;
 	unsigned int cls;
+	enum align_fixup fixup = pb_fixup_state();
 
 	*r = (struct pb_copy_rates){ .kibps = { 0 } };
 	if (size < COPY_BYTES + COPY_ALIGN)
 		return;
 	for (size_t w = 0; w < nitems(pb_from_window_offset); w++) {
 		for (size_t m = 0; m < nitems(pb_from_ram_offset); m++) {
+			if (!align_copy_allowed(fixup, pb_from_window_offset[w],
+			    pb_from_ram_offset[m]))
+				continue;
 			cls = copy_ends_match(pb_from_window_offset[w],
 			    pb_from_ram_offset[m]) ? PB_COPY_MATCHED :
 			    PB_COPY_MISMATCHED;
