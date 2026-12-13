@@ -31,17 +31,38 @@ struct entry {
 	bool	writable;
 };
 
-/* What pmap_enter() does: the attribute follows the permission asked. */
+/* The answer of the pmaps' question: is the page RAM, or kept by a driver? */
+static __inline bool
+page_left_alone(void *arg)
+{
+
+	return (*(const bool *)arg);
+}
+
+/*
+ * What pmap_enter() does: the attribute follows the permission asked, and a
+ * page that "left_alone" says is RAM or kept is not changed.
+ */
 static __inline struct entry
-enter(int page_attr, bool prot_write)
+enter_page(int page_attr, bool prot_write, bool left_alone)
 {
 	struct entry e = {
-		.attr = pcie_pte_memattr(&attrs, page_attr,
-		    pcie_access_of(prot_write)),
+		.attr = prot_write ?
+		    pcie_pte_write_memattr(&attrs, page_attr, page_left_alone,
+		    &left_alone) :
+		    pcie_pte_memattr(&attrs, page_attr, PCIE_ACCESS_READ_ONLY),
 		.writable = prot_write,
 	};
 
 	return (e);
+}
+
+/* The same for a page of a window. */
+static __inline struct entry
+enter(int page_attr, bool prot_write)
+{
+
+	return (enter_page(page_attr, prot_write, false));
 }
 
 /* What pmap_protect() does when a permission is taken away: only that. */

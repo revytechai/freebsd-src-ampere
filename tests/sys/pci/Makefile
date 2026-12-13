@@ -23,6 +23,7 @@ ATF_TESTS_C=	pci_host_generic_ecam_test \
 		pcie_platform_test \
 		pcie_window_access_test \
 		pcie_window_kernel_path_test \
+		pcie_window_pager_test \
 		pcie_window_view_test \
 		pcie_window_permission_test \
 		pcie_window_protect_test

@@ -210,6 +210,13 @@ vm_memattr_t pcie_page_memattr_view(vm_paddr_t pa, vm_memattr_t attr,
 vm_memattr_t pcie_mapping_memattr(vm_memattr_t attr,
 	    enum pcie_mapping_access access);
 /*
+ * The same for a mapping that can write: a page that a pager gave the read
+ * attribute as its own (an uncached register mapping, on arm64) has a Device
+ * entry, never the read view.  The arm64 pmap asks it for a page of a window;
+ * where the read attribute is the bulk one, nothing changes and no pmap asks.
+ */
+vm_memattr_t pcie_write_mapping_memattr(vm_paddr_t pa, vm_memattr_t attr);
+/*
  * May an entry of the page table with "attr" for the page at "pa", and that
  * "writable" says can write, exist?  Not where the entry is the read view of
  * a window: the pmaps assert it at every entry they make.

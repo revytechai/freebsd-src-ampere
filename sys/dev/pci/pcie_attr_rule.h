@@ -145,6 +145,28 @@ pcie_pte_memattr(const struct pcie_attrs *a, int attr,
 }
 
 /*
+ * The attribute of the page table entry of a mapping that can write a page of
+ * a window whose own attribute is "attr".  A pager gives a page the attribute
+ * of its object, or the one a driver asked for, with no rule applied; where
+ * that is the read attribute (arm64's is the uncacheable one, which is also
+ * what a driver gets from asking for its registers uncached), an entry that
+ * can write it is Device, as the rule gives a register mapping, never the
+ * read view.  "left_alone" is asked only then: a page that is RAM, or that a
+ * driver keeps, is not a window and stays as it is.  Where the read attribute
+ * is the bulk one (amd64) nothing is changed.
+ */
+static __inline int
+pcie_pte_write_memattr(const struct pcie_attrs *a, int attr,
+    pcie_left_alone_t left_alone, void *arg)
+{
+
+	if (attr != a->window_read || a->window_read == a->device_bulk ||
+	    left_alone(arg))
+		return (attr);
+	return (a->device);
+}
+
+/*
  * Is [base, base + len) a range at all: not empty, and not past the end of
  * the address space?  A range that ends at its last byte is one.
  */

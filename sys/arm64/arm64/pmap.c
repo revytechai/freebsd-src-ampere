@@ -981,18 +981,22 @@ pmap_memattr_is_device(vm_memattr_t memattr)
 
 /*
  * The attribute of the entry of a mapping of "m" with "prot": the page's own,
- * except that a mapping that cannot write a page of a window has the read
- * attribute of the rule (pcie_device_mappings(4)).  A page of a window is a
- * fictitious one, so the call is made for those only, and for a stage 1
- * entry only; the permission is what decides, never the page alone.
+ * except for a page of a window, which is a fictitious one, in a stage 1
+ * entry.  A mapping that cannot write it has the read attribute of the rule;
+ * one that can write it has Device where the page's own attribute is the read
+ * attribute, which a pager gives a page of registers that no rule has seen
+ * (pcie_device_mappings(4)).  The permission is what decides, never the page
+ * alone.
  */
 static vm_memattr_t
 pmap_window_memattr(pmap_t pmap, vm_page_t m, vm_prot_t prot)
 {
 
-	if ((prot & VM_PROT_WRITE) != 0 || (m->flags & PG_FICTITIOUS) == 0 ||
-	    pmap->pm_stage != PM_STAGE1)
+	if ((m->flags & PG_FICTITIOUS) == 0 || pmap->pm_stage != PM_STAGE1)
 		return (m->md.pv_memattr);
+	if ((prot & VM_PROT_WRITE) != 0)
+		return (pcie_write_mapping_memattr(VM_PAGE_TO_PHYS(m),
+		    m->md.pv_memattr));
 	return (pcie_mapping_memattr(m->md.pv_memattr,
 	    PCIE_ACCESS_READ_ONLY));
 }
