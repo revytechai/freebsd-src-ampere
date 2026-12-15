@@ -50,16 +50,18 @@ struct pcie_protect_ops {
  * as does an empty range or one that wraps.  Every page of it must be mapped
  * and be a window: one that is not, a page of RAM or one that a driver keeps
  * among them, refuses it too.  Two windows that are physically adjacent are
- * not told apart, so the caller must own the mapping of the whole range.  The
- * kernel checks the range again under the pmap lock before it changes any of
- * it, so a remap that makes a page of it RAM, or one whose entry is not the
- * attribute of a window asked as write-combining, in between is refused.  The
- * mapping must be one that was asked as write-combining, which is what the
- * attribute below is the attribute of; a register mapping is not.  With the
- * mappings off ("active" false) the attribute of every entry stays as it is,
- * and only the permission changes.  The attribute is the same for every page
- * of a range of windows, so the change is one call, and what "change" answers
- * is the answer.
+ * not told apart, so the caller must own the mapping of the whole range.  On
+ * arm64 the kernel checks the range again under the pmap lock before it changes
+ * any of it, so a remap that makes a page of it RAM, or one whose entry is not
+ * the attribute of a window asked as write-combining, or one that makes the
+ * pages not physically contiguous, in between is refused with EINVAL before
+ * anything is changed; it does not restore an earlier mapping, and the caller
+ * validates the current mapping again before it retries.  The mapping must be
+ * one that was asked as write-combining, which is what the attribute below is
+ * the attribute of; a register mapping is not.  With the mappings off
+ * ("active" false) the attribute of every entry stays as it is, and only the
+ * permission changes.  The attribute is the same for every page of a range of
+ * windows, so the change is one call, and what "change" answers is the answer.
  */
 static __inline int
 pcie_protect_runs(const struct pcie_attrs *a, bool active,
