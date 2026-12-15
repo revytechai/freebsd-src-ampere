@@ -136,13 +136,16 @@ pcie_bridge_windows_release(struct pcie_bridge_windows *w,
  * Keep the memory windows of the host bridge whose ACPI node is "handle" (read
  * from its _CRS now), if "r", what the platforms say of it, asks for it and a
  * platform claims the machine.  The caller keeps "w" with the bridge and gives
- * it back with pcie_bridge_windows_release() when the bridge goes.  Where a
+ * it back with pcie_bridge_windows_release() when the bridge goes, or with
+ * pcie_bridge_windows_give_back() when its attach fails after this.  Where a
  * window cannot be kept the console says so and the bridge is mapped by the
  * rule.
  */
 void	pcie_bridge_windows_attach(struct _device *dev, void *handle,
 	    const struct pcie_bridge_resolved *r,
 	    struct pcie_bridge_windows *w);
+/* Give back the windows that were kept for a bridge whose attach failed. */
+void	pcie_bridge_windows_give_back(struct pcie_bridge_windows *w);
 #endif
 
 #endif	/* _DEV_PCI_PCIE_BRIDGE_WINDOWS_H_ */

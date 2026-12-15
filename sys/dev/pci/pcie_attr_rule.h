@@ -93,16 +93,4 @@ pcie_memattr_decide(bool active, const struct pcie_attrs *a, int attr,
 	return (pcie_memattr_policy(a, attr, left_alone(arg), window_page));
 }
 
-/*
- * Is "attr" one of the Device attributes?  A Realm guest maps a device as
- * non-secure shared, whatever the Device attribute it was given by the rule.
- */
-static __inline bool
-pcie_is_device(const struct pcie_attrs *a, int attr)
-{
-
-	return (attr == a->device || attr == a->device_bulk ||
-	    attr == a->device_np);
-}
-
 #endif	/* _DEV_PCI_PCIE_ATTR_RULE_H_ */

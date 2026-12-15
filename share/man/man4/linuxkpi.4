@@ -6,7 +6,7 @@
 .\" This documentation was written by Bj\xc3\xb6rn Zeeb under sponsorship from
 .\" the FreeBSD Foundation.
 .\"
-.Dd December 8, 2026
+.Dd June 13, 2025
 .Dt LINUXKPI 4
 .Os
 .Sh NAME
@@ -38,11 +38,5 @@ is not to be confused with
 which provides limited Linux ABI (application binary interface) compatibility
 to allow running Linux application binaries unmodified on
 .Fx .
-.Pp
-On arm64 and amd64 the memory attributes of the mappings of PCIe windows
-depend on whether a registered platform claims the machine, or the loader
-tunable forces them; see
-.Xr pcie_device_mappings 4 .
 .Sh SEE ALSO
-.Xr linuxkpi_wlan 4 ,
-.Xr pcie_device_mappings 4
+.Xr linuxkpi_wlan 4

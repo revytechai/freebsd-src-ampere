@@ -51,5 +51,7 @@ struct generic_pcie_acpi_softc {
 DECLARE_CLASS(generic_pcie_acpi_driver);
 
 int pci_host_generic_acpi_init(device_t dev);
+/* Undo the keeping of windows of pci_host_generic_acpi_init(), if the attach fails after it. */
+void pci_host_generic_acpi_undo(device_t dev);
 
 #endif /* !_DEV_PCI_PCI_HOST_GENERIC_ACPI_H_ */

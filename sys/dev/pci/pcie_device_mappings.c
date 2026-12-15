@@ -74,7 +74,6 @@ static char pcie_ecam_bad_word[PCIE_ECAM_KNOB_WORD_MAX];
 static bool pcie_ecam_knob_unknown;
 /* Has the boot decided?  The knob of the configuration read is read by it. */
 static bool pcie_decided;
-static bool pcie_old_tunable_used;
 
 /*
  * The architecture's names for the attributes that the rule tells apart,
@@ -247,24 +246,19 @@ pcie_device_mappings_init(void)
 {
 	struct pcie_resolved r;
 	enum pcie_enable enable;
-	char word[PCIE_ENABLE_WORD_MAX], old_word[PCIE_ENABLE_WORD_MAX];
+	char word[PCIE_ENABLE_WORD_MAX];
 	bool known, ecam_known;
 
 	pcie_device_mappings_nram = pcie_ram_normalize(
 	    pcie_device_mappings_ram, pcie_machdep_ram_map(
 	    (uint64_t *)pcie_device_mappings_ram, PCIE_RAM_WORDS_MAX) /
 	    PCIE_RAM_RANGE_WORDS);
-	word[0] = old_word[0] = '\0';
+	word[0] = '\0';
 	if (!TUNABLE_STR_FETCH(PCIE_ENABLE_TUNABLE, word, sizeof(word)))
 		word[0] = '\0';
-	if (!TUNABLE_STR_FETCH(PCIE_ENABLE_TUNABLE_OLD, old_word,
-	    sizeof(old_word)))
-		old_word[0] = '\0';
-	enable = pcie_enable_parse(pcie_enable_pick(word, old_word,
-	    &pcie_old_tunable_used), &known);
+	enable = pcie_enable_parse(word, &known);
 	if (!known)
-		strlcpy(pcie_bad_word, pcie_old_tunable_used ? old_word : word,
-		    sizeof(pcie_bad_word));
+		strlcpy(pcie_bad_word, word, sizeof(pcie_bad_word));
 	pcie_machine = pcie_machine_scan();
 	r = pcie_device_mappings_resolve(pcie_machine.nclaims != 0,
 	    enable, known);
@@ -316,8 +310,6 @@ pcie_device_mappings_say(void *arg __unused)
 	if (pcie_say_mask & PCIE_SAY_PLATFORM_ON)
 		printf(pcie_platform_on_fmt(&pcie_attrs),
 		    pcie_machine.first_claim, pcie_machine.nclaims);
-	if (pcie_old_tunable_used)
-		printf(PCIE_OLD_TUNABLE_FMT);
 }
 SYSINIT(pcie_device_mappings_say, SI_SUB_TUNABLES, SI_ORDER_ANY,
     pcie_device_mappings_say, NULL);

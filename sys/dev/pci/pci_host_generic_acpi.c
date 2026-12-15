@@ -373,6 +373,15 @@ pci_host_generic_acpi_init(device_t dev)
 	return (0);
 }
 
+void
+pci_host_generic_acpi_undo(device_t dev)
+{
+	struct generic_pcie_acpi_softc *sc;
+
+	sc = device_get_softc(dev);
+	pcie_bridge_windows_give_back(&sc->base.windows);
+}
+
 static int
 pci_host_generic_acpi_attach(device_t dev)
 {
