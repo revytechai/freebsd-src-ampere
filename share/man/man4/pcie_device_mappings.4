@@ -369,25 +369,43 @@ RAM is made from the attribute that was asked for by one rule, except the
 windows of a host bridge that keeps them (the end of this section).
 The window of a device is not looked up: every range that is not RAM is a
 device window, and the RAM is read from the machine at boot.
-The rule is applied at the two places that every mapping of the kernel and of
-a program goes through, and nowhere else, so the paths that make a mapping are
-not listed one by one:
+The rule is applied at the three places that every mapping of the kernel and
+of a program goes through, so the paths that make a mapping are not listed one
+by one:
 .Fn pmap_kenter ,
 which every kernel mapping of a physical range ends in
 .Pq Fn pmap_mapdev_attr , Fn bus_space , Fn ioremap ,
-and the framebuffer that the firmware leaves for the console,
-and
+and the framebuffer that the firmware leaves for the console;
 .Fn pmap_page_set_memattr
-for the pages that are not memory, which every pager that maps a window ends
-in
+for the pages that are not memory, which the pagers that map a window through
+it end in
 .Po
 .Fn vmap_pfn ,
-.Fn vmf_insert_pfn_prot ,
 .Fn io_mapping_map_user ,
-.No the device pager ,
 .Pa /dev/pci ,
 .Pa /dev/mem
+.Pc ;
+and the entry that the pmap makes of a page of a window, which is where the
+pagers that give a page its attribute without the rule are caught
+.Po
+the device pager, which gives the page the attribute of its object, and the
+LinuxKPI pagers
+.Pq Fn vmf_insert_pfn_prot ,
+which give it the attribute that the driver asked for
 .Pc .
+The condition is that the attribute of the page is the read attribute of the
+architecture and the mapping can write the page.
+The result is that the entry is Device, so that no entry that can write is ever
+the read view.
+On arm64 the read attribute is the uncacheable one, so a driver that asked for
+its registers uncached (for example with
+.Fn pgprot_noncached )
+and maps them with
+.Dv PROT_WRITE
+gets Device-nGnRE, which is what the rule gives a register mapping everywhere
+else, and not the Normal non-cacheable attribute that it asked for.
+A mapping that cannot write the page is entered with the attribute of the
+page, as before.
 Access is the protection that the mapping was made with:
 can write is a mapping made with
 .Dv PROT_WRITE ,

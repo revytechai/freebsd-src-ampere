@@ -242,6 +242,17 @@ pcie_mapping_memattr(vm_memattr_t attr, enum pcie_mapping_access access)
 	return (pcie_pte_memattr(&pcie_attrs, attr, access));
 }
 
+vm_memattr_t
+pcie_write_mapping_memattr(vm_paddr_t pa, vm_memattr_t attr)
+{
+	struct pcie_range range = { .pa = pa, .size = PAGE_SIZE };
+
+	if (!pcie_device_mappings_state)
+		return (attr);
+	return (pcie_pte_write_memattr(&pcie_attrs, attr,
+	    pcie_range_left_alone, &range));
+}
+
 /* Is the page at "pa" a window: not RAM, and not kept by a driver? */
 bool
 pcie_page_is_window(vm_paddr_t pa)

@@ -105,10 +105,10 @@ ATF_TC_BODY(no_entry_that_can_write_has_the_read_attribute, tc)
 		e = enter(page, false);
 		check_allowed(e);
 		e = enter(page, true);
-		/* Only a page that has the read attribute itself keeps it. */
-		ATF_CHECK_EQ(e.attr, page);
-		if (page != attrs.window_read)
-			check_allowed(e);
+		/* A page that has the read attribute itself is Device. */
+		ATF_CHECK_EQ(e.attr, page != attrs.window_read ? page :
+		    attrs.device);
+		check_allowed(e);
 	}
 }
 
