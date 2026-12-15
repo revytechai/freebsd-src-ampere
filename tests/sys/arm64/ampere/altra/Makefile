@@ -8,7 +8,7 @@ TESTSDIR=	${TESTSBASE}/sys/arm64/ampere/altra
 ATF_TESTS_C=	altra_mcfg_test
 
 CFLAGS+=	-I${SRCTOP}/sys/arm64/ampere/altra \
-		-I${SRCTOP}/tests/sys/arm64 \
+		-I${SRCTOP}/tests/sys/pci \
 		-idirafter ${SRCTOP}/sys
 
 .include <bsd.test.mk>

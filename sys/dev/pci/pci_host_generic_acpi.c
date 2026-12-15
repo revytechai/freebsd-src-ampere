@@ -60,11 +60,9 @@
 #include <machine/bus.h>
 #include <machine/intr.h>
 
-#ifdef __aarch64__
 #include <machine/md_var.h>
 
-#include <arm64/arm64/pcie_platform.h>
-#endif
+#include <dev/pci/pcie_platform.h>
 
 #include "pcib_if.h"
 
@@ -219,7 +217,6 @@ pci_host_acpi_get_oem_quirks(struct generic_pcie_acpi_softc *sc,
 	}
 }
 
-#ifdef __aarch64__
 /*
  * The properties that the registered platforms declare for this host bridge:
  * each bridge, whatever its segment and bus range, asks on its own.
@@ -228,9 +225,9 @@ static void
 pci_host_acpi_get_bridge_props(device_t dev,
     struct generic_pcie_acpi_softc *sc, ACPI_TABLE_HEADER *hdr)
 {
-	struct arm64_pcie_bridge_resolved r;
-	struct arm64_pcie_bridge_id id;
-	enum arm64_pcie_windows windows;
+	struct pcie_bridge_resolved r;
+	struct pcie_bridge_id id;
+	enum pcie_windows windows;
 
 	id.oem_id = hdr->OemId;
 	id.oem_table_id = hdr->OemTableId;
@@ -238,7 +235,7 @@ pci_host_acpi_get_bridge_props(device_t dev,
 	id.segment = sc->base.ecam;
 	id.bus_start = sc->base.bus_start;
 	id.bus_end = sc->base.bus_end;
-	r = arm64_pcie_bridge_resolve(&id);
+	r = pcie_bridge_resolve(&id);
 	sc->base.ecam_read_mode = r.props.ecam_read;
 	/*
 	 * The windows are mapped by one rule for the whole machine, which a
@@ -246,16 +243,16 @@ pci_host_acpi_get_bridge_props(device_t dev,
 	 * the line below what its claimants declare.
 	 */
 	windows = arm64_pcie_device_mappings_active() != 0 ?
-	    ARM64_PCIE_WINDOWS_DEVICE : ARM64_PCIE_WINDOWS_AS_ASKED;
+	    PCIE_WINDOWS_DEVICE : PCIE_WINDOWS_AS_ASKED;
 	/* Each bridge shows its own values, in words. */
 	SYSCTL_ADD_CONST_STRING(device_get_sysctl_ctx(dev),
 	    SYSCTL_CHILDREN(device_get_sysctl_tree(dev)), OID_AUTO, "windows",
-	    CTLFLAG_RD, arm64_pcie_windows_word(windows),
+	    CTLFLAG_RD, pcie_windows_word(windows),
 	    "How memory windows are mapped on this machine (one rule for all "
 	    "host bridges); the words are in windows_values");
 	SYSCTL_ADD_CONST_STRING(device_get_sysctl_ctx(dev),
 	    SYSCTL_CHILDREN(device_get_sysctl_tree(dev)), OID_AUTO,
-	    "windows_values", CTLFLAG_RD, ARM64_PCIE_WINDOWS_VALUES,
+	    "windows_values", CTLFLAG_RD, PCIE_WINDOWS_VALUES,
 	    "The words that windows can show");
 	SYSCTL_ADD_CONST_STRING(device_get_sysctl_ctx(dev),
 	    SYSCTL_CHILDREN(device_get_sysctl_tree(dev)), OID_AUTO, "ecam_read",
@@ -271,13 +268,12 @@ pci_host_acpi_get_bridge_props(device_t dev,
 		    "claim this host bridge (%s): configuration reads are %s; "
 		    "windows are mapped as %s on this machine, and the "
 		    "platforms ask for %s for this bridge; see "
-		    ARM64_PCIE_PLATFORM_DOC "\n", id.segment, id.bus_start,
+		    PCIE_PLATFORM_DOC "\n", id.segment, id.bus_start,
 		    id.bus_end, r.nclaims, r.first_claim,
 		    pcie_ecam_mode_word(r.props.ecam_read),
-		    arm64_pcie_windows_word(windows),
-		    arm64_pcie_windows_word(r.props.windows));
+		    pcie_windows_word(windows),
+		    pcie_windows_word(r.props.windows));
 }
-#endif
 
 static int
 pci_host_acpi_get_ecam_resource(device_t dev)
@@ -319,9 +315,7 @@ pci_host_acpi_get_ecam_resource(device_t dev)
 			return (ENXIO);
 		}
 		pci_host_acpi_get_oem_quirks(sc, hdr);
-#ifdef __aarch64__
 		pci_host_acpi_get_bridge_props(dev, sc, hdr);
-#endif
 		if (sc->base.quirks & PCIE_ECAM_DESIGNWARE_QUIRK)
 			device_set_desc(dev, "Synopsys DesignWare PCIe Controller");
 	} else {

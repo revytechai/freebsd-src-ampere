@@ -13,29 +13,29 @@
  * the two identifiers, and nothing else; see pcie_device_mappings(4).
  */
 
-#ifndef	_ARM64_PCIE_MCFG_DETECT_H_
-#define	_ARM64_PCIE_MCFG_DETECT_H_
+#ifndef	_DEV_PCI_PCIE_MCFG_DETECT_H_
+#define	_DEV_PCI_PCIE_MCFG_DETECT_H_
 
 #include <sys/types.h>
 
-#include <arm64/include/acpica_machdep.h>
+#include <dev/acpica/acpi_lookup.h>
 
-#include "pcie_platform.h"
+#include <dev/pci/pcie_platform.h>
 
 /*
  * Why the machine cannot be told when the firmware's table cannot be read, in
  * words that name no platform and say where to look next.
  */
-#define	ARM64_PCIE_MCFG_UNREADABLE	\
+#define	PCIE_MCFG_UNREADABLE	\
 	"cannot read the MCFG table that the firmware lists, or the tables " \
 	"that lead to it; look at the firmware's ACPI tables with acpidump(8)"
 
 /* The verdict for a table that the firmware lists and that cannot be read. */
-static __inline struct arm64_pcie_detection
-arm64_pcie_mcfg_cannot_tell(void)
+static __inline struct pcie_detection
+pcie_mcfg_cannot_tell(void)
 {
-	struct arm64_pcie_detection d = { ARM64_PCIE_DETECT_UNKNOWN,
-	    ARM64_PCIE_MCFG_UNREADABLE };
+	struct pcie_detection d = { PCIE_DETECT_UNKNOWN,
+	    PCIE_MCFG_UNREADABLE };
 
 	return (d);
 }
@@ -45,7 +45,7 @@ arm64_pcie_mcfg_cannot_tell(void)
  * passes its own functions, a test passes fakes, so that the whole path from
  * the lookup to the verdict runs in a test.
  */
-struct arm64_pcie_mcfg_source {
+struct pcie_mcfg_source {
 	const char	*signature;	/* the signature of the table */
 	enum acpi_table_lookup (*lookup)(const char *sig, uint64_t *pa);
 	void		*(*map)(uint64_t pa, const char *sig);
@@ -58,9 +58,9 @@ struct arm64_pcie_mcfg_source {
 /*
  * Is the table with these identifiers the platform's?  The two identifiers are
  * fields of fixed width that are not terminated (see struct
- * arm64_pcie_bridge_id).
+ * pcie_bridge_id).
  */
-typedef bool (*arm64_pcie_mcfg_match_t)(const char *oem_id,
+typedef bool (*pcie_mcfg_match_t)(const char *oem_id,
     const char *oem_table_id);
 
 /*
@@ -70,11 +70,11 @@ typedef bool (*arm64_pcie_mcfg_match_t)(const char *oem_id,
  * verdict says so with the reason; a table that was read is the platform's, as
  * "match" says, or it is not.  A table that was mapped is unmapped, once.
  */
-static __inline struct arm64_pcie_detection
-arm64_pcie_mcfg_detect_from(const struct arm64_pcie_mcfg_source *src,
-    arm64_pcie_mcfg_match_t match)
+static __inline struct pcie_detection
+pcie_mcfg_detect_from(const struct pcie_mcfg_source *src,
+    pcie_mcfg_match_t match)
 {
-	struct arm64_pcie_detection d = { ARM64_PCIE_DETECT_NO, NULL };
+	struct pcie_detection d = { PCIE_DETECT_NO, NULL };
 	const char *oem_id, *oem_table_id;
 	void *table;
 	uint64_t pa = 0;
@@ -87,16 +87,16 @@ arm64_pcie_mcfg_detect_from(const struct arm64_pcie_mcfg_source *src,
 	case ACPI_TABLE_LOOKUP_UNREADABLE:
 	default:
 		/* An answer that is not one of the three is not an answer. */
-		return (arm64_pcie_mcfg_cannot_tell());
+		return (pcie_mcfg_cannot_tell());
 	}
 	table = src->map(pa, src->signature);
 	if (table == NULL)
-		return (arm64_pcie_mcfg_cannot_tell());
+		return (pcie_mcfg_cannot_tell());
 	src->ids(table, &oem_id, &oem_table_id);
 	if (match(oem_id, oem_table_id))
-		d.verdict = ARM64_PCIE_DETECT_YES;
+		d.verdict = PCIE_DETECT_YES;
 	src->unmap(table);
 	return (d);
 }
 
-#endif	/* _ARM64_PCIE_MCFG_DETECT_H_ */
+#endif	/* _DEV_PCI_PCIE_MCFG_DETECT_H_ */

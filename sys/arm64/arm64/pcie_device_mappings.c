@@ -30,7 +30,7 @@
 
 SYSCTL_NODE(_machdep, OID_AUTO, pcie_device_mappings,
     CTLFLAG_RD | CTLFLAG_MPSAFE, 0,
-    "Device mappings of PCIe windows; see " ARM64_PCIE_PLATFORM_DOC);
+    "Device mappings of PCIe windows; see " PCIE_PLATFORM_DOC);
 
 /* The value of the knob in effect, as its word. */
 static char pcie_device_mappings_enable[ARM64_PCIE_ENABLE_WORD_MAX];
@@ -87,7 +87,7 @@ SYSCTL_UINT(_machdep_pcie_device_mappings, OID_AUTO, kept_ranges_max,
 
 /* What the boot found, said on the console once it can speak. */
 static u_int pcie_say;
-static struct arm64_pcie_machine pcie_machine;
+static struct pcie_machine pcie_machine;
 static char pcie_bad_word[ARM64_PCIE_ENABLE_WORD_MAX];
 
 /* The attributes that the rule tells apart are as many as it has, not fewer. */
@@ -221,7 +221,7 @@ arm64_pcie_device_mappings_init(void)
 	enable = arm64_pcie_enable_parse(word, &known);
 	if (!known)
 		strlcpy(pcie_bad_word, word, sizeof(pcie_bad_word));
-	pcie_machine = arm64_pcie_machine_scan();
+	pcie_machine = pcie_machine_scan();
 	r = arm64_pcie_device_mappings_resolve(pcie_machine.nclaims != 0,
 	    enable, known);
 	pcie_device_mappings_state = r.active;

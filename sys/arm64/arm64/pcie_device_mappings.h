@@ -22,7 +22,7 @@
 #endif
 
 /* A platform that needs the Device mappings registers with this. */
-#include "pcie_platform.h"
+#include <dev/pci/pcie_platform.h>
 
 /* The values of machdep.pcie_device_mappings.enable. */
 enum arm64_pcie_enable {
@@ -101,7 +101,7 @@ arm64_pcie_enable_parse(const char *word, bool *known)
 #define	ARM64_PCIE_UNKNOWN_FMT	\
 	"Device mappings of PCIe windows: cannot tell whether this machine " \
 	"needs them: %s; they stay off, set " ARM64_PCIE_FORCE_ON_HINT \
-	" to force them on; see " ARM64_PCIE_PLATFORM_DOC "\n"
+	" to force them on; see " PCIE_PLATFORM_DOC "\n"
 
 /*
  * The console line of a word of the knob that is not on the list: the first
@@ -112,7 +112,7 @@ arm64_pcie_enable_parse(const char *word, bool *known)
 	ARM64_PCIE_ENABLE_TUNABLE "=\"%s\" is not one of \"%s\": it is " \
 	"taken for " ARM64_PCIE_ENABLE_WORD_AUTO ", so the mappings are on " \
 	"only where a platform claims the machine; to force them on set " \
-	ARM64_PCIE_FORCE_ON_HINT "; see " ARM64_PCIE_PLATFORM_DOC "\n"
+	ARM64_PCIE_FORCE_ON_HINT "; see " PCIE_PLATFORM_DOC "\n"
 
 /*
  * The console line of an "off" that is refused: the first argument is the
@@ -122,7 +122,7 @@ arm64_pcie_enable_parse(const char *word, bool *known)
 	ARM64_PCIE_ENABLE_TUNABLE "=\"" ARM64_PCIE_ENABLE_WORD_OFF "\" is " \
 	"refused: %s claims this machine and needs Device mappings, which " \
 	"stay on; remove the setting or use \"" ARM64_PCIE_ENABLE_WORD_AUTO \
-	"\"; see " ARM64_PCIE_PLATFORM_DOC "\n"
+	"\"; see " PCIE_PLATFORM_DOC "\n"
 
 /* What the knob and the machine come to. */
 struct arm64_pcie_resolved {

@@ -24,9 +24,9 @@ The workaround of section 2 covers every host bridge that a platform claims,
 in every segment and bus range, and no other.
 .Ss 1. Registration
 A platform registers with
-.Fn ARM64_PCIE_PLATFORM
+.Fn PCIE_PLATFORM
 in
-.Pa sys/arm64/arm64/pcie_platform.h
+.Pa sys/dev/pci/pcie_platform.h
 a name, a function that says whether a host bridge is one of its own, a
 function that says whether the machine is its own, and the properties of the
 bridges it claims.
@@ -38,13 +38,13 @@ A platform adds a file of its own and one line to
 .Pa sys/conf/files.arm64 ,
 and edits nothing of the framework.
 The file defines a
-.Vt "const struct arm64_pcie_platform"
+.Vt "const struct pcie_platform"
 with designated initializers
 .Pq Va .name , Va .claims_bridge , Va .props
 and registers that variable, not its
 .Va .name
 string, with
-.Fn ARM64_PCIE_PLATFORM .
+.Fn PCIE_PLATFORM .
 A platform with no
 .Va .claims_bridge
 claims no host bridge.
@@ -74,9 +74,9 @@ A platform that is told from the OEM ID and the OEM table ID of the
 .Ql MCFG
 table does not read the table itself.
 Its detection calls
-.Fn arm64_pcie_mcfg_detect_from
+.Fn pcie_mcfg_detect_from
 in
-.Pa sys/arm64/arm64/pcie_mcfg_detect.h
+.Pa sys/dev/pci/pcie_mcfg_detect.h
 with a source of the table, which the kernel gives and a test fakes, and with
 its own function that compares the two identifiers, which is all that is its
 own.

@@ -108,12 +108,12 @@ The Altra is one file of its own and one line of
 .Pa sys/conf/files.arm64 :
 .Pa sys/arm64/ampere/altra/altra_mcfg.c
 registers the platform with
-.Fn ARM64_PCIE_PLATFORM ,
+.Fn PCIE_PLATFORM ,
 and
 .Pa sys/arm64/ampere/altra/altra_mcfg.h
 holds the identity and the properties.
 The recognition of the machine from the table is the framework's, in
-.Pa sys/arm64/arm64/pcie_mcfg_detect.h ,
+.Pa sys/dev/pci/pcie_mcfg_detect.h ,
 which is given the compare of the identity.
 The table is looked up with
 .Fn acpi_lookup_table

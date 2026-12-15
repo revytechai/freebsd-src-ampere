@@ -31,13 +31,13 @@ static const struct fake_table altra_table = { "Ampere", "Altra   " };
 static const struct fake_table other_table = { "OTHERS", "OTHER   " };
 
 /* The verdict of the detection of the Altra over the made-up firmware. */
-static struct arm64_pcie_detection
+static struct pcie_detection
 detect(enum acpi_table_lookup answer, const struct fake_table *t,
     bool map_fails)
 {
 
 	fake_firmware(answer, t, map_fails);
-	return (arm64_pcie_mcfg_detect_from(&fake_source, ampere_altra_match));
+	return (pcie_mcfg_detect_from(&fake_source, ampere_altra_match));
 }
 
 /* The identity is the two fields, at full width, and nothing shorter. */
@@ -63,13 +63,13 @@ ATF_TC_BODY(identity_every_byte_matters, tc)
 	struct fake_table t;
 	size_t i;
 
-	for (i = 0; i < ARM64_PCIE_OEM_ID_SIZE; i++) {
+	for (i = 0; i < PCIE_OEM_ID_SIZE; i++) {
 		t = altra_table;
 		t.oem_id[i] ^= 1;
 		ATF_CHECK_MSG(!ampere_altra_match(t.oem_id, t.oem_table_id),
 		    "oem id byte %zu", i);
 	}
-	for (i = 0; i < ARM64_PCIE_OEM_TABLE_ID_SIZE; i++) {
+	for (i = 0; i < PCIE_OEM_TABLE_ID_SIZE; i++) {
 		t = altra_table;
 		t.oem_table_id[i] ^= 1;
 		ATF_CHECK_MSG(!ampere_altra_match(t.oem_id, t.oem_table_id),
@@ -93,7 +93,7 @@ ATF_TC_BODY(every_bridge_of_the_table_is_claimed, tc)
 		{ .segment = 3, .first = 0, .last = 0xff },
 		{ .segment = 0x8001, .first = 0, .last = 0x7f },
 	};
-	struct arm64_pcie_bridge_id id;
+	struct pcie_bridge_id id;
 	size_t i;
 
 	for (i = 0; i < nitems(spans); i++) {
@@ -120,16 +120,16 @@ ATF_TC_BODY(every_bridge_of_the_table_is_claimed, tc)
  * bridge keeps the stock read.  Removing a field or a property from the
  * header fails it.
  */
-static const struct arm64_pcie_platform altra_platform = {
+static const struct pcie_platform altra_platform = {
 	AMPERE_ALTRA_PLATFORM_FIELDS,
 };
-ARM64_PCIE_PLATFORM(altra_platform);
+PCIE_PLATFORM(altra_platform);
 
 ATF_TC_WITHOUT_HEAD(bridges_get_the_altra_properties);
 ATF_TC_BODY(bridges_get_the_altra_properties, tc)
 {
-	struct arm64_pcie_bridge_resolved r;
-	struct arm64_pcie_bridge_id id;
+	struct pcie_bridge_resolved r;
+	struct pcie_bridge_id id;
 	u_int segment;
 
 	for (segment = 0; segment < SEGMENTS; segment++) {
@@ -138,10 +138,10 @@ ATF_TC_BODY(bridges_get_the_altra_properties, tc)
 		id.segment = segment;
 		id.bus_start = segment * 0x40;
 		id.bus_end = segment * 0x40 + 0x3f;
-		r = arm64_pcie_bridge_resolve(&id);
+		r = pcie_bridge_resolve(&id);
 		ATF_CHECK_EQ_MSG(r.props.ecam_read,
 		    PCIE_ECAM_MODE_ALIGNED_DWORD, "segment %u", segment);
-		ATF_CHECK_EQ_MSG(r.props.windows, ARM64_PCIE_WINDOWS_DEVICE,
+		ATF_CHECK_EQ_MSG(r.props.windows, PCIE_WINDOWS_DEVICE,
 		    "segment %u", segment);
 		ATF_CHECK_EQ(r.nclaims, 1U);
 		ATF_CHECK_STREQ(r.first_claim, AMPERE_ALTRA_NAME);
@@ -151,9 +151,9 @@ ATF_TC_BODY(bridges_get_the_altra_properties, tc)
 	id.segment = 0;
 	id.bus_start = 0;
 	id.bus_end = 0xff;
-	r = arm64_pcie_bridge_resolve(&id);
+	r = pcie_bridge_resolve(&id);
 	ATF_CHECK_EQ(r.props.ecam_read, PCIE_ECAM_MODE_AS_ASKED);
-	ATF_CHECK_EQ(r.props.windows, ARM64_PCIE_WINDOWS_AS_ASKED);
+	ATF_CHECK_EQ(r.props.windows, PCIE_WINDOWS_AS_ASKED);
 	ATF_CHECK_EQ(r.nclaims, 0U);
 }
 
@@ -161,10 +161,10 @@ ATF_TC_BODY(bridges_get_the_altra_properties, tc)
 ATF_TC_WITHOUT_HEAD(no_table_is_no_altra);
 ATF_TC_BODY(no_table_is_no_altra, tc)
 {
-	struct arm64_pcie_detection d;
+	struct pcie_detection d;
 
 	d = detect(ACPI_TABLE_LOOKUP_ABSENT, &altra_table, false);
-	ATF_CHECK_EQ(d.verdict, ARM64_PCIE_DETECT_NO);
+	ATF_CHECK_EQ(d.verdict, PCIE_DETECT_NO);
 	ATF_CHECK_STREQ(asked_signature, MCFG_SIGNATURE);
 	ATF_CHECK_EQ(maps, 0U);
 	ATF_CHECK_EQ(id_reads, 0U);
@@ -175,12 +175,12 @@ ATF_TC_BODY(no_table_is_no_altra, tc)
 ATF_TC_WITHOUT_HEAD(unreadable_lookup_cannot_tell);
 ATF_TC_BODY(unreadable_lookup_cannot_tell, tc)
 {
-	struct arm64_pcie_detection d;
+	struct pcie_detection d;
 
 	d = detect(ACPI_TABLE_LOOKUP_UNREADABLE, &altra_table, false);
-	ATF_CHECK_EQ(d.verdict, ARM64_PCIE_DETECT_UNKNOWN);
+	ATF_CHECK_EQ(d.verdict, PCIE_DETECT_UNKNOWN);
 	ATF_REQUIRE(d.reason != NULL);
-	ATF_CHECK_STREQ(d.reason, ARM64_PCIE_MCFG_UNREADABLE);
+	ATF_CHECK_STREQ(d.reason, PCIE_MCFG_UNREADABLE);
 	/* The reason names no platform, and nothing was mapped. */
 	ATF_CHECK(strstr(d.reason, "MCFG") != NULL);
 	ATF_CHECK(strstr(d.reason, "Ampere") == NULL);
@@ -193,11 +193,11 @@ ATF_TC_BODY(unreadable_lookup_cannot_tell, tc)
 ATF_TC_WITHOUT_HEAD(found_but_unmappable_cannot_tell);
 ATF_TC_BODY(found_but_unmappable_cannot_tell, tc)
 {
-	struct arm64_pcie_detection d;
+	struct pcie_detection d;
 
 	d = detect(ACPI_TABLE_LOOKUP_FOUND, &altra_table, true);
-	ATF_CHECK_EQ(d.verdict, ARM64_PCIE_DETECT_UNKNOWN);
-	ATF_CHECK_STREQ(d.reason, ARM64_PCIE_MCFG_UNREADABLE);
+	ATF_CHECK_EQ(d.verdict, PCIE_DETECT_UNKNOWN);
+	ATF_CHECK_STREQ(d.reason, PCIE_MCFG_UNREADABLE);
 	ATF_CHECK_EQ(maps, 1U);
 	/* It was the table that the lookup found that was mapped. */
 	ATF_CHECK_EQ(mapped_pa, (uint64_t)FAKE_TABLE_PA);
@@ -210,17 +210,17 @@ ATF_TC_BODY(found_but_unmappable_cannot_tell, tc)
 ATF_TC_WITHOUT_HEAD(table_that_was_read_is_judged_and_unmapped);
 ATF_TC_BODY(table_that_was_read_is_judged_and_unmapped, tc)
 {
-	struct arm64_pcie_detection d;
+	struct pcie_detection d;
 
 	d = detect(ACPI_TABLE_LOOKUP_FOUND, &altra_table, false);
-	ATF_CHECK_EQ(d.verdict, ARM64_PCIE_DETECT_YES);
+	ATF_CHECK_EQ(d.verdict, PCIE_DETECT_YES);
 	ATF_CHECK_EQ(maps, 1U);
 	ATF_CHECK_EQ(mapped_pa, (uint64_t)FAKE_TABLE_PA);
 	ATF_CHECK_STREQ(mapped_signature, MCFG_SIGNATURE);
 	ATF_CHECK_EQ(id_reads, 1U);
 	ATF_CHECK_EQ(unmaps, 1U);
 	d = detect(ACPI_TABLE_LOOKUP_FOUND, &other_table, false);
-	ATF_CHECK_EQ(d.verdict, ARM64_PCIE_DETECT_NO);
+	ATF_CHECK_EQ(d.verdict, PCIE_DETECT_NO);
 	ATF_CHECK(d.reason == NULL);
 	ATF_CHECK_EQ(unmaps, 1U);
 }
@@ -229,12 +229,12 @@ ATF_TC_BODY(table_that_was_read_is_judged_and_unmapped, tc)
 ATF_TC_WITHOUT_HEAD(unknown_lookup_answer_cannot_tell);
 ATF_TC_BODY(unknown_lookup_answer_cannot_tell, tc)
 {
-	struct arm64_pcie_detection d;
+	struct pcie_detection d;
 
 	d = detect((enum acpi_table_lookup)LOOKUP_NOT_AN_ANSWER, &altra_table,
 	    false);
-	ATF_CHECK_EQ(d.verdict, ARM64_PCIE_DETECT_UNKNOWN);
-	ATF_CHECK_STREQ(d.reason, ARM64_PCIE_MCFG_UNREADABLE);
+	ATF_CHECK_EQ(d.verdict, PCIE_DETECT_UNKNOWN);
+	ATF_CHECK_STREQ(d.reason, PCIE_MCFG_UNREADABLE);
 	ATF_CHECK_EQ(maps, 0U);
 	ATF_CHECK_EQ(id_reads, 0U);
 	ATF_CHECK_EQ(unmaps, 0U);
