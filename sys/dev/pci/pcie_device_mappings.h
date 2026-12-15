@@ -215,6 +215,12 @@ vm_memattr_t pcie_mapping_memattr(vm_memattr_t attr,
  * a window: the pmaps assert it at every entry they make.
  */
 bool	pcie_entry_allowed(vm_memattr_t attr, vm_paddr_t pa, bool writable);
+/* Is the page at "pa" a window: not RAM, and not kept by a driver? */
+bool	pcie_page_is_window(vm_paddr_t pa);
+/*
+ * Is "attr" one that a mapping of a window asked as write-combining has?
+ */
+bool	pcie_window_attr(int attr);
 /*
  * Give the kernel mapping of [va, va + size), which maps a window and nothing
  * else, the permission of "prot" and the attribute that goes with it, in one
@@ -223,7 +229,9 @@ bool	pcie_entry_allowed(vm_memattr_t attr, vm_paddr_t pa, bool writable);
  * that are not physically contiguous, for a page that is not mapped, and for a
  * page of RAM or a range that a driver keeps.  The caller must own the mapping
  * of the whole range: two windows that are physically adjacent are not told
- * apart.
+ * apart.  The kernel checks the range again under the pmap lock before it
+ * changes any of it: a page that is not a window, or an entry that is not the
+ * attribute of a window asked as write-combining, refuses it.
  */
 int	pcie_window_protect(void *va, vm_size_t size, vm_prot_t prot);
 /*

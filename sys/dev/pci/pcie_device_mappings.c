@@ -243,12 +243,25 @@ pcie_mapping_memattr(vm_memattr_t attr, enum pcie_mapping_access access)
 }
 
 /* Is the page at "pa" a window: not RAM, and not kept by a driver? */
-static bool
-pcie_is_window_page(vm_paddr_t pa)
+bool
+pcie_page_is_window(vm_paddr_t pa)
 {
 	struct pcie_range range = { .pa = pa, .size = PAGE_SIZE };
 
 	return (!pcie_range_left_alone(&range));
+}
+
+/*
+ * Is "attr" one that a mapping of a window asked as write-combining has: the
+ * request itself with the mappings off, or the attribute that the rule gives
+ * it with them on?
+ */
+bool
+pcie_window_attr(int attr)
+{
+
+	return (attr == pcie_attrs.write_combining ||
+	    attr == pcie_attrs.device_bulk || attr == pcie_attrs.window_read);
 }
 
 bool
@@ -259,7 +272,7 @@ pcie_entry_allowed(vm_memattr_t attr, vm_paddr_t pa, bool writable)
 	if (!pcie_device_mappings_state || attr != pcie_attrs.window_read)
 		return (true);
 	return (pcie_entry_is_allowed(&pcie_attrs, true, attr, writable,
-	    pcie_is_window_page(pa)));
+	    pcie_page_is_window(pa)));
 }
 
 /* The attribute the rule gives one page of the kernel's. */
@@ -297,7 +310,7 @@ static bool
 pcie_protect_is_window(uint64_t pa)
 {
 
-	return (pcie_is_window_page(pa));
+	return (pcie_page_is_window(pa));
 }
 
 static int

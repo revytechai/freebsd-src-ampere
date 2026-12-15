@@ -8951,6 +8951,35 @@ pmap_change_prot(void *va, vm_size_t size, vm_prot_t prot)
 }
 
 /*
+ * The pages of the range must be windows, and their entries the attribute of a
+ * window asked as write-combining, checked under the pmap lock: a remap
+ * between the caller's own check and the change cannot put a page of RAM or a
+ * register mapping in the range.  A window mapping is whole pages.
+ */
+static int
+pmap_change_prot_attr_check(void *va, vm_size_t size)
+{
+	vm_offset_t base, end, tmpva;
+	pt_entry_t pte, *ptep;
+	int lvl;
+
+	base = trunc_page((vm_offset_t)va);
+	end = round_page((vm_offset_t)va + size);
+	for (tmpva = base; tmpva < end; tmpva += PAGE_SIZE) {
+		ptep = pmap_pte(kernel_pmap, tmpva, &lvl);
+		if (ptep == NULL || lvl != 3)
+			return (EINVAL);
+		pte = pmap_load(ptep);
+		if ((pte & ATTR_DESCR_MASK) != L3_PAGE ||
+		    !pcie_page_is_window(PTE_TO_PHYS(pte)) ||
+		    !pcie_window_attr((pte & ATTR_S1_IDX_MASK) >>
+		    ATTR_S1_IDX_SHIFT))
+			return (EINVAL);
+	}
+	return (0);
+}
+
+/*
  * Changes the protections and the memory attribute of a kernel mapping in
  * one pass, under the lock: no entry has the new permission with the old
  * attribute, however briefly.  For a mapping of a window; see
@@ -8966,7 +8995,10 @@ pmap_change_prot_attr(void *va, vm_size_t size, vm_prot_t prot, int mode)
 		return (EINVAL);
 
 	PMAP_LOCK(kernel_pmap);
-	error = pmap_change_props_locked(va, size, prot, mode, -1, false);
+	error = pmap_change_prot_attr_check(va, size);
+	if (error == 0)
+		error = pmap_change_props_locked(va, size, prot, mode, -1,
+		    false);
 	PMAP_UNLOCK(kernel_pmap);
 	return (error);
 }

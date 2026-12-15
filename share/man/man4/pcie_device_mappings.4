@@ -445,6 +445,10 @@ to
 and call once for each window.
 Two windows that are physically adjacent are not told apart, so the caller
 must own the mapping of the whole range.
+The kernel checks the range again under the pmap lock before it changes any of
+it, so a remap that makes a page of it RAM, or one whose entry is not the
+attribute of a window asked as write-combining, between the check and the
+change is refused.
 An architecture with no provider
 answers
 .Er EOPNOTSUPP .
