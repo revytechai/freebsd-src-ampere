@@ -16,7 +16,7 @@ if [ $# -ne 1 ]; then
 	echo "usage: extract_man.sh <root of the source tree>" >&2
 	exit 2
 fi
-page=$1/share/man/man4/man4.aarch64/pcie_device_mappings.4
+page=$1/share/man/man4/pcie_device_mappings.4
 if [ ! -r "$page" ]; then
 	echo "extract_man.sh: cannot read $page" >&2
 	exit 1
