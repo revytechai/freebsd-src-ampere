@@ -26,6 +26,7 @@ arm64/acpica/acpi_machdep.c			optional acpi
 arm64/acpica/OsdEnvironment.c			optional acpi
 arm64/acpica/acpi_wakeup.c			optional acpi
 arm64/acpica/pci_cfgreg.c			optional acpi pci
+arm64/arm64/align_fixup.c			standard
 arm64/arm64/autoconf.c				standard
 arm64/spe/arm_spe_backend.c			optional hwt spe
 arm64/spe/arm_spe_dev.c				optional hwt spe
@@ -79,6 +80,7 @@ arm64/arm64/mp_machdep.c			optional smp
 arm64/arm64/nexus.c				standard
 arm64/arm64/ofw_machdep.c			optional fdt
 arm64/arm64/pl031_rtc.c				optional fdt pl031
+arm64/arm64/pcie_device_mappings.c		standard
 arm64/arm64/ptrauth.c				standard \
 	compile-with	"${NORMAL_C:N-mbranch-protection*} -mbranch-protection=bti"
 arm64/arm64/mte.c				standard
