@@ -162,7 +162,8 @@ read only, as the sysctls
 .Va dev.pcib.N.ecam_read
 and
 .Va dev.pcib.N.windows
-(how the windows are mapped now: the one rule of the machine, section 4),
+(how the windows of this bridge are mapped now: by the rule of the machine,
+or as asked where the bridge keeps its windows, section 4),
 with their
 .Va _values ,
 and a host bridge that a platform claims prints one line when it attaches,
@@ -364,7 +365,8 @@ says; the byte-enable fault is a root complex sending a CPU write with
 discontiguous byte enables to the wrong address, which a Normal
 (write-combining) mapping of a window produces, and a Device mapping does not.
 Where the Device mappings are in effect, every mapping of a range that is not
-RAM is made from the attribute that was asked for by one rule.
+RAM is made from the attribute that was asked for by one rule, except the
+windows of a host bridge that keeps them (the end of this section).
 The window of a device is not looked up: every range that is not RAM is a
 device window, and the RAM is read from the machine at boot.
 The rule is applied at the two places that every mapping of the kernel and of
@@ -436,7 +438,9 @@ in
 .Pp
 The rule looks only at the physical range and the attribute that was asked
 for, and keeps no state for a host bridge: it covers the windows of every host
-bridge, segment and socket of the machine alike.
+bridge, segment and socket of the machine alike, except the windows of a host
+bridge that keeps them as asked, which the ranges that drivers keep leave
+alone as they leave RAM.
 The RAM map is the one of the machine, of any number of ranges.
 .Pp
 The decision is made for each page of a window that a driver registers, so it
@@ -502,9 +506,52 @@ Changes take a spin mutex, so that a reader never waits for a writer that an
 interrupt preempted; the mutex is set up with the other locks of the kernel,
 so a driver keeps and releases a range after that, never in the earliest
 boot.
-The table is the machine's, and holds nothing of a host bridge.
+The table is the machine's: it holds the ranges that drivers keep and the
+windows of the host bridges that keep theirs as asked (the end of this section).
 A mapping that was made before the range was kept keeps the attribute it has,
 so a driver keeps its range before it maps it.
+.Pp
+A host bridge can opt out of the rule.
+Where a platform claims the machine, which is what turns the mappings on by
+itself, and the platforms that claim a bridge declare its
+.Va windows
+as
+.Li as_asked
+(the property of section 1),
+the bridge keeps its memory windows as asked:
+at attach, the host bridge driver reads the
+.Ql _CRS
+of the bridge from the firmware, takes every memory address space that the
+bridge produces, as the CPU sees it (the start plus the translation of the
+descriptor, for its length), makes each whole pages, outward, and keeps it with
+the ranges that drivers keep.
+No window is a constant of the code, and a machine has as many bridges as it
+has, each with its own windows.
+A descriptor with no length is skipped.
+A bridge keeps all its windows or none: if one wraps the address space, if the
+bridge has more than PCIE_BRIDGE_WINDOWS_MAX of them
+.Pq in Pa sys/dev/pci/pcie_bridge_windows.h, or if the
+table of kept ranges has no room, the bridge is mapped by the rule and the
+console says which:
+.Bd -literal -offset indent
+this host bridge has more memory windows than can be kept; the windows of this host bridge are mapped by the rule
+a memory window of this host bridge wraps the address space; the windows of this host bridge are mapped by the rule
+cannot keep the windows of this host bridge as asked (error N); they are mapped by the rule
+cannot read the windows of this host bridge to keep them as asked: STATUS; they are mapped by the rule
+.Ed
+.Pp
+The windows are kept as the last step of the attach, so a bridge whose attach
+fails keeps nothing, and before its children map their own.
+The generic host bridge gives them back when it is detached; the host bridge of
+x86 has no detach and never gives them back.
+A machine that only the knob turned on has no claim, so no bridge keeps
+anything.
+On the Altra every bridge declares
+.Li device ,
+so nothing is kept and
+.Va kept_ranges
+stays 0; no machine of ours has a bridge that is declared as asked on a claimed
+machine.
 .Ss 5. Bulk I/O copies
 Where the Device mappings are in effect,
 .Fn memcpy_toio ,
@@ -729,8 +776,20 @@ The state, the decision and the ranges that drivers keep.
 .Va dev.pcib.N.windows
 and
 .Va dev.pcib.N.ecam_read .
+.It Pa sys/dev/pci/pcie_bridge_windows.h
+The windows of a bridge that are kept as asked: who keeps, the window as whole
+pages, keep all or none, give back.
+.It Pa sys/dev/pci/pcie_bridge_windows.c
+The reading of the windows from the
+.Ql _CRS
+of a bridge.
 .It Pa sys/dev/acpica/acpi_lookup.h
 The answers of a look for an ACPI table.
+.It Pa sys/arm64/arm64/pcie_machdep_attrs.h
+The attributes of arm64 for the rule: six distinct ones.
+.It Pa sys/amd64/amd64/pcie_machdep_attrs.h
+The attributes of amd64 for the rule: three, uncacheable standing for the
+device, bulk and non-posted ones.
 .It Pa sys/arm64/arm64/pcie_device_mappings_machdep.c
 What arm64 gives: its attributes and its RAM map.
 .It Pa sys/amd64/amd64/pcie_device_mappings_machdep.c
