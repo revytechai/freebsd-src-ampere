@@ -31,6 +31,7 @@
 char pcie_device_mappings_enable[PCIE_ENABLE_WORD_MAX];
 bool pcie_device_mappings_state;
 u_int pcie_kept_count_shown;
+char pcie_ecam_knob_shown[PCIE_ECAM_KNOB_WORD_MAX];
 
 /*
  * The RAM map, taken before any driver can map a BAR, and made searchable:
@@ -66,6 +67,13 @@ MTX_SYSINIT(pcie_kept, &pcie_kept_mtx, "pcie kept ranges", MTX_SPIN);
 static u_int pcie_say_mask;
 static struct pcie_machine pcie_machine;
 static char pcie_bad_word[PCIE_ENABLE_WORD_MAX];
+
+/* The knob of the configuration read, and the word of it that was not one. */
+static enum pcie_ecam_knob pcie_ecam_knob_value;
+static char pcie_ecam_bad_word[PCIE_ECAM_KNOB_WORD_MAX];
+static bool pcie_ecam_knob_unknown;
+/* Has the boot decided?  The knob of the configuration read is read by it. */
+static bool pcie_decided;
 static bool pcie_old_tunable_used;
 
 /*
@@ -233,7 +241,7 @@ pcie_device_mappings_init(void)
 	struct pcie_resolved r;
 	enum pcie_enable enable;
 	char word[PCIE_ENABLE_WORD_MAX], old_word[PCIE_ENABLE_WORD_MAX];
-	bool known;
+	bool known, ecam_known;
 
 	pcie_device_mappings_nram = pcie_ram_normalize(
 	    pcie_device_mappings_ram, pcie_machdep_ram_map(
@@ -254,11 +262,30 @@ pcie_device_mappings_init(void)
 	r = pcie_device_mappings_resolve(pcie_machine.nclaims != 0,
 	    enable, known);
 	pcie_machdep_attrs(&pcie_attrs);
+	word[0] = '\0';
+	if (!TUNABLE_STR_FETCH(PCIE_ECAM_KNOB_TUNABLE, word, sizeof(word)))
+		word[0] = '\0';
+	pcie_ecam_knob_value = pcie_ecam_knob_parse(word, &ecam_known);
+	pcie_ecam_knob_unknown = !ecam_known;
+	if (!ecam_known)
+		strlcpy(pcie_ecam_bad_word, word, sizeof(pcie_ecam_bad_word));
+	strlcpy(pcie_ecam_knob_shown, pcie_ecam_knob_word(pcie_ecam_knob_value),
+	    sizeof(pcie_ecam_knob_shown));
 	pcie_device_mappings_state = r.active;
+	pcie_decided = true;
 	strlcpy(pcie_device_mappings_enable, pcie_enable_word(r.enable),
 	    sizeof(pcie_device_mappings_enable));
 	pcie_say_mask = pcie_say(&r, pcie_machine.nclaims != 0,
 	    pcie_machine.cannot_tell != NULL);
+}
+
+enum pcie_ecam_mode
+pcie_ecam_read_mode(enum pcie_ecam_mode platforms)
+{
+
+	KASSERT(pcie_decided,
+	    ("pcie_ecam_read_mode: before pcie_device_mappings_init"));
+	return (pcie_ecam_knob_resolve(platforms, pcie_ecam_knob_value));
 }
 
 /* The lines of the boot, once the console speaks. */
@@ -273,6 +300,9 @@ pcie_device_mappings_say(void *arg __unused)
 		    PCIE_ENABLE_VALUES);
 	if (pcie_say_mask & PCIE_SAY_REFUSED)
 		printf(PCIE_REFUSED_FMT, pcie_machine.first_claim);
+	if (pcie_ecam_knob_unknown)
+		printf(PCIE_ECAM_KNOB_UNKNOWN_WORD_FMT, pcie_ecam_bad_word,
+		    PCIE_ECAM_KNOB_VALUES);
 	if (pcie_say_mask & PCIE_SAY_FORCED_ON)
 		printf("Device mappings of PCIe windows: forced on by "
 		    PCIE_ENABLE_TUNABLE "\n");

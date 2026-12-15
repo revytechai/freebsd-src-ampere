@@ -26,6 +26,8 @@
 
 /* A platform that needs the Device mappings registers with this. */
 #include <dev/pci/pcie_attr_rule.h>
+#include <dev/pci/pcie_knob_word.h>
+#include <dev/pci/pcie_ecam_knob.h>
 #include <dev/pci/pcie_platform.h>
 #include <dev/pci/pcie_ram_map.h>
 
@@ -74,46 +76,9 @@ pcie_enable_pick(const char *new_word, const char *old_word, bool *used_old)
 	return ("");
 }
 
-/* The word of a value of the knob. */
-static __inline const char *
-pcie_enable_word(enum pcie_enable enable)
-{
-
-	switch (enable) {
-	case PCIE_ENABLE_AUTO:
-		return (PCIE_ENABLE_WORD_AUTO);
-	case PCIE_ENABLE_OFF:
-		return (PCIE_ENABLE_WORD_OFF);
-	case PCIE_ENABLE_ON:
-		return (PCIE_ENABLE_WORD_ON);
-	}
-	return (PCIE_ENABLE_WORD_AUTO);
-}
-
-/*
- * The value of a word of the knob.  A word that is not on the list, or one
- * that is too long to be a word, is taken for auto, and "*known" says it was
- * not on the list; no word at all is auto, and is known.
- */
-static __inline enum pcie_enable
-pcie_enable_parse(const char *word, bool *known)
-{
-	static const enum pcie_enable all[] = { PCIE_ENABLE_AUTO,
-	    PCIE_ENABLE_OFF, PCIE_ENABLE_ON };
-	size_t i, n;
-
-	*known = true;
-	if (word == NULL || word[0] == '\0')
-		return (PCIE_ENABLE_AUTO);
-	for (n = 0; n < PCIE_ENABLE_WORD_MAX && word[n] != '\0'; n++)
-		;
-	for (i = 0; i < nitems(all); i++)
-		if (n < PCIE_ENABLE_WORD_MAX &&
-		    __builtin_strcmp(word, pcie_enable_word(all[i])) == 0)
-			return (all[i]);
-	*known = false;
-	return (PCIE_ENABLE_AUTO);
-}
+/* The word of a value of the knob, and the value of a word of it, exactly. */
+PCIE_KNOB_FUNCS(pcie_enable, enum pcie_enable, PCIE_ENABLE_WORD_MAX,
+    PCIE_ENABLE_WORD_AUTO, PCIE_ENABLE_WORD_OFF, PCIE_ENABLE_WORD_ON)
 
 /* How a line of the console says to force the Device mappings on. */
 #define	PCIE_FORCE_ON_HINT	\
@@ -279,6 +244,13 @@ int	pcie_release_range(vm_paddr_t pa, vm_size_t size);
 /* Decide it all, once, before the first mapping of a window is made. */
 void	pcie_device_mappings_init(void);
 /*
+ * How a host bridge reads its configuration: "platforms" is what the
+ * registered platforms say of it, and the knob of hw.pci.device_mappings may
+ * make it the aligned dword read, which is the stricter; never the other way.
+ * The same answer for every architecture; after pcie_device_mappings_init().
+ */
+enum pcie_ecam_mode pcie_ecam_read_mode(enum pcie_ecam_mode platforms);
+/*
  * Publish the properties of one host bridge as sysctls of its device, and say
  * them on a verbose boot: "r" is what the platforms say of it, "ecam_read" the
  * way its configuration reads are made, which is the bridge's own to know.
@@ -308,6 +280,7 @@ u_int	pcie_machdep_ram_map(uint64_t *words, u_int max);
 extern bool pcie_device_mappings_state;
 extern char pcie_device_mappings_enable[PCIE_ENABLE_WORD_MAX];
 extern u_int pcie_kept_count_shown;
+extern char pcie_ecam_knob_shown[PCIE_ECAM_KNOB_WORD_MAX];
 #endif	/* _KERNEL */
 
 #endif	/* _DEV_PCI_PCIE_DEVICE_MAPPINGS_H_ */
