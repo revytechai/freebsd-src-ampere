@@ -20,6 +20,7 @@
 #include <sys/types.h>
 #ifdef	_KERNEL
 #include <sys/libkern.h>
+#include <vm/vm.h>
 #else
 #include <stdlib.h>
 #endif
@@ -30,6 +31,7 @@
 #include <dev/pci/pcie_ecam_knob.h>
 #include <dev/pci/pcie_platform.h>
 #include <dev/pci/pcie_ram_map.h>
+#include <dev/pci/pcie_window_protect.h>
 
 /* The values of hw.pci.device_mappings.enable. */
 enum pcie_enable {
@@ -194,6 +196,34 @@ vm_memattr_t pcie_memattr(vm_paddr_t pa, vm_size_t size, vm_memattr_t attr);
 /* The same for a page of a window that a pager or a program maps. */
 vm_memattr_t pcie_page_memattr(vm_paddr_t pa, vm_memattr_t attr);
 /*
+ * The same for the pages of a mapping that "read_view_ok" says may not be
+ * given the read view of a window (pcie_window_read_view_allowed()): what
+ * was asked as write-combining is a register window.
+ */
+vm_memattr_t pcie_page_memattr_view(vm_paddr_t pa, vm_memattr_t attr,
+	    bool read_view_ok);
+/*
+ * The attribute of the page table entry of a mapping of a page of a window
+ * whose own attribute is "attr", for the access of the mapping: what every
+ * pmap asks when it makes an entry, for a page that is not memory.
+ */
+vm_memattr_t pcie_mapping_memattr(vm_memattr_t attr,
+	    enum pcie_mapping_access access);
+/*
+ * May an entry of the page table with "attr" for the page at "pa", and that
+ * "writable" says can write, exist?  Not where the entry is the read view of
+ * a window: the pmaps assert it at every entry they make.
+ */
+bool	pcie_entry_allowed(vm_memattr_t attr, vm_paddr_t pa, bool writable);
+/*
+ * Give the kernel mapping of [va, va + size), which maps a window and nothing
+ * else, the permission of "prot" and the attribute that goes with it, in one
+ * pass: no entry is writable with the read attribute, even while the change
+ * is made.  EINVAL for a range that is not mapped, or has RAM or a range that
+ * a driver keeps in it.  Whole pages.
+ */
+int	pcie_window_protect(void *va, vm_size_t size, vm_prot_t prot);
+/*
  * Change the attribute of a range of the kernel's by "change", one run of
  * pages at a time, each run with the attribute that the rule gives it: a
  * range that is partly RAM and partly a window is changed in parts.
@@ -245,6 +275,13 @@ void	pcie_bridge_sysctls(struct _device *dev, const struct pcie_bridge_id *id,
  */
 /* The architecture's values for the attributes the rule tells apart. */
 void	pcie_machdep_attrs(struct pcie_attrs *a);
+/*
+ * Change the permission and the attribute of a kernel mapping in one locked
+ * pass; where the architecture has one attribute for both permissions, only
+ * the permission changes.  0 or an errno.
+ */
+int	pcie_machdep_change_prot_attr(void *va, vm_size_t size, vm_prot_t prot,
+	    int attr);
 /*
  * The whole RAM of the machine, as the start and the end of each range, at
  * most "max" words; returns the number of words.  The whole RAM, not what is

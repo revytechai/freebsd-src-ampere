@@ -20,7 +20,12 @@ ATF_TESTS_C=	pci_host_generic_ecam_test \
 		pcie_knob_word_test \
 		pcie_mcfg_detect_test \
 		pcie_nothing_claimed_test \
-		pcie_platform_test
+		pcie_platform_test \
+		pcie_window_access_test \
+		pcie_window_kernel_path_test \
+		pcie_window_view_test \
+		pcie_window_permission_test \
+		pcie_window_protect_test
 
 CFLAGS+=	-I${.CURDIR} \
 		-idirafter ${SRCTOP}/sys

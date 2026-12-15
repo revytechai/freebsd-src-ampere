@@ -983,6 +983,63 @@ pmap_memattr_is_device(vm_memattr_t memattr)
 	    memattr == VM_MEMATTR_DEVICE_BULK);
 }
 
+/*
+ * The attribute of the entry of a mapping of "m" with "prot": the page's own,
+ * except that a mapping that cannot write a page of a window has the read
+ * attribute of the rule (pcie_device_mappings(4)).  A page of a window is a
+ * fictitious one, so the call is made for those only, and for a stage 1
+ * entry only; the permission is what decides, never the page alone.
+ */
+static vm_memattr_t
+pmap_window_memattr(pmap_t pmap, vm_page_t m, vm_prot_t prot)
+{
+
+	if ((prot & VM_PROT_WRITE) != 0 || (m->flags & PG_FICTITIOUS) == 0 ||
+	    pmap->pm_stage != PM_STAGE1)
+		return (m->md.pv_memattr);
+	return (pcie_mapping_memattr(m->md.pv_memattr,
+	    PCIE_ACCESS_READ_ONLY));
+}
+
+/* Can an entry of stage 1 write, now or once the hardware says it is dirty? */
+static __inline bool
+pmap_pte_may_write(pt_entry_t pte)
+{
+
+	return ((pte & ATTR_S1_AP_RW_BIT) == ATTR_S1_AP(ATTR_S1_AP_RW) ||
+	    (pte & ATTR_SW_DBM) != 0);
+}
+
+/*
+ * No change may leave an entry that can write with the read attribute of a
+ * window: pcie_window_protect() gives the permission and its attribute
+ * together.  "pte" is the entry as it is; "prot" is VM_PROT_NONE for a change
+ * that leaves the permission, "mode" is -1 for one that leaves the attribute.
+ */
+static bool
+pmap_change_keeps_window_safe(pt_entry_t pte, vm_prot_t prot, int mode)
+{
+
+	return (pcie_entry_allowed(mode != -1 ? mode :
+	    (pte & ATTR_S1_IDX_MASK) >> ATTR_S1_IDX_SHIFT, PTE_TO_PHYS(pte),
+	    prot != VM_PROT_NONE ? (prot & VM_PROT_WRITE) != 0 :
+	    pmap_pte_may_write(pte)));
+}
+
+/* No entry that can write a window has the read attribute of it. */
+static __inline void
+pmap_window_entry_check(pmap_t pmap __diagused, vm_page_t m __diagused,
+    pt_entry_t new_l3 __diagused)
+{
+
+	KASSERT(pmap->pm_stage != PM_STAGE1 || (m->flags & PG_FICTITIOUS) == 0 ||
+	    pcie_entry_allowed((new_l3 & ATTR_S1_IDX_MASK) >>
+	    ATTR_S1_IDX_SHIFT, VM_PAGE_TO_PHYS(m), pmap_pte_may_write(new_l3)),
+	    ("pmap_enter: window page %#lx entered %#lx writable with the "
+	    "read attribute; give both through pcie_window_protect(), or see "
+	    "pcie_device_mappings(4)", VM_PAGE_TO_PHYS(m), new_l3));
+}
+
 static pt_entry_t
 pmap_pte_memattr(pmap_t pmap, vm_memattr_t memattr)
 {
@@ -5816,6 +5873,28 @@ pmap_page_set_writeable(vm_page_t m)
 }
 
 /*
+ * Replace the entry of a page that stays the same, with the new one, and
+ * return the old: a change of memory type, as a window gets when it is mapped
+ * again with the other permission, is break-before-make; any other change is
+ * a store and an invalidation.
+ */
+static pt_entry_t
+pmap_replace_l3(pmap_t pmap, pt_entry_t *l3, pt_entry_t new_l3, vm_offset_t va)
+{
+	pt_entry_t orig_l3;
+
+	if (pmap->pm_stage == PM_STAGE1 &&
+	    ((pmap_load(l3) ^ new_l3) & ATTR_S1_IDX_MASK) != 0) {
+		orig_l3 = pmap_load(l3);
+		pmap_update_entry(pmap, l3, new_l3, va, PAGE_SIZE, true);
+		return (orig_l3);
+	}
+	orig_l3 = pmap_load_store(l3, new_l3);
+	pmap_invalidate_page(pmap, va, true, TLBI_TTL_L3);
+	return (orig_l3);
+}
+
+/*
  * Synchronize the icache with the specified range of physical pages, and
  * set PGA_ICACHE_SYNCED on those pages if they are managed pages without any
  * writable mappings.  To set PGA_ICACHE_SYNCED, the pages' PV list lock must
@@ -5905,7 +5984,7 @@ pmap_enter(pmap_t pmap, vm_offset_t va, vm_page_t m, vm_prot_t prot,
 		pa |= prot_ns_shared_pa;
 	new_l3 = (pt_entry_t)(PHYS_TO_PTE(pa) | ATTR_AF | pmap_sh_attr |
 	    L3_PAGE);
-	new_l3 |= pmap_pte_memattr(pmap, m->md.pv_memattr);
+	new_l3 |= pmap_pte_memattr(pmap, pmap_window_memattr(pmap, m, prot));
 	new_l3 |= pmap_pte_prot(pmap, prot);
 	if ((flags & PMAP_ENTER_WIRED) != 0)
 		new_l3 |= ATTR_SW_WIRED;
@@ -5945,6 +6024,7 @@ pmap_enter(pmap_t pmap, vm_offset_t va, vm_page_t m, vm_prot_t prot,
 	}
 
 	CTR2(KTR_PMAP, "pmap_enter: %.16lx -> %.16lx", va, pa);
+	pmap_window_entry_check(pmap, m, new_l3);
 
 	lock = NULL;
 	PMAP_LOCK(pmap);
@@ -6196,8 +6276,7 @@ validate:
 			/* same PA, different attributes */
 			if ((orig_l3 & ATTR_CONTIGUOUS) != 0)
 				(void)pmap_demote_l3c(pmap, l3, va);
-			orig_l3 = pmap_load_store(l3, new_l3);
-			pmap_invalidate_page(pmap, va, true, TLBI_TTL_L3);
+			orig_l3 = pmap_replace_l3(pmap, l3, new_l3, va);
 			if ((orig_l3 & ATTR_SW_MANAGED) != 0 &&
 			    pmap_pte_dirty(pmap, orig_l3))
 				vm_page_dirty(m);
@@ -6270,8 +6349,8 @@ pmap_enter_l2_rx(pmap_t pmap, vm_offset_t va, vm_page_t m, vm_prot_t prot,
 	    ("%s: Address not in canonical form: %lx", __func__, va));
 
 	new_l2 = (pd_entry_t)(VM_PAGE_TO_PTE(m) | pmap_sh_attr |
-	    ATTR_S1_IDX(m->md.pv_memattr) | ATTR_S1_AP(ATTR_S1_AP_RO) |
-	    L2_BLOCK);
+	    ATTR_S1_IDX(pmap_window_memattr(pmap, m, VM_PROT_READ)) |
+	    ATTR_S1_AP(ATTR_S1_AP_RO) | L2_BLOCK);
 	if ((m->oflags & VPO_UNMANAGED) == 0)
 		new_l2 |= ATTR_SW_MANAGED;
 	else
@@ -6536,8 +6615,8 @@ pmap_enter_l3c_rx(pmap_t pmap, vm_offset_t va, vm_page_t m, vm_page_t *ml3p,
 	    ("%s: Address not in canonical form: %lx", __func__, va));
 
 	l3e = VM_PAGE_TO_PTE(m) | pmap_sh_attr |
-	    ATTR_S1_IDX(m->md.pv_memattr) | ATTR_S1_AP(ATTR_S1_AP_RO) |
-	    ATTR_CONTIGUOUS | L3_PAGE;
+	    ATTR_S1_IDX(pmap_window_memattr(pmap, m, VM_PROT_READ)) |
+	    ATTR_S1_AP(ATTR_S1_AP_RO) | ATTR_CONTIGUOUS | L3_PAGE;
 	if ((m->oflags & VPO_UNMANAGED) == 0)
 		l3e |= ATTR_SW_MANAGED;
 	else
@@ -6944,7 +7023,8 @@ pmap_enter_quick_locked(pmap_t pmap, vm_offset_t va, vm_page_t m,
 
 	pa = VM_PAGE_TO_PHYS(m);
 	l3_val = PHYS_TO_PTE(pa) | pmap_sh_attr |
-	    ATTR_S1_IDX(m->md.pv_memattr) | ATTR_S1_AP(ATTR_S1_AP_RO) | L3_PAGE;
+	    ATTR_S1_IDX(pmap_window_memattr(pmap, m, VM_PROT_READ)) |
+	    ATTR_S1_AP(ATTR_S1_AP_RO) | L3_PAGE;
 	l3_val |= pmap_pte_bti(pmap, va);
 	if ((prot & VM_PROT_EXECUTE) == 0 ||
 	    pmap_memattr_is_device(m->md.pv_memattr))
@@ -8870,6 +8950,27 @@ pmap_change_prot(void *va, vm_size_t size, vm_prot_t prot)
 	return (error);
 }
 
+/*
+ * Changes the protections and the memory attribute of a kernel mapping in
+ * one pass, under the lock: no entry has the new permission with the old
+ * attribute, however briefly.  For a mapping of a window; see
+ * pcie_window_protect().
+ */
+int
+pmap_change_prot_attr(void *va, vm_size_t size, vm_prot_t prot, int mode)
+{
+	int error;
+
+	/* Only supported within the kernel map. */
+	if ((vm_offset_t)va < VM_MIN_KERNEL_ADDRESS)
+		return (EINVAL);
+
+	PMAP_LOCK(kernel_pmap);
+	error = pmap_change_props_locked(va, size, prot, mode, -1, false);
+	PMAP_UNLOCK(kernel_pmap);
+	return (error);
+}
+
 static int
 pmap_change_props_locked(void *addr, vm_size_t size, vm_prot_t prot,
     int mode, int old_mode, bool skip_unmapped)
@@ -8958,6 +9059,10 @@ pmap_change_props_locked(void *addr, vm_size_t size, vm_prot_t prot,
 		} else {
 			/* We can't demote/promote this entry */
 			MPASS((pmap_load(ptep) & ATTR_SW_NO_PROMOTE) == 0);
+
+			if (!pmap_change_keeps_window_safe(pmap_load(ptep), prot,
+			    mode))
+				return (EINVAL);
 
 			/*
 			 * Find the entry and demote it if the requested change

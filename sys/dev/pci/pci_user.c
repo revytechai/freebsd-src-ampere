@@ -960,6 +960,8 @@ pci_bar_mmap(device_t pcidev, struct pci_bar_mmap *pbm)
 	vm_size_t plen;
 	vm_offset_t addr;
 	vm_prot_t prot;
+	vm_memattr_t page_attr;
+	bool read_view_ok;
 	int error, flags;
 
 	td = curthread;
@@ -999,9 +1001,22 @@ pci_bar_mmap(device_t pcidev, struct pci_bar_mmap *pbm)
 		error = EIO;
 		goto out;
 	}
-	/* The attribute that the mapping gets is the one that is reported. */
-	pbm->pbm_memattr = pcie_page_memattr(pbase, pbm->pbm_memattr);
-	obj->memattr = pbm->pbm_memattr;
+	/*
+	 * The pages of the object have the attribute of the rule; the entries
+	 * of a mapping that cannot write them have the read attribute, which
+	 * a window that shares a page with a neighbour does not get unless it
+	 * is prefetchable.  What is reported is the attribute that the entries
+	 * get.
+	 */
+	read_view_ok = (prot & VM_PROT_WRITE) != 0 ||
+	    pcie_window_read_view_allowed(membase,
+	    (pci_addr_t)1 << pm->pm_size,
+	    (pm->pm_value & PCIM_BAR_MEM_PREFETCH) != 0);
+	page_attr = pcie_page_memattr_view(pbase, pbm->pbm_memattr,
+	    read_view_ok);
+	obj->memattr = page_attr;
+	pbm->pbm_memattr = pcie_mapping_memattr(page_attr,
+	    pcie_access_of((prot & VM_PROT_WRITE) != 0));
 	flags = MAP_SHARED;
 	addr = 0;
 	if ((pbm->pbm_flags & PCIIO_BAR_MMAP_FIXED) != 0) {

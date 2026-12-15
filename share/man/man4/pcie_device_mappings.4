@@ -388,15 +388,68 @@ in
 .Pa /dev/pci ,
 .Pa /dev/mem
 .Pc .
-.Bl -column "write-combining" "Device-nGnRE, bulk" "page of a window" -compact
-.It Sy Asked Ta Sy Gets Ta Sy Where
-.It uncacheable Ta Device-nGnRE Ta everywhere
-.It write-combining Ta Device-nGnRE, bulk Ta everywhere
-.It Device Ta Device-nGnRE Ta everywhere
-.It write-back Ta Device-nGnRE Ta a page of a window
-.It write-back Ta write-back Ta a mapping of the kernel
-.It any other Ta as asked Ta everywhere
+Access is the protection that the mapping was made with:
+can write is a mapping made with
+.Dv PROT_WRITE ,
+and cannot write is one made without it.
+It is not what the program does with the mapping.
+.Bl -column "write-combining" "write-combining" "Device-nGnRE, bulk" "page of a window" -compact
+.It Sy Asked Ta Sy Access Ta Sy Gets Ta Sy Where
+.It uncacheable Ta any Ta Device-nGnRE Ta everywhere
+.It write-combining Ta can write Ta Device-nGnRE, bulk Ta everywhere
+.It write-combining Ta cannot write Ta read attribute, see below Ta everywhere
+.It Device Ta any Ta Device-nGnRE Ta everywhere
+.It write-back Ta any Ta Device-nGnRE Ta a page of a window
+.It write-back Ta any Ta write-back Ta a mapping of the kernel
+.It any other Ta any Ta as asked Ta everywhere
 .El
+.Pp
+The attribute of a window follows the permission of the mapping, not the use
+that is made of it.
+A mapping that can write a window is never given an attribute that gathers
+stores, which is what the fault needs.
+A mapping that cannot write a window cannot make a write, and reads are not
+what the fault needs, so it is given the architecture's read attribute:
+on arm64 Normal non-cacheable, which serves an unaligned access and lets the
+core fetch wider than the load asked, and which is not cached, so it returns
+no stale data; on amd64 the read attribute is the bulk one, so nothing
+changes.
+The pmap makes the entry of a mapping from the attribute of the page and the
+permission of the mapping at the one place it makes it, and a change of
+the permission of a kernel mapping that has the read attribute is made with
+its attribute in one locked pass,
+.Fn pcie_window_protect va size prot ,
+so that no entry that can write has the read attribute, not even for the length
+of the change.
+The mapping must have been asked as write-combining, which is the attribute
+that the change is the attribute of; a register mapping is not passed to it.
+.Fn pcie_window_protect
+refuses a range that is empty or wraps, one that is not whole pages of one
+window, one with a page that is not mapped, and one with a page of RAM or a
+range that a driver keeps, all with
+.Er EINVAL
+before anything is changed; an architecture with no provider answers
+.Er EOPNOTSUPP .
+A change of the permission alone that would make such an entry writable is
+refused with
+.Er EINVAL ,
+and a change of the memory type of an entry is made as break-before-make.
+Taking write away leaves the attribute as it is: reads are slower, never
+unsafe.
+A mapping that can write, used only to read, has the attribute of one that can
+write.
+Both kinds of mapping of one window can exist at the same time; the
+architecture allows it where no alias is cacheable, and the stores, which are
+all Device, are not gathered whatever is mapped beside them.
+.Pp
+A BAR whose base or length is not a whole number of pages shares a page with
+what the rule cannot know.
+Its mapping of
+.Pa /dev/pci
+that cannot write it is given the read attribute only if the BAR is
+prefetchable, which is the BAR's promise that a read has no side effect; if it
+is not, its pages are those of a register window, Device, and the mapping that
+cannot write them is Device too.
 .Pp
 A mapping of RAM is never changed.
 Write-back stays write-back for a mapping of the kernel because the firmware
@@ -412,14 +465,30 @@ The mapping of
 .Pq Dv PCIOCBARMMAP
 writes the attribute in effect back to
 .Va pbm_memattr ,
-which the caller reads after the call; the write-back is in
+which the caller reads after the call: the attribute that the entries of the
+mapping get.
+On arm64 that is
+.Ql uncacheable
+for a mapping that cannot write a window that was asked as write-combining
+(except a BAR that shares its page and is not prefetchable, which reports
+.Ql device-nGnRE ) ,
+and
+.Ql device-nGnRE-bulk
+for one that can.
+On amd64 the read attribute is its bulk one, so a mapping that cannot write
+reports
+.Ql uncacheable
+too, as one that can does.
+The write-back is in
 .Fn pci_bar_mmap
 in
 .Pa sys/dev/pci/pci_user.c .
-A program's unaligned access to a window takes
+A program's unaligned access to a window through a mapping that can write
+takes
 .Dv SIGBUS :
 the kernel does not emulate those, so a program should keep its accesses to a
-window naturally aligned.
+window naturally aligned; through a mapping that cannot write the window it is
+served, as the read attribute is Normal.
 .Pp
 The byte-enable fault of the root complexes that need these mappings is
 worked around for every path that makes a mapping, and not for an access that
@@ -668,7 +737,14 @@ declining an access, the words of the console against this page, and the test
 of a table entry for a bulk window;
 .It
 the rule of section 4 against its table, with the RAM map of one range, of two
-and of hundreds, at every edge;
+and of hundreds, at every edge, for a mapping that can write and one that
+cannot;
+.It
+every path by which the permission of a mapping of a window can change, run on
+a model of the entry that the pmap makes, with the invariant that no entry that
+can write has the read attribute; and the change of a kernel mapping with its
+attribute, with a map of the kernel and a RAM map that refuse what is not a
+window;
 .It
 the decision for each page: the RAM map sorted and searched, against the
 scan of the map as the firmware gave it, over random maps in any order and
@@ -696,6 +772,8 @@ gathered), write-back, Device-nGnRE, the bulk Device attribute and non-posted
 Device-nGnRnE.
 The bulk attribute behaves as Device-nGnRE on the bus, and the kernel emulates
 its unaligned accesses (section 3).
+The read attribute of section 4 is Normal non-cacheable, which is the
+uncacheable one of the six, not a seventh.
 The RAM map is the whole RAM of the machine as
 .Fn physmem_all
 gives it.
@@ -707,6 +785,9 @@ stands for Device, bulk and non-posted at once, because on x86 it is the one
 attribute that neither gathers nor speculates.
 Nothing is emulated, because the architecture handles misaligned accesses, and
 there are no bulk copies.
+Its read attribute, which section 4 gives to a mapping that cannot write, is
+uncacheable too, the same as its bulk one, so for a mapping that cannot write
+nothing changes there either.
 Where the mappings are on, which is only where a platform claims the machine
 or the knob forces them, a window that a caller asked to be write-combining is
 uncacheable, so a framebuffer or a GPU aperture that was gathered is not, and
@@ -744,6 +825,9 @@ The RAM map, made searchable.
 The ranges that drivers keep.
 .It Pa sys/dev/pci/pcie_change_attr.h
 The change of an attribute of a range, in runs.
+.It Pa sys/dev/pci/pcie_window_protect.h
+The change of the permission of a kernel mapping of a window with its
+attribute, and the rules that no entry that can write has the read attribute.
 .It Pa sys/dev/pci/pcie_knob_word.h
 The match of the word of a knob.
 .It Pa sys/dev/pci/pcie_ecam_knob.h
@@ -752,7 +836,8 @@ The knob of the configuration read.
 The knob, the state, the lines of the console and the interface that the
 architectures use.
 .It Pa sys/dev/pci/pcie_device_mappings.c
-The state, the decision and the ranges that drivers keep.
+The state, the decision, the ranges that drivers keep and
+.Fn pcie_window_protect .
 .It Pa sys/dev/pci/pcie_device_mappings_sysctl.c
 .Va hw.pci.device_mappings .
 .It Pa sys/dev/pci/pcie_bridge_sysctl.c
@@ -774,9 +859,11 @@ The attributes of arm64 for the rule: six distinct ones.
 The attributes of amd64 for the rule: three, uncacheable standing for the
 device, bulk and non-posted ones.
 .It Pa sys/arm64/arm64/pcie_device_mappings_machdep.c
-What arm64 gives: its attributes and its RAM map.
+What arm64 gives: its attributes, its RAM map and the change of a mapping's
+permission and attribute.
 .It Pa sys/amd64/amd64/pcie_device_mappings_machdep.c
-What amd64 gives: its attributes and its RAM map.
+What amd64 gives: its attributes, its RAM map and the change of a mapping's
+permission.
 .It Pa sys/<arch>/<vendor>/<product>/
 The platforms, one directory each, for example
 .Pa sys/arm64/ampere/altra/ ,
