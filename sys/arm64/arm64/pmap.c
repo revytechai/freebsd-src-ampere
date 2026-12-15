@@ -8971,6 +8971,69 @@ pmap_change_prot_attr(void *va, vm_size_t size, vm_prot_t prot, int mode)
 	return (error);
 }
 
+/*
+ * The next address that a change looks at, from the level of the entry that
+ * covers it: a block is looked at once, a page once.
+ */
+static vm_offset_t
+pmap_props_next(vm_offset_t va, int lvl)
+{
+
+	switch (lvl) {
+	default:
+		panic("Invalid DMAP table level: %d\n", lvl);
+	case 1:
+		return ((va & ~L1_OFFSET) + L1_SIZE);
+	case 2:
+		return ((va & ~L2_OFFSET) + L2_SIZE);
+	case 3:
+		return (va + PAGE_SIZE);
+	}
+}
+
+/* The bits and masks of a change, as pmap_change_props_locked() builds them. */
+struct pmap_change_bits {
+	pt_entry_t	bits;
+	pt_entry_t	mask;
+	pt_entry_t	old_mode_bits;
+	pt_entry_t	old_mode_mask;
+};
+
+/* Does the change look at this entry: not already the new bits, and the
+ * expected old mode? */
+static __inline bool
+pmap_change_props_needs_change(const pt_entry_t *ptep,
+    const struct pmap_change_bits *b)
+{
+
+	return ((pmap_load(ptep) & b->mask) != b->bits &&
+	    (pmap_load(ptep) & b->old_mode_mask) == b->old_mode_bits);
+}
+
+static int
+pmap_change_props_check(vm_offset_t base, vm_size_t size, vm_prot_t prot,
+    int mode, bool skip_unmapped, const struct pmap_change_bits *b)
+{
+	vm_offset_t tmpva;
+	pt_entry_t *ptep;
+	int lvl;
+
+	for (tmpva = base; tmpva < base + size; ) {
+		ptep = pmap_pte(kernel_pmap, tmpva, &lvl);
+		if (ptep == NULL) {
+			if (!skip_unmapped)
+				return (EINVAL);
+			tmpva += PAGE_SIZE;
+			continue;
+		}
+		if (pmap_change_props_needs_change(ptep, b) &&
+		    !pmap_change_keeps_window_safe(pmap_load(ptep), prot, mode))
+			return (EINVAL);
+		tmpva = pmap_props_next(tmpva, lvl);
+	}
+	return (0);
+}
+
 static int
 pmap_change_props_locked(void *addr, vm_size_t size, vm_prot_t prot,
     int mode, int old_mode, bool skip_unmapped)
@@ -8980,6 +9043,7 @@ pmap_change_props_locked(void *addr, vm_size_t size, vm_prot_t prot,
 	vm_paddr_t pa;
 	pt_entry_t pte, *ptep;
 	pt_entry_t bits, mask, old_mode_bits, old_mode_mask;
+	struct pmap_change_bits b;
 	char *tmpptep;
 	int lvl, rv;
 
@@ -9029,13 +9093,26 @@ pmap_change_props_locked(void *addr, vm_size_t size, vm_prot_t prot,
 		mask |= ATTR_S1_AP_MASK | ATTR_S1_XN;
 	}
 
+	/*
+	 * Refuse the whole range before changing any of it: the guard is asked
+	 * for every entry that the change would touch, so a later entry that
+	 * may not change refuses the range and the entries before it are left
+	 * as they are.
+	 */
+	b.bits = bits;
+	b.mask = mask;
+	b.old_mode_bits = old_mode_bits;
+	b.old_mode_mask = old_mode_mask;
+	if (pmap_change_props_check(base, size, prot, mode, skip_unmapped,
+	    &b) != 0)
+		return (EINVAL);
+
 	for (tmpva = base; tmpva < base + size; ) {
 		ptep = pmap_pte(kernel_pmap, tmpva, &lvl);
 		if (ptep == NULL && !skip_unmapped) {
 			return (EINVAL);
-		} else if ((ptep == NULL && skip_unmapped) ||
-		    (pmap_load(ptep) & mask) == bits ||
-		    (pmap_load(ptep) & old_mode_mask) != old_mode_bits) {
+		} else if (ptep == NULL ||
+		    !pmap_change_props_needs_change(ptep, &b)) {
 			/*
 			 * We already have one of the following meaning
 			 * we can skip this memory region::
@@ -9043,19 +9120,7 @@ pmap_change_props_locked(void *addr, vm_size_t size, vm_prot_t prot,
 			 *  - The new attributes are already set
 			 *  - The expected attributes are incorrect
 			 */
-			switch (lvl) {
-			default:
-				panic("Invalid DMAP table level: %d\n", lvl);
-			case 1:
-				tmpva = (tmpva & ~L1_OFFSET) + L1_SIZE;
-				break;
-			case 2:
-				tmpva = (tmpva & ~L2_OFFSET) + L2_SIZE;
-				break;
-			case 3:
-				tmpva += PAGE_SIZE;
-				break;
-			}
+			tmpva = pmap_props_next(tmpva, lvl);
 		} else {
 			/* We can't demote/promote this entry */
 			MPASS((pmap_load(ptep) & ATTR_SW_NO_PROMOTE) == 0);
