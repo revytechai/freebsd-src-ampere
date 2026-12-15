@@ -90,6 +90,8 @@
 #include <machine/undefined.h>
 #include <machine/vmparam.h>
 
+#include <dev/pci/pcie_device_mappings.h>
+
 #ifdef VFP
 #include <machine/vfp.h>
 #endif
@@ -897,7 +899,7 @@ initarm(struct arm64_bootparams *abp)
 	valid = bus_probe();
 
 	/* Before the console: an early mapping of a window sees the answer. */
-	arm64_pcie_device_mappings_init();
+	pcie_device_mappings_init();
 
 	psci_init(NULL);
 	arm64_rsi_setup_memory();

@@ -2704,6 +2704,9 @@ dev/pci/pci_subr.c		optional pci
 dev/pci/pci_user.c		optional pci
 dev/pci/pcib_if.m		standard
 dev/pci/pcib_support.c		standard
+dev/pci/pcie_bridge_sysctl.c	optional pci
+dev/pci/pcie_device_mappings.c	standard
+dev/pci/pcie_device_mappings_sysctl.c	optional pci
 dev/pci/vga_pci.c		optional pci
 dev/phy/phy.c			optional phy
 dev/phy/phydev_if.m		optional phy fdt

@@ -104,7 +104,7 @@ io_write64(uint64_t v, volatile void *addr)
  */
 static int io_forced;
 
-static int arm64_pcie_device_mappings_active(void);
+static int pcie_device_mappings_active(void);
 
 #define	__io_ar()	do { } while (0)
 #define	__io_bw()	do { } while (0)
@@ -118,7 +118,7 @@ void	memset_io(volatile void *to, int c, size_t count);
 #include "io_extract.inc"
 
 static int
-arm64_pcie_device_mappings_active(void)
+pcie_device_mappings_active(void)
 {
 
 	return (io_forced);

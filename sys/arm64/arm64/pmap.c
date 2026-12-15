@@ -156,6 +156,8 @@
 #include <machine/rsi.h>
 #include <machine/sysinsn.h>
 
+#include <dev/pci/pcie_device_mappings.h>
+
 #include "align_fixup_insn.h"
 
 #ifdef NUMA
@@ -2698,10 +2700,14 @@ pmap_kenter(vm_offset_t sva, vm_size_t size, vm_paddr_t pa, int mode)
 	    ("pmap_kenter: Mapping is not page-sized"));
 
 	/* The Device mappings of PCIe windows; see pcie_device_mappings(4). */
-	mode = arm64_pcie_memattr(pa, size, mode);
+	mode = pcie_memattr(pa, size, mode);
 
-	/* CCA - Map devices as nonsecure */
-	if (in_realm() && arm64_pcie_attr_is_device(mode))
+	/*
+	 * CCA - Map devices as nonsecure; the bulk Device attribute that the
+	 * rule gives is a device as much as the others.
+	 */
+	if (in_realm() && (pmap_memattr_is_device(mode) ||
+	    mode == VM_MEMATTR_DEVICE_NP))
 		pa |= prot_ns_shared_pa;
 
 	attr = ATTR_AF | pmap_sh_attr | ATTR_S1_AP(ATTR_S1_AP_RW) |
@@ -8756,7 +8762,7 @@ pmap_page_set_memattr(vm_page_t m, vm_memattr_t ma)
 {
 	/* A page of a window: pcie_device_mappings(4) says what it gets. */
 	if ((m->flags & PG_FICTITIOUS) != 0)
-		ma = arm64_pcie_page_memattr(VM_PAGE_TO_PHYS(m), ma);
+		ma = pcie_page_memattr(VM_PAGE_TO_PHYS(m), ma);
 	if (m->md.pv_memattr == ma)
 		return;
 
@@ -8792,15 +8798,36 @@ pmap_page_set_memattr(vm_page_t m, vm_memattr_t ma)
  * latter case, the memory type may have been changed on some part of the
  * virtual address range or the direct map.
  */
-int
-pmap_change_attr(void *va, vm_size_t size, int mode)
+static int
+pmap_change_attr_run(uint64_t va, uint64_t size, int mode)
 {
 	int error;
 
 	PMAP_LOCK(kernel_pmap);
-	error = pmap_change_props_locked(va, size, PROT_NONE, mode, -1, false);
+	error = pmap_change_props_locked((void *)(vm_offset_t)va, size,
+	    PROT_NONE, mode, -1, false);
 	PMAP_UNLOCK(kernel_pmap);
 	return (error);
+}
+
+static uint64_t
+pmap_change_attr_kextract(uint64_t va)
+{
+
+	return (pmap_kextract((vm_offset_t)va));
+}
+
+int
+pmap_change_attr(void *va, vm_size_t size, int mode)
+{
+
+	/*
+	 * The Device mappings of PCIe windows: a range that is partly RAM and
+	 * partly a window is changed in parts, each with the attribute that
+	 * pcie_device_mappings(4) gives it; with the mappings off, one change.
+	 */
+	return (pcie_change_attr(pmap_change_attr_kextract,
+	    pmap_change_attr_run, (vm_offset_t)va, size, mode));
 }
 
 int

@@ -1,0 +1,313 @@
+/*-
+ * SPDX-License-Identifier: BSD-2-Clause
+ *
+ * Copyright (c) 2026 REVYTECH, Inc.
+ * Copyright (c) 2026 Mark LaPointe
+ */
+
+/*
+ * The memory attribute policy of the Device mappings of PCIe windows, and the
+ * words and the decision of their knob: pure, so that they can be tested from
+ * userland.  The same for every architecture; what differs is the names the
+ * architecture has for the attributes the policy tells apart and its RAM map,
+ * which its provider gives (see the end of this file).  See
+ * pcie_device_mappings(4).
+ */
+
+#ifndef	_DEV_PCI_PCIE_DEVICE_MAPPINGS_H_
+#define	_DEV_PCI_PCIE_DEVICE_MAPPINGS_H_
+
+#include <sys/types.h>
+#ifdef	_KERNEL
+#include <sys/libkern.h>
+#else
+#include <stdlib.h>
+#endif
+
+/* A platform that needs the Device mappings registers with this. */
+#include <dev/pci/pcie_attr_rule.h>
+#include <dev/pci/pcie_platform.h>
+#include <dev/pci/pcie_ram_map.h>
+
+/* The values of hw.pci.device_mappings.enable. */
+enum pcie_enable {
+	PCIE_ENABLE_AUTO = 0,	/* on where the machine needs it */
+	PCIE_ENABLE_OFF,		/* never */
+	PCIE_ENABLE_ON		/* always */
+};
+
+/* The words of the knob, as the loader tunable is set and the sysctl reads. */
+#define	PCIE_ENABLE_WORD_AUTO	"auto"
+#define	PCIE_ENABLE_WORD_OFF	"off"
+#define	PCIE_ENABLE_WORD_ON	"on"
+
+/* The values that the knob accepts, as hw.pci.device_mappings.enable_values lists them. */
+#define	PCIE_ENABLE_VALUES	\
+	PCIE_ENABLE_WORD_AUTO " " PCIE_ENABLE_WORD_OFF " " \
+	PCIE_ENABLE_WORD_ON
+
+/* The room for the word of the knob, with its end: more is not a word. */
+#define	PCIE_ENABLE_WORD_MAX	16
+
+/* The name of the loader tunable of the knob. */
+#define	PCIE_ENABLE_TUNABLE	"hw.pci.device_mappings.enable"
+
+/* The name that the loader tunable had before it moved to hw.pci. */
+#define	PCIE_ENABLE_TUNABLE_OLD	"machdep.pcie_device_mappings.enable"
+
+/*
+ * The word of the knob: the new tunable's, and the old tunable's only where the
+ * new one is not set, so that a loader.conf of the old kind is not a setting
+ * that is silently lost.  "*used_old" says that the old one was taken.
+ */
+static __inline const char *
+pcie_enable_pick(const char *new_word, const char *old_word, bool *used_old)
+{
+
+	*used_old = false;
+	if (new_word != NULL && new_word[0] != '\0')
+		return (new_word);
+	if (old_word != NULL && old_word[0] != '\0') {
+		*used_old = true;
+		return (old_word);
+	}
+	return ("");
+}
+
+/* The word of a value of the knob. */
+static __inline const char *
+pcie_enable_word(enum pcie_enable enable)
+{
+
+	switch (enable) {
+	case PCIE_ENABLE_AUTO:
+		return (PCIE_ENABLE_WORD_AUTO);
+	case PCIE_ENABLE_OFF:
+		return (PCIE_ENABLE_WORD_OFF);
+	case PCIE_ENABLE_ON:
+		return (PCIE_ENABLE_WORD_ON);
+	}
+	return (PCIE_ENABLE_WORD_AUTO);
+}
+
+/*
+ * The value of a word of the knob.  A word that is not on the list, or one
+ * that is too long to be a word, is taken for auto, and "*known" says it was
+ * not on the list; no word at all is auto, and is known.
+ */
+static __inline enum pcie_enable
+pcie_enable_parse(const char *word, bool *known)
+{
+	static const enum pcie_enable all[] = { PCIE_ENABLE_AUTO,
+	    PCIE_ENABLE_OFF, PCIE_ENABLE_ON };
+	size_t i, n;
+
+	*known = true;
+	if (word == NULL || word[0] == '\0')
+		return (PCIE_ENABLE_AUTO);
+	for (n = 0; n < PCIE_ENABLE_WORD_MAX && word[n] != '\0'; n++)
+		;
+	for (i = 0; i < nitems(all); i++)
+		if (n < PCIE_ENABLE_WORD_MAX &&
+		    __builtin_strcmp(word, pcie_enable_word(all[i])) == 0)
+			return (all[i]);
+	*known = false;
+	return (PCIE_ENABLE_AUTO);
+}
+
+/* How a line of the console says to force the Device mappings on. */
+#define	PCIE_FORCE_ON_HINT	\
+	PCIE_ENABLE_TUNABLE "=\"" PCIE_ENABLE_WORD_ON "\" in " \
+	"/boot/loader.conf"
+
+/*
+ * The console line of a machine whose platforms could not tell whether it
+ * needs the Device mappings: the argument is the reason, in words of the
+ * platform that name no platform.
+ */
+#define	PCIE_UNKNOWN_FMT	\
+	"Device mappings of PCIe windows: cannot tell whether this machine " \
+	"needs them: %s; they stay off, set " PCIE_FORCE_ON_HINT \
+	" to force them on; see " PCIE_PLATFORM_DOC "\n"
+
+/*
+ * The console line of a word of the knob that is not on the list: the first
+ * argument is the word, the second the list of the words.  It says what
+ * becomes of the word and how to force the mappings on.
+ */
+#define	PCIE_UNKNOWN_WORD_FMT	\
+	PCIE_ENABLE_TUNABLE "=\"%s\" is not one of \"%s\": it is " \
+	"taken for " PCIE_ENABLE_WORD_AUTO ", so the mappings are on " \
+	"only where a platform claims the machine; to force them on set " \
+	PCIE_FORCE_ON_HINT "; see " PCIE_PLATFORM_DOC "\n"
+
+/*
+ * The console line of an "off" that is refused: the first argument is the
+ * platform that claims the machine.
+ */
+#define	PCIE_REFUSED_FMT	\
+	PCIE_ENABLE_TUNABLE "=\"" PCIE_ENABLE_WORD_OFF "\" is " \
+	"refused: %s claims this machine and needs Device mappings, which " \
+	"stay on; remove the setting or use \"" PCIE_ENABLE_WORD_AUTO \
+	"\"; see " PCIE_PLATFORM_DOC "\n"
+
+/* The console line that the old name of the tunable was read, and the new one. */
+#define	PCIE_OLD_TUNABLE_FMT	\
+	PCIE_ENABLE_TUNABLE_OLD " is the old name of " PCIE_ENABLE_TUNABLE \
+	": it is still read; set " PCIE_ENABLE_TUNABLE " in /boot/loader.conf; " \
+	"see " PCIE_PLATFORM_DOC "\n"
+
+/*
+ * The console line of a platform that claims the machine: the arguments are
+ * the platform and how many platforms claim it.  Where the architecture has
+ * the bulk Device attribute, which is not the Device one, the kernel emulates
+ * the unaligned accesses that it faults on, and the line says so; where it has
+ * not, there is nothing to emulate and the line does not claim it.
+ */
+#define	PCIE_PLATFORM_ON_FMT	\
+	"%s: PCIe windows are Device mappings, kernel alignment faults on " \
+	"write-combining windows are emulated (%u platform(s) claim this " \
+	"machine)\n"
+#define	PCIE_PLATFORM_ON_NO_EMULATION_FMT	\
+	"%s: PCIe windows are Device mappings (%u platform(s) claim this " \
+	"machine)\n"
+
+/* What the knob and the machine come to. */
+struct pcie_resolved {
+	bool	active;		/* the Device mappings are in effect */
+	bool	refused;	/* "off" was asked for and is not allowed */
+	bool	unknown;	/* the knob holds a word not on the list */
+	enum pcie_enable	enable;	/* the value of the knob in effect */
+};
+
+/*
+ * The lines of the console that the boot says, as a mask: the policy of what
+ * is said is a pure function, so that a test runs every combination, and the
+ * kernel only prints the lines that it names.
+ */
+enum pcie_say {
+	PCIE_SAY_NONE = 0,
+	PCIE_SAY_UNKNOWN_VALUE = 1 << 0,	/* knob not on the list */
+	PCIE_SAY_REFUSED = 1 << 1,	/* off asked, and refused */
+	PCIE_SAY_CANNOT_TELL = 1 << 2,	/* a platform could not tell */
+	PCIE_SAY_FORCED_ON = 1 << 3,	/* on by the knob alone */
+	PCIE_SAY_PLATFORM_ON = 1 << 4	/* on, a platform claims it */
+};
+
+/*
+ * What the boot says: "cannot_tell" is whether a platform could not tell
+ * whether the machine is its own, and "claimed" whether one claims it.  The
+ * line that a platform could not tell says that the mappings stay off, so it
+ * is said only where they do: never together with the line that they are on.
+ */
+static __inline u_int
+pcie_say(const struct pcie_resolved *r, bool claimed,
+    bool cannot_tell)
+{
+	u_int say = PCIE_SAY_NONE;
+
+	if (cannot_tell && !r->active)
+		say |= PCIE_SAY_CANNOT_TELL;
+	if (r->unknown)
+		say |= PCIE_SAY_UNKNOWN_VALUE;
+	if (r->refused)
+		say |= PCIE_SAY_REFUSED;
+	if (r->active && !claimed)
+		say |= PCIE_SAY_FORCED_ON;
+	if (r->active && claimed)
+		say |= PCIE_SAY_PLATFORM_ON;
+	return (say);
+}
+
+/* The console line of a platform's claim, as the architecture's table has it. */
+static __inline const char *
+pcie_platform_on_fmt(const struct pcie_attrs *a)
+{
+
+	return (a->device_bulk != a->device ? PCIE_PLATFORM_ON_FMT :
+	    PCIE_PLATFORM_ON_NO_EMULATION_FMT);
+}
+
+/* What the knob and the detection of the machine come to. */
+static __inline struct pcie_resolved
+pcie_device_mappings_resolve(bool detected, enum pcie_enable enable,
+    bool known)
+{
+	struct pcie_resolved r;
+
+	r.active = detected || enable == PCIE_ENABLE_ON;
+	r.refused = detected && enable == PCIE_ENABLE_OFF;
+	r.unknown = !known;
+	/* The value in effect: off that is refused leaves the mappings on. */
+	r.enable = r.refused ? PCIE_ENABLE_ON : enable;
+	return (r);
+}
+
+#ifdef	_KERNEL
+struct _device;
+
+/*
+ * What every architecture's pmap and the PCI drivers call.  Each is the
+ * identity, after one load and one branch, where the mappings are off.
+ */
+/* Are the Device mappings of PCIe windows in effect? */
+int	pcie_device_mappings_active(void);
+/* The attribute of a mapping of the kernel's of a range, asked with "attr". */
+vm_memattr_t pcie_memattr(vm_paddr_t pa, vm_size_t size, vm_memattr_t attr);
+/* The same for a page of a window that a pager or a program maps. */
+vm_memattr_t pcie_page_memattr(vm_paddr_t pa, vm_memattr_t attr);
+/*
+ * Change the attribute of a range of the kernel's by "change", one run of
+ * pages at a time, each run with the attribute that the rule gives it: a
+ * range that is partly RAM and partly a window is changed in parts.
+ * "kextract" gives the physical address of a page, 0 where it is not mapped.
+ */
+int	pcie_change_attr(uint64_t (*kextract)(uint64_t va),
+	    int (*change)(uint64_t va, uint64_t size, int attr),
+	    uint64_t va, uint64_t size, int attr);
+/*
+ * Keep [pa, pa + size), a range that is not RAM and that a driver owns, as the
+ * driver asks for it: the rule leaves it alone, as it leaves RAM.  The range
+ * is whole pages.  Returns 0, EINVAL (an empty range, one that ends at the
+ * end of the address space or wraps, or one that does not start and end on a
+ * page boundary) or ENOSPC (the room for ranges is used up).  Every call is
+ * an entry of its own; not before SI_SUB_LOCK; see pcie_device_mappings(4).
+ */
+int	pcie_keep_range(vm_paddr_t pa, vm_size_t size);
+/* Release one entry with exactly these bounds: 0, EINVAL or ENOENT. */
+int	pcie_release_range(vm_paddr_t pa, vm_size_t size);
+/* Decide it all, once, before the first mapping of a window is made. */
+void	pcie_device_mappings_init(void);
+/*
+ * Publish the properties of one host bridge as sysctls of its device, and say
+ * them on a verbose boot: "r" is what the platforms say of it, "ecam_read" the
+ * way its configuration reads are made, which is the bridge's own to know.
+ */
+void	pcie_bridge_sysctls(struct _device *dev, const struct pcie_bridge_id *id,
+	    const struct pcie_bridge_resolved *r, enum pcie_ecam_mode ecam_read);
+
+/*
+ * Provided by each architecture, in sys/<arch>/<arch>/
+ * pcie_device_mappings_machdep.c.  An architecture that has none gets the
+ * defaults of the framework, which match nothing and give no RAM, and its
+ * mappings are never changed.
+ */
+/* The architecture's values for the attributes the rule tells apart. */
+void	pcie_machdep_attrs(struct pcie_attrs *a);
+/*
+ * The whole RAM of the machine, as the start and the end of each range, at
+ * most "max" words; returns the number of words.  The whole RAM, not what is
+ * left to the allocator: the kernel's own pages are RAM.
+ */
+u_int	pcie_machdep_ram_map(uint64_t *words, u_int max);
+
+/*
+ * The state that the sysctls of the framework show (hw.pci.device_mappings);
+ * they are read-only, and written by the boot alone.
+ */
+extern bool pcie_device_mappings_state;
+extern char pcie_device_mappings_enable[PCIE_ENABLE_WORD_MAX];
+extern u_int pcie_kept_count_shown;
+#endif	/* _KERNEL */
+
+#endif	/* _DEV_PCI_PCIE_DEVICE_MAPPINGS_H_ */

@@ -52,7 +52,7 @@ and each is the Altra's.
 A machine whose table carries other identifiers gets nothing, even if it
 shows the symptom: such a machine needs a platform file of its own, and
 until it has one the loader tunable
-.Va machdep.pcie_device_mappings.enable
+.Va hw.pci.device_mappings.enable
 set to
 .Li on
 in
@@ -72,9 +72,9 @@ and
 .Va windows
 .Li device ,
 and as a machine it asks for the Device mappings, so that
-.Va machdep.pcie_device_mappings.active
+.Va hw.pci.device_mappings.active
 is 1 on it; setting the tunable
-.Va machdep.pcie_device_mappings.enable
+.Va hw.pci.device_mappings.enable
 to
 .Li off
 is refused.

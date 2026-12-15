@@ -89,7 +89,7 @@ untold: the console says so, and that the firmware's tables can be looked at
 with
 .Xr acpidump 8 .
 The Device mappings then stay off, and
-.Va machdep.pcie_device_mappings.enable
+.Va hw.pci.device_mappings.enable
 set to
 .Li on
 turns them on (section 6).
@@ -175,22 +175,22 @@ uses, and different only in the attribute index of its translation table
 entry.
 The kernel emulates the faulting kernel-mode instruction as naturally aligned
 accesses and resumes after it, when its target is wholly such a mapping, where
-.Va machdep.pcie_device_mappings.enable
+.Va hw.pci.device_mappings.enable
 is on or a platform claims the machine (section 6): the emulation runs when
-.Va machdep.pcie_device_mappings.active
+.Va hw.pci.device_mappings.active
 is 1.
 A strict register mapping, which is every Device mapping that is not of this
 attribute, is never emulated: an unaligned access to a register is a driver
 bug, and it panics as it always did.
 .Pp
 The knob is a loader tunable, read once at boot:
-.Dl machdep.pcie_device_mappings.enable="on"
+.Dl hw.pci.device_mappings.enable="on"
 in
 .Pa /boot/loader.conf
 turns the emulation on.
-.Va machdep.pcie_device_mappings.active
+.Va hw.pci.device_mappings.active
 shows the state in effect, and
-.Va machdep.pcie_device_mappings.align_fixups
+.Va hw.pci.device_mappings.align_fixups
 counts the emulated instructions.
 .Pp
 Emulated: the general-purpose register
@@ -365,13 +365,13 @@ worked around for every path that makes a mapping, and not for an access that
 a program makes unaligned.
 .Pp
 The rule is in
-.Pa sys/arm64/arm64/pcie_device_mappings.h
+.Pa sys/dev/pci/pcie_device_mappings.h
 and its two entry points,
-.Fn arm64_pcie_memattr
+.Fn pcie_memattr
 and
-.Fn arm64_pcie_page_memattr ,
+.Fn pcie_page_memattr ,
 in
-.Pa sys/arm64/arm64/pcie_device_mappings.c .
+.Pa sys/dev/pci/pcie_device_mappings.c .
 .Pp
 The rule looks only at the physical range and the attribute that was asked
 for, and keeps no state for a host bridge: it covers the windows of every host
@@ -390,15 +390,15 @@ reads no slot.
 .Pp
 A driver that owns a range that is not RAM and is not a window, for example a
 carve-out of the firmware, keeps it cached, or as it asks, with
-.Fn arm64_pcie_keep_range pa size
+.Fn pcie_keep_range pa size
 and gives it up with
-.Fn arm64_pcie_release_range pa size ;
+.Fn pcie_release_range pa size ;
 both are declared in
-.Pa sys/arm64/include/md_var.h
+.Pa sys/dev/pci/pcie_device_mappings.h
 and are in
-.Pa sys/arm64/arm64/pcie_device_mappings.c ,
+.Pa sys/dev/pci/pcie_device_mappings.c ,
 and the table, which is pure, is in
-.Pa sys/arm64/arm64/pcie_kept_ranges.h .
+.Pa sys/dev/pci/pcie_kept_ranges.h .
 The rule leaves a kept range as it leaves RAM: every attribute that is asked
 for is the attribute that the mapping gets, and a mapping that is partly kept
 is kept, as one that is partly RAM is.
@@ -421,13 +421,13 @@ too, and is not rounded out, so that the registers beside a firmware region
 in the same page are never kept by accident.
 A driver that owns part of a page keeps nothing of it.
 The table has room for
-.Dv ARM64_PCIE_KEPT_RANGES_MAX
+.Dv PCIE_KEPT_RANGES_MAX
 entries over all drivers, and a call past it gives
 .Er ENOSPC
 and changes nothing; the sysctls
-.Va machdep.pcie_device_mappings.kept_ranges
+.Va hw.pci.device_mappings.kept_ranges
 and
-.Va machdep.pcie_device_mappings.kept_ranges_max
+.Va hw.pci.device_mappings.kept_ranges_max
 show how many are used and how many there are.
 The rule reads the table at every mapping with no lock, as a sequence lock:
 a read that a change overlapped is made again, so that it never sees an
@@ -463,30 +463,30 @@ They are in
 declared in
 .Pa sys/compat/linuxkpi/common/include/linux/io.h .
 .Ss 6. Knobs
-.Bl -tag -width "machdep.pcie_device_mappings.align_fixups"
-.It Va machdep.pcie_device_mappings.enable
+.Bl -tag -width "hw.pci.device_mappings.align_fixups"
+.It Va hw.pci.device_mappings.enable
 Loader tunable, read once at boot, a word: auto (the default), off or on.
 Set it as
-.Dl machdep.pcie_device_mappings.enable="on"
+.Dl hw.pci.device_mappings.enable="on"
 in
 .Pa /boot/loader.conf .
 Auto is on where a registered platform claims the machine (section 1).
 Off is refused on such a machine, with a line on the console, and the
 mappings stay on; the knob then reads on.
 A word that is not one of those listed in
-.Va machdep.pcie_device_mappings.enable_values
+.Va hw.pci.device_mappings.enable_values
 is taken for auto, one line on the console at boot says so, and the knob
 then reads auto: it shows the value in effect.
 The knob cannot be changed after the boot, because a mapping that was made
 keeps the attribute it has.
-.It Va machdep.pcie_device_mappings.enable_values
+.It Va hw.pci.device_mappings.enable_values
 The words that
 .Va enable
 accepts.
-.It Va machdep.pcie_device_mappings.active
+.It Va hw.pci.device_mappings.active
 1 while the Device mappings and the alignment fault emulation are in
 effect, 0 while they are not.
-.It Va machdep.pcie_device_mappings.align_fixups
+.It Va hw.pci.device_mappings.align_fixups
 The number of the kernel instructions that were emulated.
 An instruction counts once, whatever the number of accesses it made.
 .El

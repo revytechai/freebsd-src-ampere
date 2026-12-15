@@ -18,7 +18,7 @@
 #include <atf-c.h>
 
 #include "weird_common.h"
-#include "pcie_device_mappings.h"
+#include <dev/pci/pcie_device_mappings.h>
 
 /* Distinct stand-ins for VM_MEMATTR_UNCACHEABLE, _WRITE_COMBINING, _DEVICE. */
 #define	UC	1
@@ -118,7 +118,7 @@ ATF_TC_BODY(weird_every_ram_edge_byte_for_byte, tc)
 			for (k = 0; k < 2 * NEAR + 1; k++)
 				for (size = 1; size <= LONGEST; size++) {
 					pa = ram[i] + k - NEAR;
-					ATF_REQUIRE_MSG(arm64_pcie_in_ram(pa,
+					ATF_REQUIRE_MSG(pcie_in_ram(pa,
 					    size, ram, nram) == ref_in_ram(pa,
 					    size, ram, nram), "pa %#jx size "
 					    "%ju", (uintmax_t)pa,
@@ -139,7 +139,7 @@ ATF_TC_BODY(weird_overlap_against_carry_arithmetic, tc)
 		size = weird_next() >> weird_below(64);
 		start = weird_next() >> weird_below(64);
 		end = weird_next() >> weird_below(64);
-		ATF_REQUIRE_MSG(arm64_pcie_overlap(pa, size, start, end) ==
+		ATF_REQUIRE_MSG(pcie_overlap(pa, size, start, end) ==
 		    ref_overlap(pa, size, start, end), "pa %#jx size %#jx "
 		    "[%#jx, %#jx)", (uintmax_t)pa, (uintmax_t)size,
 		    (uintmax_t)start, (uintmax_t)end);
@@ -154,13 +154,13 @@ ATF_TC_BODY(weird_an_empty_ram_range_overlaps_nothing, tc)
 
 	/* An empty range, and one that ends before it starts, are not RAM. */
 	for (pa = 0; pa < 0xa000; pa += 0x100)
-		ATF_REQUIRE(!arm64_pcie_in_ram(pa, 0x100, empty, 4));
+		ATF_REQUIRE(!pcie_in_ram(pa, 0x100, empty, 4));
 }
 
 ATF_TC_WITHOUT_HEAD(weird_policy_against_the_table);
 ATF_TC_BODY(weird_policy_against_the_table, tc)
 {
-	static const struct arm64_pcie_attrs attrs = {
+	static const struct pcie_attrs attrs = {
 		.uncacheable = UC, .write_combining = WC, .write_back = WB,
 		.device = DEV, .device_bulk = BULK,
 	};
@@ -176,8 +176,8 @@ ATF_TC_BODY(weird_policy_against_the_table, tc)
 		in_ram = ref_in_ram(pa, size, ram, nram);
 		for (window_page = false; ; window_page = true) {
 			for (attr = 1; attr <= ATTRS; attr++)
-				ATF_REQUIRE_MSG(arm64_pcie_memattr_policy(
-				    &attrs, attr, arm64_pcie_in_ram(pa, size,
+				ATF_REQUIRE_MSG(pcie_memattr_policy(
+				    &attrs, attr, pcie_in_ram(pa, size,
 				    ram, nram), window_page) ==
 				    ref_policy(attr, in_ram, window_page),
 				    "attr %u pa %#jx page %d", attr,

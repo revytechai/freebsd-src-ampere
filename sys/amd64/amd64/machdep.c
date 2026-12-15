@@ -132,6 +132,8 @@
 #include <machine/specialreg.h>
 #include <machine/trap.h>
 #include <machine/tss.h>
+
+#include <dev/pci/pcie_device_mappings.h>
 #include <x86/ucode.h>
 
 #ifdef DEV_ATPIC
@@ -1615,6 +1617,16 @@ hammer_time(u_int64_t modulep, u_int64_t physfree)
         /* This call might adjust phys_avail[]. */
         pci_early_quirks();
 #endif
+
+	/*
+	 * The RAM map is known now and the console is not up yet (it is not
+	 * with debug.late_console at its default): before the first mapping of
+	 * a window, the Device mappings of PCIe windows are decided, so that
+	 * the console's own mapping sees the answer.  With an early console
+	 * its mapping was made before the RAM map existed and keeps the
+	 * attribute it asked for.  See pcie_device_mappings(4).
+	 */
+	pcie_device_mappings_init();
 
 	if (late_console)
 		cninit();

@@ -23,8 +23,8 @@
 
 #include <atf-c.h>
 
-#include "pcie_device_mappings.h"
-#include "pcie_kept_ranges.h"
+#include <dev/pci/pcie_device_mappings.h>
+#include <dev/pci/pcie_kept_ranges.h>
 
 #define	PAGE		((uint64_t)PAGE_SIZE)
 /* A range that stays kept, one that never is, and one that is churned. */
@@ -32,7 +32,7 @@
 #define	NEVER_PA	UINT64_C(0x300000000)
 #define	CHURN_PA	UINT64_C(0x400000000)
 
-static struct arm64_pcie_kept kept;
+static struct pcie_kept kept;
 
 /*
  * The decision of a pass, with no table and no thread: a pass stands when its
@@ -44,31 +44,31 @@ ATF_TC_WITHOUT_HEAD(pass_decision_is_a_table);
 ATF_TC_BODY(pass_decision_is_a_table, tc)
 {
 	/* Even and the same: stable.  Odd, or changed: not. */
-	ATF_CHECK(arm64_pcie_kept_stable(0, 0));
-	ATF_CHECK(arm64_pcie_kept_stable(8, 8));
-	ATF_CHECK(!arm64_pcie_kept_stable(1, 1));
-	ATF_CHECK(!arm64_pcie_kept_stable(7, 7));
-	ATF_CHECK(!arm64_pcie_kept_stable(2, 4));
-	ATF_CHECK(!arm64_pcie_kept_stable(1, 2));
-	ATF_CHECK(!arm64_pcie_kept_stable(2, 3));
+	ATF_CHECK(pcie_kept_stable(0, 0));
+	ATF_CHECK(pcie_kept_stable(8, 8));
+	ATF_CHECK(!pcie_kept_stable(1, 1));
+	ATF_CHECK(!pcie_kept_stable(7, 7));
+	ATF_CHECK(!pcie_kept_stable(2, 4));
+	ATF_CHECK(!pcie_kept_stable(1, 2));
+	ATF_CHECK(!pcie_kept_stable(2, 3));
 	/* The counter wraps and stays a sequence. */
-	ATF_CHECK(arm64_pcie_kept_stable(UINT32_MAX - 1, UINT32_MAX - 1));
-	ATF_CHECK(!arm64_pcie_kept_stable(UINT32_MAX, 0));
-	ATF_CHECK_EQ(arm64_pcie_kept_pass(true, false),
-	    ARM64_PCIE_KEPT_PASS_DONE);
-	ATF_CHECK_EQ(arm64_pcie_kept_pass(true, true),
-	    ARM64_PCIE_KEPT_PASS_DONE);
-	ATF_CHECK_EQ(arm64_pcie_kept_pass(false, false),
-	    ARM64_PCIE_KEPT_PASS_AGAIN);
-	ATF_CHECK_EQ(arm64_pcie_kept_pass(false, true),
-	    ARM64_PCIE_KEPT_PASS_GIVE_UP);
+	ATF_CHECK(pcie_kept_stable(UINT32_MAX - 1, UINT32_MAX - 1));
+	ATF_CHECK(!pcie_kept_stable(UINT32_MAX, 0));
+	ATF_CHECK_EQ(pcie_kept_pass(true, false),
+	    PCIE_KEPT_PASS_DONE);
+	ATF_CHECK_EQ(pcie_kept_pass(true, true),
+	    PCIE_KEPT_PASS_DONE);
+	ATF_CHECK_EQ(pcie_kept_pass(false, false),
+	    PCIE_KEPT_PASS_AGAIN);
+	ATF_CHECK_EQ(pcie_kept_pass(false, true),
+	    PCIE_KEPT_PASS_GIVE_UP);
 }
 
 /* How a stand-in for the kernel answers whether the machine is stopped. */
 struct stop_probe {
 	u_int	calls;		/* how often it was asked */
 	u_int	stop_at;	/* the call that says stopped; 0: never */
-	struct arm64_pcie_kept *finish;	/* a writer that ends at call one */
+	struct pcie_kept *finish;	/* a writer that ends at call one */
 };
 
 static bool
@@ -99,21 +99,21 @@ ATF_TC_BODY(stopped_machine_keeps_the_range, tc)
 
 	memset(&kept, 0, sizeof(kept));
 	kept.seq = 1;			/* a writer that never ends */
-	ATF_CHECK(arm64_pcie_kept_overlaps_stoppable(&kept, NEVER_PA, PAGE,
+	ATF_CHECK(pcie_kept_overlaps_stoppable(&kept, NEVER_PA, PAGE,
 	    stop_probe_fn, &p));
 	ATF_CHECK_EQ(p.calls, 3U);
 	/* A table that is not being changed is never asked about. */
 	kept.seq = 2;
 	p = (struct stop_probe){ .stop_at = 1 };
-	ATF_CHECK(!arm64_pcie_kept_overlaps_stoppable(&kept, NEVER_PA, PAGE,
+	ATF_CHECK(!pcie_kept_overlaps_stoppable(&kept, NEVER_PA, PAGE,
 	    stop_probe_fn, &p));
 	ATF_CHECK_EQ(p.calls, 0U);
-	ATF_CHECK(arm64_pcie_kept_add(&kept, NEVER_PA, PAGE) ==
-	    ARM64_PCIE_KEPT_OK);
-	ATF_CHECK(arm64_pcie_kept_overlaps_stoppable(&kept, NEVER_PA, PAGE,
+	ATF_CHECK(pcie_kept_add(&kept, NEVER_PA, PAGE) ==
+	    PCIE_KEPT_OK);
+	ATF_CHECK(pcie_kept_overlaps_stoppable(&kept, NEVER_PA, PAGE,
 	    stop_probe_fn, &p));
 	ATF_CHECK_EQ(p.calls, 0U);
-	ATF_CHECK(!arm64_pcie_kept_overlaps_stoppable(&kept, STAY_PA, PAGE,
+	ATF_CHECK(!pcie_kept_overlaps_stoppable(&kept, STAY_PA, PAGE,
 	    stop_probe_fn, &p));
 	ATF_CHECK_EQ(p.calls, 0U);
 }
@@ -134,10 +134,10 @@ ATF_TC_BODY(overlapped_pass_is_read_again, tc)
 	kept.range[0].end = CHURN_PA + PAGE;
 	/* The reader looks only as far as the last slot in use: this one is. */
 	kept.high = 1;
-	ATF_REQUIRE(arm64_pcie_overlap(NEVER_PA, PAGE, kept.range[0].start,
+	ATF_REQUIRE(pcie_overlap(NEVER_PA, PAGE, kept.range[0].start,
 	    kept.range[0].end));
 	kept.seq = 1;
-	ATF_CHECK(!arm64_pcie_kept_overlaps_stoppable(&kept, NEVER_PA, PAGE,
+	ATF_CHECK(!pcie_kept_overlaps_stoppable(&kept, NEVER_PA, PAGE,
 	    stop_probe_fn, &p));
 	ATF_CHECK_EQ(p.calls, 1U);
 }
@@ -178,8 +178,8 @@ churn(void *arg __unused)
 {
 
 	while (!__atomic_load_n(&churn_done, __ATOMIC_ACQUIRE)) {
-		(void)arm64_pcie_kept_add(&kept, CHURN_PA, PAGE);
-		(void)arm64_pcie_kept_remove(&kept, CHURN_PA, PAGE);
+		(void)pcie_kept_add(&kept, CHURN_PA, PAGE);
+		(void)pcie_kept_remove(&kept, CHURN_PA, PAGE);
 	}
 	return (NULL);
 }
@@ -202,10 +202,10 @@ reader(void *arg __unused)
 
 	for (i = 0; __atomic_load_n(&retries, __ATOMIC_RELAXED) <
 	    RETRIES_WANTED; i++) {
-		if (!arm64_pcie_kept_overlaps_stoppable(&kept, STAY_PA, PAGE,
+		if (!pcie_kept_overlaps_stoppable(&kept, STAY_PA, PAGE,
 		    count_retry, NULL))
 			__atomic_fetch_add(&torn_answers, 1, __ATOMIC_RELAXED);
-		if (arm64_pcie_kept_overlaps_stoppable(&kept, NEVER_PA, PAGE,
+		if (pcie_kept_overlaps_stoppable(&kept, NEVER_PA, PAGE,
 		    count_retry, NULL))
 			__atomic_fetch_add(&torn_answers, 1, __ATOMIC_RELAXED);
 		if (i % CLOCK_EVERY == 0 && past_deadline())
@@ -226,10 +226,10 @@ ATF_TC_BODY(readers_never_see_a_torn_table, tc)
 	memset(&kept, 0, sizeof(kept));
 	retries = torn_answers = 0;
 	churn_done = false;
-	ATF_REQUIRE_EQ(arm64_pcie_kept_add(&kept, STAY_PA, PAGE),
-	    ARM64_PCIE_KEPT_OK);
+	ATF_REQUIRE_EQ(pcie_kept_add(&kept, STAY_PA, PAGE),
+	    PCIE_KEPT_OK);
 	/* The half-released churned range covers what is never kept. */
-	ATF_REQUIRE(arm64_pcie_overlap(NEVER_PA, PAGE, 0, CHURN_PA + PAGE));
+	ATF_REQUIRE(pcie_overlap(NEVER_PA, PAGE, 0, CHURN_PA + PAGE));
 	ATF_REQUIRE_EQ(clock_gettime(CLOCK_MONOTONIC, &read_deadline), 0);
 	read_deadline.tv_sec += READ_BOUND_SEC;
 	ATF_REQUIRE_EQ(pthread_create(&writer, NULL, churn, NULL), 0);
@@ -244,7 +244,7 @@ ATF_TC_BODY(readers_never_see_a_torn_table, tc)
 	    torn_answers);
 	ATF_CHECK_MSG(retries >= RETRIES_WANTED, "only %u passes were made "
 	    "again: the window of a torn table was not exercised", retries);
-	ATF_CHECK_EQ(arm64_pcie_kept_count(&kept), 1);
+	ATF_CHECK_EQ(pcie_kept_count(&kept), 1);
 }
 
 ATF_TP_ADD_TCS(tp)
