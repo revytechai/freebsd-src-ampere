@@ -2705,6 +2705,7 @@ dev/pci/pci_user.c		optional pci
 dev/pci/pcib_if.m		standard
 dev/pci/pcib_support.c		standard
 dev/pci/pcie_bridge_sysctl.c	optional pci
+dev/pci/pcie_bridge_windows.c	optional pci acpi
 dev/pci/pcie_device_mappings.c	standard
 dev/pci/pcie_device_mappings_sysctl.c	optional pci
 dev/pci/vga_pci.c		optional pci
