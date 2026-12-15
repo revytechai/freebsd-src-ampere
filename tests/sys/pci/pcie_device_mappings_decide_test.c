@@ -24,6 +24,9 @@
 #include <dev/pci/pcie_device_mappings.h>
 #include <dev/pci/pcie_kept_ranges.h>
 
+/* Every mapping of these tests can write, unless a test says it cannot. */
+#define	ACC_RW	PCIE_ACCESS_READ_WRITE
+
 /* Distinct stand-ins for the attributes that the policy tells apart. */
 #define	UC	1
 #define	WC	2
@@ -194,16 +197,16 @@ ATF_TC_BODY(decide_attribute_the_rule_cannot_change_skips_the_scans, tc)
 
 	for (window_page = false; ; window_page = true) {
 		for (attr = 0; attr <= OTHER + 1; attr++) {
-			may = pcie_attr_may_change(&attrs, attr,
+			may = pcie_attr_may_change(&attrs, attr, ACC_RW,
 			    window_page);
 			/* Where it is not RAM the rule changes it, or not. */
 			ATF_CHECK_EQ(may, pcie_memattr_policy(&attrs,
-			    attr, false, window_page) != attr);
+			    attr, ACC_RW, false, window_page) != attr);
 			/* An attribute that cannot change needs no scan. */
 			for (in_ram = false; ; in_ram = true) {
 				if (!may)
 					ATF_CHECK_EQ(pcie_memattr_policy(
-					    &attrs, attr, in_ram, window_page),
+					    &attrs, attr, ACC_RW, in_ram, window_page),
 					    attr);
 				if (in_ram)
 					break;
@@ -212,11 +215,11 @@ ATF_TC_BODY(decide_attribute_the_rule_cannot_change_skips_the_scans, tc)
 		if (window_page)
 			break;
 	}
-	ATF_CHECK(pcie_attr_may_change(&attrs, UC, false));
-	ATF_CHECK(pcie_attr_may_change(&attrs, WC, false));
-	ATF_CHECK(!pcie_attr_may_change(&attrs, WB, false));
-	ATF_CHECK(pcie_attr_may_change(&attrs, WB, true));
-	ATF_CHECK(!pcie_attr_may_change(&attrs, DEV, true));
+	ATF_CHECK(pcie_attr_may_change(&attrs, UC, ACC_RW, false));
+	ATF_CHECK(pcie_attr_may_change(&attrs, WC, ACC_RW, false));
+	ATF_CHECK(!pcie_attr_may_change(&attrs, WB, ACC_RW, false));
+	ATF_CHECK(pcie_attr_may_change(&attrs, WB, ACC_RW, true));
+	ATF_CHECK(!pcie_attr_may_change(&attrs, DEV, ACC_RW, true));
 }
 
 /* The slots of the table, one by one: the reference for the short scan. */

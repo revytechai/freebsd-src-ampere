@@ -106,6 +106,7 @@ pcie_machdep_attrs(struct pcie_attrs *a)
 
 	a->uncacheable = a->write_combining = a->write_back = PCIE_ATTR_NONE;
 	a->device = a->device_bulk = a->device_np = PCIE_ATTR_NONE;
+	a->window_read = PCIE_ATTR_NONE;
 }
 
 __weak_symbol u_int
@@ -166,7 +167,8 @@ pcie_memattr_of(vm_paddr_t pa, vm_size_t size, vm_memattr_t attr,
 	struct pcie_range range = { .pa = pa, .size = size };
 
 	return (pcie_memattr_decide(pcie_device_mappings_state, &pcie_attrs,
-	    attr, window_page, pcie_range_left_alone, &range));
+	    attr, PCIE_ACCESS_READ_WRITE, window_page, pcie_range_left_alone,
+	    &range));
 }
 
 int
@@ -229,7 +231,8 @@ pcie_change_attr(uint64_t (*kextract)(uint64_t va),
 
 	/* Off, or an attribute that the rule never changes: one change. */
 	if (!pcie_device_mappings_state ||
-	    !pcie_attr_may_change(&pcie_attrs, attr, false))
+	    !pcie_attr_may_change(&pcie_attrs, attr, PCIE_ACCESS_READ_WRITE,
+	    false))
 		return (change(va, size, attr));
 	return (pcie_change_runs(&ops, va, size, attr));
 }

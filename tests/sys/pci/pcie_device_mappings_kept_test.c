@@ -24,6 +24,9 @@
 #include <dev/pci/pcie_device_mappings.h>
 #include <dev/pci/pcie_kept_ranges.h>
 
+/* Every mapping of these tests can write, unless a test says it cannot. */
+#define	ACC_RW	PCIE_ACCESS_READ_WRITE
+
 /* Distinct stand-ins for the attributes that the policy tells apart. */
 #define	UC	1
 #define	WC	2
@@ -49,7 +52,7 @@ page_attr(uint64_t pa, int attr)
 {
 	bool in_ram = pcie_kept_overlaps(&kept, pa, PAGE);
 
-	return (pcie_memattr_policy(&attrs, attr, in_ram, true));
+	return (pcie_memattr_policy(&attrs, attr, ACC_RW, in_ram, true));
 }
 
 ATF_TC_WITHOUT_HEAD(nothing_is_kept_at_first);

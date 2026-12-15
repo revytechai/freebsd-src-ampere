@@ -15,6 +15,7 @@
 #ifndef	_DEV_PCI_PCIE_ATTR_RULE_H_
 #define	_DEV_PCI_PCIE_ATTR_RULE_H_
 
+#include <sys/param.h>
 #include <sys/types.h>
 
 /* The attributes that the policy tells apart, as the kernel names them. */
@@ -25,7 +26,33 @@ struct pcie_attrs {
 	int	device;		/* VM_MEMATTR_DEVICE */
 	int	device_bulk;	/* VM_MEMATTR_DEVICE_BULK */
 	int	device_np;	/* VM_MEMATTR_DEVICE_NP */
+	/*
+	 * The attribute of a mapping of a window that cannot be written: the
+	 * architecture's non-cacheable Normal where it has one that is not
+	 * its bulk Device attribute, else the bulk Device attribute.  One of
+	 * the six above.
+	 */
+	int	window_read;
 };
+
+/*
+ * What a mapping may do with the window it maps.  The attribute that the
+ * rule gives a window follows the permission of the mapping, not the use
+ * that is made of it: a mapping that can write is never given an attribute
+ * that gathers, and one that cannot write cannot produce a gathered write.
+ */
+enum pcie_mapping_access {
+	PCIE_ACCESS_READ_ONLY,
+	PCIE_ACCESS_READ_WRITE
+};
+
+/* The access of a mapping that "writable" says can, or cannot, write. */
+static __inline enum pcie_mapping_access
+pcie_access_of(bool writable)
+{
+
+	return (writable ? PCIE_ACCESS_READ_WRITE : PCIE_ACCESS_READ_ONLY);
+}
 
 /*
  * The attribute of a mapping of "attr", where the Device mappings are in
@@ -33,14 +60,15 @@ struct pcie_attrs {
  * is never changed.  Of a range that is not RAM, uncacheable (a register
  * mapping) becomes Device, write-combining (a window that the caller asked to
  * be gathered) becomes the bulk Device attribute, which the kernel emulates,
- * and Device stays.  Write-back, which no device window asks for, is also
+ * or, for a mapping that cannot write ("access"), the architecture's read
+ * attribute, and Device stays.  Write-back, which no device window asks for, is also
  * Device when the mapping is a page of a window ("window_page": a /dev/mem
  * or device pager page), and stays write-back for a mapping of the kernel's,
  * which maps firmware tables with it.  Anything else stays as it was asked.
  */
 static __inline int
 pcie_memattr_policy(const struct pcie_attrs *a, int attr,
-    bool in_ram, bool window_page)
+    enum pcie_mapping_access access, bool in_ram, bool window_page)
 {
 
 	if (in_ram)
@@ -48,7 +76,8 @@ pcie_memattr_policy(const struct pcie_attrs *a, int attr,
 	if (attr == a->uncacheable)
 		return (a->device);
 	if (attr == a->write_combining)
-		return (a->device_bulk);
+		return (access == PCIE_ACCESS_READ_ONLY ? a->window_read :
+		    a->device_bulk);
 	if (attr == a->write_back && window_page)
 		return (a->device);
 	return (attr);
@@ -58,11 +87,12 @@ pcie_memattr_policy(const struct pcie_attrs *a, int attr,
  * Can the rule change "attr" at all?  Of a mapping that is not RAM it
  * changes uncacheable, write-combining, and write-back for a page of a
  * window; any other attribute stays as it was asked, so the caller need not
- * look at the RAM map or the kept ranges to decide it.
+ * look at the RAM map or the kept ranges to decide it.  The answer is the
+ * same for both accesses: a write-combining request changes either way.
  */
 static __inline bool
 pcie_attr_may_change(const struct pcie_attrs *a, int attr,
-    bool window_page)
+    enum pcie_mapping_access access __unused, bool window_page)
 {
 
 	return (attr == a->uncacheable || attr == a->write_combining ||
@@ -83,14 +113,60 @@ typedef bool (*pcie_left_alone_t)(void *arg);
  */
 static __inline int
 pcie_memattr_decide(bool active, const struct pcie_attrs *a, int attr,
-    bool window_page, pcie_left_alone_t left_alone, void *arg)
+    enum pcie_mapping_access access, bool window_page,
+    pcie_left_alone_t left_alone, void *arg)
 {
 
 	if (!active)
 		return (attr);
-	if (!pcie_attr_may_change(a, attr, window_page))
+	if (!pcie_attr_may_change(a, attr, access, window_page))
 		return (attr);
-	return (pcie_memattr_policy(a, attr, left_alone(arg), window_page));
+	return (pcie_memattr_policy(a, attr, access, left_alone(arg),
+	    window_page));
+}
+
+/*
+ * The attribute of the page table entry of a mapping of a page of a window
+ * whose own attribute is "attr", for the access of the mapping: the read
+ * attribute where the page has the bulk one and the mapping cannot write,
+ * else the page's own.  Asked at every entry that a pmap makes, so it looks
+ * at no range: the bulk attribute is only ever a window page's.  An
+ * attribute that a mapping that can write gets is never the read attribute
+ * unless the page itself has it.
+ */
+static __inline int
+pcie_pte_memattr(const struct pcie_attrs *a, int attr,
+    enum pcie_mapping_access access)
+{
+
+	if (attr == a->device_bulk && access == PCIE_ACCESS_READ_ONLY)
+		return (a->window_read);
+	return (attr);
+}
+
+/*
+ * Do the pages of a window of "len" bytes at "base" belong to it alone?  A
+ * window that wraps the address space has no pages that are its own.
+ */
+static __inline bool
+pcie_window_fits_pages(uint64_t base, uint64_t len)
+{
+
+	return (len != 0 && (base & PAGE_MASK) == 0 &&
+	    (len & PAGE_MASK) == 0 && base + len > base);
+}
+
+/*
+ * May a window have the read view of its pages?  If it fills them, yes.  If
+ * it shares a page with a neighbour that it does not know, only if it is
+ * prefetchable, which is the window's own promise that a read of what is in
+ * it has no side effect: a read of a neighbour's register could.
+ */
+static __inline bool
+pcie_window_read_view_allowed(uint64_t base, uint64_t len, bool prefetchable)
+{
+
+	return (prefetchable || pcie_window_fits_pages(base, len));
 }
 
 #endif	/* _DEV_PCI_PCIE_ATTR_RULE_H_ */

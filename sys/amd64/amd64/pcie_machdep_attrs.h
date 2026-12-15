@@ -38,6 +38,8 @@ pcie_machdep_attrs_amd64(struct pcie_attrs *a)
 	a->device = VM_MEMATTR_UNCACHEABLE;
 	a->device_bulk = VM_MEMATTR_UNCACHEABLE;
 	a->device_np = VM_MEMATTR_UNCACHEABLE;
+	/* Nothing to win by reading: PAT uncacheable is the one safe answer. */
+	a->window_read = VM_MEMATTR_UNCACHEABLE;
 }
 
 #endif	/* _AMD64_AMD64_PCIE_MACHDEP_ATTRS_H_ */

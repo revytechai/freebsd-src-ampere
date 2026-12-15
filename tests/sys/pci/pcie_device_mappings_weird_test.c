@@ -20,6 +20,9 @@
 #include "weird_common.h"
 #include <dev/pci/pcie_device_mappings.h>
 
+/* Every mapping of these tests can write, unless a test says it cannot. */
+#define	ACC_RW	PCIE_ACCESS_READ_WRITE
+
 /* Distinct stand-ins for VM_MEMATTR_UNCACHEABLE, _WRITE_COMBINING, _DEVICE. */
 #define	UC	1
 #define	WC	2
@@ -177,7 +180,7 @@ ATF_TC_BODY(weird_policy_against_the_table, tc)
 		for (window_page = false; ; window_page = true) {
 			for (attr = 1; attr <= ATTRS; attr++)
 				ATF_REQUIRE_MSG(pcie_memattr_policy(
-				    &attrs, attr, pcie_in_ram(pa, size,
+				    &attrs, attr, ACC_RW, pcie_in_ram(pa, size,
 				    ram, nram), window_page) ==
 				    ref_policy(attr, in_ram, window_page),
 				    "attr %u pa %#jx page %d", attr,
