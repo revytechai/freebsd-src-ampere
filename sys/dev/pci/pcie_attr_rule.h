@@ -194,4 +194,22 @@ pcie_window_read_view_allowed(uint64_t base, uint64_t len, bool prefetchable)
 	    (prefetchable || pcie_window_fits_pages(base, len)));
 }
 
+/*
+ * May the mapping of the BAR at [base, base + len) have the read view of its
+ * pages, for a mapping that "writable" says can write?  The permission is not
+ * part of the answer: a BAR that shares a page with a neighbour that it does
+ * not know gets none, whatever the mapping can do, so that a page of it that
+ * is entered read-only later is not given the read attribute either.  What a
+ * mapping that can write such a BAR asks for its pages is then Device, not
+ * the bulk attribute.
+ */
+static __inline bool
+pcie_bar_read_view_ok(bool writable, uint64_t base, uint64_t len,
+    bool prefetchable)
+{
+
+	(void)writable;
+	return (pcie_window_read_view_allowed(base, len, prefetchable));
+}
+
 #endif	/* _DEV_PCI_PCIE_ATTR_RULE_H_ */

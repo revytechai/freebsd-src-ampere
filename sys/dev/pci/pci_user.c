@@ -1008,9 +1008,8 @@ pci_bar_mmap(device_t pcidev, struct pci_bar_mmap *pbm)
 	 * is prefetchable.  What is reported is the attribute that the entries
 	 * get.
 	 */
-	read_view_ok = (prot & VM_PROT_WRITE) != 0 ||
-	    pcie_window_read_view_allowed(membase,
-	    (pci_addr_t)1 << pm->pm_size,
+	read_view_ok = pcie_bar_read_view_ok((prot & VM_PROT_WRITE) != 0,
+	    membase, (pci_addr_t)1 << pm->pm_size,
 	    (pm->pm_value & PCIM_BAR_MEM_PREFETCH) != 0);
 	page_attr = pcie_page_memattr_view(pbase, pbm->pbm_memattr,
 	    read_view_ok);
