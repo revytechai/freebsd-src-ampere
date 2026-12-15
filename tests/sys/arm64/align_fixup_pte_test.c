@@ -110,6 +110,32 @@ ATF_TC_BODY(pte_other_bits_do_not_matter, tc)
 	}
 }
 
+/* A kernel address has bit 55 set; the entry of a user address is refused. */
+#define	KERNEL_VA	0xffff000012345000ULL
+#define	USER_VA		0x0000000012345000ULL
+
+ATF_TC_WITHOUT_HEAD(kernel_pte_refuses_a_user_address);
+ATF_TC_BODY(kernel_pte_refuses_a_user_address, tc)
+{
+	uint64_t pte = entry(AF_PTE_VALID, INDEX_BULK, 0);
+
+	ATF_CHECK(!af_va_is_kernel(USER_VA));
+	ATF_CHECK(af_va_is_kernel(KERNEL_VA));
+	ATF_CHECK_EQ(af_kernel_pte(USER_VA, pte), 0);
+	ATF_CHECK_EQ(af_kernel_pte(0, pte), 0);
+	ATF_CHECK_EQ(af_kernel_pte(AF_VA_KERNEL_BIT - 1, pte), 0);
+}
+
+ATF_TC_WITHOUT_HEAD(kernel_pte_keeps_a_valid_kernel_entry);
+ATF_TC_BODY(kernel_pte_keeps_a_valid_kernel_entry, tc)
+{
+	uint64_t pte = entry(AF_PTE_VALID, INDEX_BULK, 0);
+
+	ATF_CHECK_EQ(af_kernel_pte(KERNEL_VA, pte), pte);
+	ATF_CHECK_EQ(af_kernel_pte(KERNEL_VA, entry(0, INDEX_BULK, 0)), 0);
+	ATF_CHECK_EQ(af_kernel_pte(KERNEL_VA, 0), 0);
+}
+
 ATF_TP_ADD_TCS(tp)
 {
 
@@ -118,5 +144,7 @@ ATF_TP_ADD_TCS(tp)
 	ATF_TP_ADD_TC(tp, pte_read_only_refuses_a_write);
 	ATF_TP_ADD_TC(tp, pte_writable_is_bulk_both_ways);
 	ATF_TP_ADD_TC(tp, pte_other_bits_do_not_matter);
+	ATF_TP_ADD_TC(tp, kernel_pte_refuses_a_user_address);
+	ATF_TP_ADD_TC(tp, kernel_pte_keeps_a_valid_kernel_entry);
 	return (atf_no_error());
 }

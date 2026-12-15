@@ -214,4 +214,32 @@ af_pte_is_bulk(uint64_t pte, int write, uint64_t bulk_index)
 	return (1);
 }
 
+/*
+ * A kernel virtual address has this bit set (ADDR_IS_KERNEL() in vmparam.h,
+ * asserted equal where the kernel uses it): the table of a user address is
+ * not the kernel's to walk.
+ */
+#define	AF_VA_KERNEL_BIT	(1ULL << 55)
+
+static __inline int
+af_va_is_kernel(uint64_t va)
+{
+
+	return ((va & AF_VA_KERNEL_BIT) != 0);
+}
+
+/*
+ * The entry that maps "va" in the kernel's table, from the "pte" that the
+ * walk found there: zero when "va" is not a kernel address or the entry is
+ * not valid, so that no other entry is taken for a mapping of the kernel.
+ */
+static __inline uint64_t
+af_kernel_pte(uint64_t va, uint64_t pte)
+{
+
+	if (!af_va_is_kernel(va) || (pte & AF_PTE_VALID) == 0)
+		return (0);
+	return (pte);
+}
+
 #endif	/* _ARM64_ALIGN_FIXUP_INSN_H_ */
