@@ -22,6 +22,7 @@
 
 #include <dev/pci/pcie_bridge_windows.h>
 #include <dev/pci/pcie_device_mappings.h>
+#include <dev/pci/pcie_ecam_knob.h>
 
 /* The framework's own entry: it claims nothing and detects nothing. */
 static const struct pcie_platform none_platform = { .name = "none" };
@@ -50,8 +51,10 @@ ATF_TC_BODY(nothing_claimed_is_stock, tc)
 	struct pcie_bridge_resolved r;
 	struct pcie_machine m;
 	struct pcie_resolved res;
+	enum pcie_enable enable;
+	enum pcie_ecam_knob knob;
 	int attr, window_page;
-	bool known;
+	bool known = false;
 
 	/* The registry: nothing claims the machine or any bridge. */
 	m = pcie_machine_scan();
@@ -62,8 +65,8 @@ ATF_TC_BODY(nothing_claimed_is_stock, tc)
 	ATF_CHECK_EQ(r.props.ecam_read, PCIE_ECAM_MODE_AS_ASKED);
 	ATF_CHECK_EQ(r.props.windows, PCIE_WINDOWS_AS_ASKED);
 	/* The knob left at auto: the mappings are off and nothing is said. */
-	res = pcie_device_mappings_resolve(false,
-	    pcie_enable_parse(NULL, &known), known);
+	enable = pcie_enable_parse(NULL, &known);
+	res = pcie_device_mappings_resolve(false, enable, known);
 	ATF_CHECK(!res.active);
 	ATF_CHECK_EQ(pcie_say(&res, false, false), PCIE_SAY_NONE);
 	/* Every attribute asked of a mapping or a page is the one used. */
@@ -74,8 +77,9 @@ ATF_TC_BODY(nothing_claimed_is_stock, tc)
 			    NULL), attr);
 	/* No bridge keeps a window, and the read knob asks nothing. */
 	ATF_CHECK(!pcie_bridge_wants_keep(m.nclaims != 0, r.props.windows));
-	ATF_CHECK_EQ(pcie_ecam_knob_resolve(r.props.ecam_read,
-	    pcie_ecam_knob_parse(NULL, &known)), PCIE_ECAM_MODE_AS_ASKED);
+	knob = pcie_ecam_knob_parse(NULL, &known);
+	ATF_CHECK_EQ(pcie_ecam_knob_resolve(r.props.ecam_read, knob),
+	    PCIE_ECAM_MODE_AS_ASKED);
 }
 
 ATF_TP_ADD_TCS(tp)

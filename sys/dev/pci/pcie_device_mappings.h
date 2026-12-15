@@ -255,10 +255,15 @@ enum pcie_ecam_mode pcie_ecam_read_mode(enum pcie_ecam_mode platforms);
 /*
  * Publish the properties of one host bridge as sysctls of its device, and say
  * them on a verbose boot: "r" is what the platforms say of it, "ecam_read" the
- * way its configuration reads are made, which is the bridge's own to know.
+ * way its configuration reads are made, which is the bridge's own to know,
+ * and "w" its windows, which tell how they are mapped: as asked where they
+ * are kept, and by the rule of the machine where they are not.  Called after
+ * the windows were kept or refused.
  */
+struct pcie_bridge_windows;
 void	pcie_bridge_sysctls(struct _device *dev, const struct pcie_bridge_id *id,
-	    const struct pcie_bridge_resolved *r, enum pcie_ecam_mode ecam_read);
+	    const struct pcie_bridge_resolved *r, enum pcie_ecam_mode ecam_read,
+	    const struct pcie_bridge_windows *w);
 
 /*
  * Provided by each architecture, in sys/<arch>/<arch>/

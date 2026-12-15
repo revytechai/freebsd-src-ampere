@@ -32,8 +32,17 @@
 #ifndef	_DEV_PCI_PCI_HOST_GENERIC_ACPI_H_
 #define	_DEV_PCI_PCI_HOST_GENERIC_ACPI_H_
 
+#include <dev/pci/pcie_platform.h>
+
 struct generic_pcie_acpi_softc {
 	struct generic_pcie_core_softc base;
+	/* What the platforms say of this bridge, kept until it is attached. */
+	struct pcie_bridge_id	bridge_id;
+	struct pcie_bridge_resolved bridge_resolved;
+	bool			bridge_known;
+	/* The identity of its table, copied: the id points into these. */
+	char			bridge_oem_id[PCIE_OEM_ID_SIZE];
+	char			bridge_oem_table_id[PCIE_OEM_TABLE_ID_SIZE];
 	int segment;
 	uint32_t		osc_ctl;
 	ACPI_BUFFER		ap_prt;		/* interrupt routing table */

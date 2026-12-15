@@ -52,6 +52,17 @@ struct pcie_kept_range {
 	uint64_t	end;
 };
 
+/*
+ * The bounds of a range are 64 bits wide and a 32-bit machine has no atomic
+ * access of that width (a call to the library that the kernel does not have):
+ * they are read and written with plain volatile accesses, which a reader that
+ * finds the sequence number changed, or odd, throws away, so a torn read of
+ * a bound is never used.  That is what the sequence number is for.
+ */
+#define	PCIE_KEPT_LOAD64(field)	(*(const volatile uint64_t *)&(field))
+#define	PCIE_KEPT_STORE64(field, value)	\
+	(*(volatile uint64_t *)&(field) = (value))
+
 /* The sequence number is odd while a writer is changing the table. */
 #define	PCIE_KEPT_WRITING		1U
 
@@ -142,10 +153,8 @@ pcie_kept_overlaps_stoppable(const struct pcie_kept *k,
 		    PCIE_KEPT_RANGES_MAX);
 		for (i = 0; i < high && !hit; i++)
 			hit = pcie_overlap(pa, size,
-			    __atomic_load_n(&k->range[i].start,
-			    __ATOMIC_RELAXED),
-			    __atomic_load_n(&k->range[i].end,
-			    __ATOMIC_RELAXED));
+			    PCIE_KEPT_LOAD64(k->range[i].start),
+			    PCIE_KEPT_LOAD64(k->range[i].end));
 		__atomic_thread_fence(__ATOMIC_ACQUIRE);
 		stable = pcie_kept_stable(before,
 		    __atomic_load_n(&k->seq, __ATOMIC_RELAXED));
@@ -226,8 +235,8 @@ pcie_kept_add(struct pcie_kept *k, uint64_t pa, uint64_t size)
 		if (k->range[i].start < k->range[i].end)
 			continue;
 		pcie_kept_begin(k);
-		__atomic_store_n(&k->range[i].start, pa, __ATOMIC_RELAXED);
-		__atomic_store_n(&k->range[i].end, pa + size, __ATOMIC_RELAXED);
+		PCIE_KEPT_STORE64(k->range[i].start, pa);
+		PCIE_KEPT_STORE64(k->range[i].end, pa + size);
 		if (i >= k->high)
 			__atomic_store_n(&k->high, i + 1, __ATOMIC_RELAXED);
 		pcie_kept_end(k);
@@ -250,8 +259,8 @@ pcie_kept_remove(struct pcie_kept *k, uint64_t pa, uint64_t size)
 		if (k->range[i].start != pa || k->range[i].end != pa + size)
 			continue;
 		pcie_kept_begin(k);
-		__atomic_store_n(&k->range[i].start, 0, __ATOMIC_RELAXED);
-		__atomic_store_n(&k->range[i].end, 0, __ATOMIC_RELAXED);
+		PCIE_KEPT_STORE64(k->range[i].start, 0);
+		PCIE_KEPT_STORE64(k->range[i].end, 0);
 		/* The scan ends at the last slot in use again. */
 		high = k->high;
 		while (high > 0 && k->range[high - 1].start >=

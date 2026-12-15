@@ -21,9 +21,11 @@
 
 #include <dev/pci/pcie_device_mappings.h>
 
-/* The attributes that the rule tells apart: uncacheable stands for three. */
+/* The distinct attributes that amd64 has for the rule: uncacheable stands for three. */
+#define	PCIE_AMD64_DISTINCT_ATTRS	3
 _Static_assert(__builtin_popcount((1U << VM_MEMATTR_UNCACHEABLE) |
-    (1U << VM_MEMATTR_WRITE_COMBINING) | (1U << VM_MEMATTR_WRITE_BACK)) == 3,
+    (1U << VM_MEMATTR_WRITE_COMBINING) | (1U << VM_MEMATTR_WRITE_BACK)) ==
+    PCIE_AMD64_DISTINCT_ATTRS,
     "amd64 has uncacheable, write-combining and write-back, and no more");
 
 static __inline void

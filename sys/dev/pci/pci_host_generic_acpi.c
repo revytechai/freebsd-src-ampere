@@ -223,21 +223,38 @@ static void
 pci_host_acpi_get_bridge_props(device_t dev,
     struct generic_pcie_acpi_softc *sc, ACPI_TABLE_HEADER *hdr)
 {
-	struct pcie_bridge_resolved r;
-	struct pcie_bridge_id id;
-
-	id.oem_id = hdr->OemId;
-	id.oem_table_id = hdr->OemTableId;
+	/* The two identifiers are fields of fixed width, and not terminated. */
+	memcpy(sc->bridge_oem_id, hdr->OemId, sizeof(sc->bridge_oem_id));
+	memcpy(sc->bridge_oem_table_id, hdr->OemTableId,
+	    sizeof(sc->bridge_oem_table_id));
+	sc->bridge_id.oem_id = sc->bridge_oem_id;
+	sc->bridge_id.oem_table_id = sc->bridge_oem_table_id;
 	/* The softc keeps the segment, which the MCFG table names, in ecam. */
-	id.segment = sc->base.ecam;
-	id.bus_start = sc->base.bus_start;
-	id.bus_end = sc->base.bus_end;
-	r = pcie_bridge_resolve(&id);
-	sc->base.ecam_read_mode = pcie_ecam_read_mode(r.props.ecam_read);
-	pcie_bridge_sysctls(dev, &id, &r, sc->base.ecam_read_mode);
-	/* A bridge that its platforms leave as asked keeps its windows so. */
-	pcie_bridge_windows_attach(dev, acpi_get_handle(dev), &r,
-	    &sc->base.windows);
+	sc->bridge_id.segment = sc->base.ecam;
+	sc->bridge_id.bus_start = sc->base.bus_start;
+	sc->bridge_id.bus_end = sc->base.bus_end;
+	sc->bridge_resolved = pcie_bridge_resolve(&sc->bridge_id);
+	sc->bridge_known = true;
+	sc->base.ecam_read_mode =
+	    pcie_ecam_read_mode(sc->bridge_resolved.props.ecam_read);
+}
+
+/*
+ * The last step of the attach of the bridge, when nothing can fail any more:
+ * a bridge that its platforms leave as asked keeps its windows so, and then
+ * says how its windows are mapped.  The windows are given back when the
+ * bridge is detached, and an attach that fails never got here.
+ */
+static void
+pci_host_acpi_attach_windows(device_t dev, struct generic_pcie_acpi_softc *sc)
+{
+
+	if (!sc->bridge_known)
+		return;
+	pcie_bridge_windows_attach(dev, acpi_get_handle(dev),
+	    &sc->bridge_resolved, &sc->base.windows);
+	pcie_bridge_sysctls(dev, &sc->bridge_id, &sc->bridge_resolved,
+	    sc->base.ecam_read_mode, &sc->base.windows);
 }
 
 static int
@@ -352,6 +369,7 @@ pci_host_generic_acpi_init(device_t dev)
 	if (error != 0)
 		return (error);
 
+	pci_host_acpi_attach_windows(dev, sc);
 	return (0);
 }
 
