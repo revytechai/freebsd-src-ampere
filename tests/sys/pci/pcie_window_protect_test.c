@@ -29,10 +29,15 @@
 #define	NPAGES		8
 #define	RAM_PAGE	3	/* the page of the range that is RAM */
 #define	UNMAPPED_PAGE	5	/* the page of the range that is not mapped */
+#define	WINDOW_B_PAGE	4	/* the first page of a second window */
+#define	PA_BASE_B	(PA_BASE + (WINDOW_B_PAGE + 1) * PAGE_SIZE)
+				/* one page after the first window's */
 
 /* What the fakes saw, and what they were told to do. */
 static bool ram_in_the_middle;
 static bool unmapped_in_the_middle;
+static bool two_windows;
+static bool adjacent_windows;
 static u_int changes;
 static uint64_t changed_va, changed_size;
 static enum pcie_mapping_access changed_access;
@@ -46,6 +51,9 @@ fake_kextract(uint64_t va)
 
 	if (unmapped_in_the_middle && page == UNMAPPED_PAGE)
 		return (PCIE_PROTECT_NOT_MAPPED);
+	if (two_windows && page >= WINDOW_B_PAGE)
+		return (adjacent_windows ? PA_BASE + page * PAGE_SIZE :
+		    PA_BASE_B + (page - WINDOW_B_PAGE) * PAGE_SIZE);
 	return (PA_BASE + page * PAGE_SIZE);
 }
 
@@ -81,6 +89,7 @@ reset(void)
 {
 
 	ram_in_the_middle = unmapped_in_the_middle = false;
+	two_windows = adjacent_windows = false;
 	changes = 0;
 	change_error = 0;
 }
@@ -152,16 +161,63 @@ ATF_TC_BODY(window_protect_refuses_an_empty_or_wrapping_range, tc)
 	ATF_CHECK_EQ(changes, 0);
 }
 
-/* A range that does not start or end on a page is changed by whole pages. */
-ATF_TC_WITHOUT_HEAD(window_protect_changes_whole_pages);
-ATF_TC_BODY(window_protect_changes_whole_pages, tc)
+/* A range that does not start or end on a page is refused, changing nothing. */
+ATF_TC_WITHOUT_HEAD(window_protect_refuses_an_unaligned_range);
+ATF_TC_BODY(window_protect_refuses_an_unaligned_range, tc)
 {
 
 	reset();
 	ATF_CHECK_EQ(protect(true, VA_BASE + 0x10, PAGE_SIZE,
+	    PCIE_ACCESS_READ_ONLY), EINVAL);
+	ATF_CHECK_EQ(protect(true, VA_BASE, PAGE_SIZE + 0x10,
+	    PCIE_ACCESS_READ_ONLY), EINVAL);
+	ATF_CHECK_EQ(protect(true, VA_BASE + 0x10, PAGE_SIZE + 0x10,
+	    PCIE_ACCESS_READ_WRITE), EINVAL);
+	ATF_CHECK_EQ(protect(true, UINT64_MAX - PAGE_SIZE + 2, 2 * PAGE_SIZE,
+	    PCIE_ACCESS_READ_ONLY), EINVAL);
+	ATF_CHECK_EQ(changes, 0);
+}
+
+/*
+ * The pages of a window are physically contiguous: a range whose pages are
+ * not is refused, changing nothing.
+ */
+ATF_TC_WITHOUT_HEAD(window_protect_refuses_a_range_of_discontiguous_pages);
+ATF_TC_BODY(window_protect_refuses_a_range_of_discontiguous_pages, tc)
+{
+
+	reset();
+	two_windows = true;
+	ATF_CHECK_EQ(protect(true, VA_BASE, NPAGES * PAGE_SIZE,
+	    PCIE_ACCESS_READ_ONLY), EINVAL);
+	ATF_CHECK_EQ(protect(true, VA_BASE + (WINDOW_B_PAGE - 1) * PAGE_SIZE,
+	    2 * PAGE_SIZE, PCIE_ACCESS_READ_WRITE), EINVAL);
+	ATF_CHECK_EQ(changes, 0);
+	/* Each window on its own is contiguous, and is changed. */
+	ATF_CHECK_EQ(protect(true, VA_BASE, WINDOW_B_PAGE * PAGE_SIZE,
 	    PCIE_ACCESS_READ_ONLY), 0);
+	ATF_CHECK_EQ(protect(true, VA_BASE + WINDOW_B_PAGE * PAGE_SIZE,
+	    (NPAGES - WINDOW_B_PAGE) * PAGE_SIZE, PCIE_ACCESS_READ_ONLY), 0);
+	ATF_CHECK_EQ(changes, 2);
+}
+
+/*
+ * Two windows that are physically adjacent are not told apart: their pages
+ * are contiguous, and the caller, who owns the mapping of the whole range,
+ * has them changed together, with the same permission and attribute.
+ */
+ATF_TC_WITHOUT_HEAD(window_protect_changes_adjacent_windows_together);
+ATF_TC_BODY(window_protect_changes_adjacent_windows_together, tc)
+{
+
+	reset();
+	two_windows = adjacent_windows = true;
+	ATF_CHECK_EQ(protect(true, VA_BASE, NPAGES * PAGE_SIZE,
+	    PCIE_ACCESS_READ_ONLY), 0);
+	ATF_CHECK_EQ(changes, 1);
 	ATF_CHECK_EQ(changed_va, VA_BASE);
-	ATF_CHECK_EQ(changed_size, 2 * PAGE_SIZE);
+	ATF_CHECK_EQ(changed_size, NPAGES * PAGE_SIZE);
+	ATF_CHECK_EQ(changed_access, PCIE_ACCESS_READ_ONLY);
 }
 
 /* With the mappings off, every entry keeps the attribute it already has. */
@@ -256,7 +312,9 @@ ATF_TP_ADD_TCS(tp)
 	ATF_TP_ADD_TC(tp, window_protect_refuses_ram_in_the_middle);
 	ATF_TP_ADD_TC(tp, window_protect_refuses_an_unmapped_page);
 	ATF_TP_ADD_TC(tp, window_protect_refuses_an_empty_or_wrapping_range);
-	ATF_TP_ADD_TC(tp, window_protect_changes_whole_pages);
+	ATF_TP_ADD_TC(tp, window_protect_refuses_an_unaligned_range);
+	ATF_TP_ADD_TC(tp, window_protect_refuses_a_range_of_discontiguous_pages);
+	ATF_TP_ADD_TC(tp, window_protect_changes_adjacent_windows_together);
 	ATF_TP_ADD_TC(tp, window_protect_off_leaves_the_attribute);
 	ATF_TP_ADD_TC(tp, window_protect_returns_the_changes_error);
 	ATF_TP_ADD_TC(tp, window_protect_refuses_a_writable_read_view);
