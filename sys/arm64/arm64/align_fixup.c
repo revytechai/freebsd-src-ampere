@@ -26,6 +26,8 @@
 #include <machine/vmparam.h>
 #include <machine/md_var.h>
 
+#include <dev/pci/pcie_device_mappings.h>
+
 #include "align_fixup_emul.h"
 
 static struct timeval arm64_align_declined_last;
@@ -83,6 +85,8 @@ arm64_kern_align_fixup(struct trapframe *frame, uint64_t far)
 	uint32_t insn;
 	u_int i;
 
+	if (!pcie_device_mappings_active())
+		return (0);
 	why = af_kern_pc_why(frame->tf_elr, VM_MIN_KERNEL_ADDRESS);
 	if (why != AF_REFUSE_NONE) {
 		kern_align_declined(frame, far, why);

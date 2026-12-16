@@ -44,10 +44,11 @@ struct pcie_mcfg_identity {
 
 /*
  * What every host bridge of the machines in the table needs: the aligned
- * dword read of its configuration space.
+ * dword read of its configuration space, and Device mappings of its windows.
  */
 #define	PCIE_MCFG_QUIRK_BRIDGE_PROPS	\
-	{ .ecam_read = PCIE_ECAM_MODE_ALIGNED_DWORD }
+	{ .ecam_read = PCIE_ECAM_MODE_ALIGNED_DWORD,	\
+	  .windows = PCIE_WINDOWS_DEVICE }
 
 /* Is this identity one of the "n" rows of the table "ids"? */
 static __inline bool
