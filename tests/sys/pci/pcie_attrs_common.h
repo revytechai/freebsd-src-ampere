@@ -7,9 +7,9 @@
 
 /*
  * What the tests of an architecture's table of attributes share: how many
- * distinct values the five attributes of the rule have in it, that each
+ * distinct values the six attributes of the rule have in it, that each
  * attribute has the name that the kernel gives it, and that the attribute of
- * a mapping that cannot write a window is one of the five.
+ * a mapping that cannot write a window is one of the six.
  */
 
 #ifndef	_TESTS_SYS_PCI_PCIE_ATTRS_COMMON_H_
@@ -21,12 +21,12 @@
 
 #include <dev/pci/pcie_device_mappings.h>
 
-/* The number of distinct values among the five attributes of the rule. */
+/* The number of distinct values among the six attributes of the rule. */
 static __inline u_int
 pcie_attrs_distinct(const struct pcie_attrs *a)
 {
 	const int v[] = { a->uncacheable, a->write_combining, a->write_back,
-	    a->device, a->device_np };
+	    a->device, a->device_bulk, a->device_np };
 	u_int i, j, n = 0;
 
 	for (i = 0; i < nitems(v); i++) {
@@ -39,14 +39,14 @@ pcie_attrs_distinct(const struct pcie_attrs *a)
 	return (n);
 }
 
-/* Is "attr" one of the five attributes of the rule that the table names? */
+/* Is "attr" one of the six attributes of the rule that the table names? */
 static __inline bool
 pcie_attrs_has(const struct pcie_attrs *a, int attr)
 {
 
 	return (attr == a->uncacheable || attr == a->write_combining ||
 	    attr == a->write_back || attr == a->device ||
-	    attr == a->device_np);
+	    attr == a->device_bulk || attr == a->device_np);
 }
 
 /*
@@ -76,6 +76,7 @@ ATF_TC_BODY(names_case, tc)						\
 	ATF_CHECK_EQ(a.write_combining, want.write_combining);		\
 	ATF_CHECK_EQ(a.write_back, want.write_back);			\
 	ATF_CHECK_EQ(a.device, want.device);				\
+	ATF_CHECK_EQ(a.device_bulk, want.device_bulk);			\
 	ATF_CHECK_EQ(a.device_np, want.device_np);			\
 	ATF_CHECK_EQ(a.window_read, want.window_read);			\
 }

@@ -29,6 +29,7 @@
 #define	WB	3
 #define	DEV	4
 #define	OTHER	5
+#define	BULK	6
 
 /* The number of random cases of each kind. */
 #define	WEIRD_RANDOM_CASES	20000
@@ -76,7 +77,7 @@ ref_policy(int attr, bool in_ram, bool window_page)
 	case UC:
 		return (DEV);
 	case WC:
-		return (DEV);
+		return (BULK);
 	case WB:
 		return (window_page ? DEV : WB);
 	default:
@@ -164,7 +165,7 @@ ATF_TC_BODY(weird_policy_against_the_table, tc)
 {
 	static const struct pcie_attrs attrs = {
 		.uncacheable = UC, .write_combining = WC, .write_back = WB,
-		.device = DEV,
+		.device = DEV, .device_bulk = BULK,
 	};
 	uint64_t ram[MAX_RAM_ENTRIES], pa, size;
 	u_int nram, round, attr;

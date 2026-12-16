@@ -32,10 +32,11 @@
 #define	WB	3
 #define	DEV	4
 #define	NP	5
+#define	BULK	7
 
 static const struct pcie_attrs attrs = {
 	.uncacheable = UC, .write_combining = WC, .write_back = WB,
-	.device = DEV, .device_np = NP,
+	.device = DEV, .device_bulk = BULK, .device_np = NP,
 };
 
 /* The kernel virtual address that the made-up memory starts at. */
@@ -161,7 +162,7 @@ ATF_TC_BODY(window_only_is_one_change_as_the_rule_says, tc)
 	reset();
 	ATF_CHECK_EQ(change(2, 3, WC), 0);
 	ATF_REQUIRE_EQ(ncalls, 1);
-	CHECK_CALL(0, 2, 3, DEV);
+	CHECK_CALL(0, 2, 3, BULK);
 	reset();
 	ATF_CHECK_EQ(change(2, 3, UC), 0);
 	ATF_REQUIRE_EQ(ncalls, 1);
@@ -177,9 +178,9 @@ ATF_TC_BODY(mixed_range_is_changed_in_parts, tc)
 	ATF_CHECK_EQ(change(0, PAGES, WC), 0);
 	ATF_REQUIRE_EQ(ncalls, 5);
 	CHECK_CALL(0, 0, 2, WC);
-	CHECK_CALL(1, 2, 3, DEV);
+	CHECK_CALL(1, 2, 3, BULK);
 	CHECK_CALL(2, 5, 1, WC);
-	CHECK_CALL(3, 6, 1, DEV);
+	CHECK_CALL(3, 6, 1, BULK);
 	CHECK_CALL(4, 7, 1, WC);
 }
 
@@ -205,7 +206,7 @@ ATF_TC_BODY(unaligned_range_is_changed_as_whole_pages, tc)
 	    PAGE_SIZE / 2, 2 * PAGE_SIZE, WC), 0);
 	ATF_REQUIRE_EQ(ncalls, 2);
 	CHECK_CALL(0, 1, 1, WC);
-	CHECK_CALL(1, 2, 2, DEV);
+	CHECK_CALL(1, 2, 2, BULK);
 }
 
 /* The first change that fails ends it, with its error. */

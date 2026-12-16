@@ -99,7 +99,7 @@ pcie_machdep_attrs(struct pcie_attrs *a)
 {
 
 	a->uncacheable = a->write_combining = a->write_back = PCIE_ATTR_NONE;
-	a->device = a->device_np = PCIE_ATTR_NONE;
+	a->device = a->device_bulk = a->device_np = PCIE_ATTR_NONE;
 	a->window_read = PCIE_ATTR_NONE;
 }
 

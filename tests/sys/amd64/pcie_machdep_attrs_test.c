@@ -28,7 +28,7 @@ typedef	char	vm_memattr_t;
 
 #include "pcie_attrs_common.h"
 
-/* x86 has three attributes: UC, WC and WB; UC stands for the device two. */
+/* x86 has three attributes: UC, WC and WB; UC stands for the device three. */
 #define	AMD64_DISTINCT	3
 
 PCIE_ATTRS_TESTS(amd64_table_has_three_distinct_values,
@@ -37,6 +37,7 @@ PCIE_ATTRS_TESTS(amd64_table_has_three_distinct_values,
     .write_combining = VM_MEMATTR_WRITE_COMBINING,
     .write_back = VM_MEMATTR_WRITE_BACK,
     .device = VM_MEMATTR_UNCACHEABLE,
+    .device_bulk = VM_MEMATTR_UNCACHEABLE,
     .device_np = VM_MEMATTR_UNCACHEABLE,
     .window_read = VM_MEMATTR_UNCACHEABLE })
 

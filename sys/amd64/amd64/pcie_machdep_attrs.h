@@ -8,8 +8,9 @@
 /*
  * amd64's names for the attributes that the rule of the Device mappings of
  * PCIe windows tells apart: four distinct ones.  On x86 PAT uncacheable is
- * the one attribute that neither gathers nor speculates, so it is Device and
- * non-posted both at once.  A header of its own so that a test can hold the
+ * the one attribute that neither gathers nor speculates, so it is Device,
+ * bulk and non-posted all at once; nothing is emulated and there is no second
+ * index for the bulk case.  A header of its own so that a test can hold the
  * table to the kernel's names.  See pcie_device_mappings(4).
  */
 
@@ -20,7 +21,7 @@
 
 #include <dev/pci/pcie_device_mappings.h>
 
-/* The distinct attributes that amd64 has for the rule: uncacheable stands for two. */
+/* The distinct attributes that amd64 has for the rule: uncacheable stands for three. */
 #define	PCIE_AMD64_DISTINCT_ATTRS	3
 _Static_assert(__builtin_popcount((1U << VM_MEMATTR_UNCACHEABLE) |
     (1U << VM_MEMATTR_WRITE_COMBINING) | (1U << VM_MEMATTR_WRITE_BACK)) ==
@@ -35,6 +36,7 @@ pcie_machdep_attrs_amd64(struct pcie_attrs *a)
 	a->write_combining = VM_MEMATTR_WRITE_COMBINING;
 	a->write_back = VM_MEMATTR_WRITE_BACK;
 	a->device = VM_MEMATTR_UNCACHEABLE;
+	a->device_bulk = VM_MEMATTR_UNCACHEABLE;
 	a->device_np = VM_MEMATTR_UNCACHEABLE;
 	/* Nothing to win by reading: PAT uncacheable is the one safe answer. */
 	a->window_read = VM_MEMATTR_UNCACHEABLE;

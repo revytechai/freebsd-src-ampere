@@ -5,7 +5,15 @@
 
 TESTSDIR=	${TESTSBASE}/sys/arm64
 
-ATF_TESTS_C=	pcie_machdep_attrs_test
+ATF_TESTS_C=	align_fixup_bulk_window_test \
+		align_fixup_decode_test \
+		align_fixup_emulate_test \
+		align_fixup_pte_test \
+		align_fixup_refuse_test \
+		pcie_machdep_attrs_test \
+		weird_decoder_test \
+		weird_fixup_glue_test \
+		weird_target_test
 
 CFLAGS+=	-I${SRCTOP}/sys/arm64/arm64 \
 		-I${SRCTOP}/tests/sys/pci \

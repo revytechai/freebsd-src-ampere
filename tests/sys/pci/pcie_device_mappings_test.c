@@ -25,12 +25,14 @@
 #define	DEV	4
 #define	NP	5
 #define	OTHER	6
+#define	BULK	7
 
 static const struct pcie_attrs attrs = {
 	.uncacheable = UC,
 	.write_combining = WC,
 	.write_back = WB,
 	.device = DEV,
+	.device_bulk = BULK,
 	.device_np = NP,
 	.window_read = UC,
 };
@@ -126,17 +128,17 @@ ATF_TC_BODY(range_overflow, tc)
 /*
  * The rule of pcie_device_mappings(4) section 4, a row each, for a mapping
  * of the kernel's and for a page of a window: outside RAM a register mapping
- * is Device, a write-combining window is Device for a mapping that can write,
- * Device stays, write-back is Device for a page of a window only, and
- * everything else stays.
+ * is Device, a write-combining window is the bulk Device attribute for a
+ * mapping that can write, Device stays, write-back is Device for a page of a
+ * window only, and everything else stays.
  */
 ATF_TC_WITHOUT_HEAD(policy_table);
 ATF_TC_BODY(policy_table, tc)
 {
 	/* What is asked for, and what a mapping and a page make of it. */
 	static const int asked[] = { UC, WC, WB, DEV, OTHER };
-	static const int kernel[] = { DEV, DEV, WB, DEV, OTHER };
-	static const int page[] = { DEV, DEV, DEV, DEV, OTHER };
+	static const int kernel[] = { DEV, BULK, WB, DEV, OTHER };
+	static const int page[] = { DEV, BULK, DEV, DEV, OTHER };
 	size_t i;
 
 	for (i = 0; i < nitems(asked); i++) {
@@ -248,7 +250,7 @@ ATF_TC_BODY(collapsed_table_maps_wc_and_uc_to_the_one_device_attribute, tc)
 {
 	static const struct pcie_attrs one = { .uncacheable = UC,
 	    .write_combining = WC, .write_back = WB, .device = UC,
-	    .device_np = UC, .window_read = UC };
+	    .device_bulk = UC, .device_np = UC, .window_read = UC };
 
 	ask_ram = ram;
 	ask_nram = NRAM;
@@ -287,18 +289,18 @@ ATF_TC_BODY(read_only_window_gets_the_read_attribute, tc)
 	    attrs.window_read);
 	ATF_CHECK_EQ(policy_access(HOLE_PA, WC, PCIE_ACCESS_READ_ONLY, true),
 	    attrs.window_read);
-	/* And it is not the Device attribute that a mapping that can write gets. */
-	ATF_CHECK(attrs.window_read != attrs.device);
+	/* And it is not the bulk attribute that a mapping that can write gets. */
+	ATF_CHECK(attrs.window_read != attrs.device_bulk);
 }
 
-ATF_TC_WITHOUT_HEAD(read_write_window_gets_device);
-ATF_TC_BODY(read_write_window_gets_device, tc)
+ATF_TC_WITHOUT_HEAD(read_write_window_gets_device_bulk);
+ATF_TC_BODY(read_write_window_gets_device_bulk, tc)
 {
 
 	ATF_CHECK_EQ(policy_access(HOLE_PA, WC, PCIE_ACCESS_READ_WRITE, false),
-	    DEV);
+	    BULK);
 	ATF_CHECK_EQ(policy_access(HOLE_PA, WC, PCIE_ACCESS_READ_WRITE, true),
-	    DEV);
+	    BULK);
 }
 
 /* A register mapping is never given the read attribute, whatever its access. */
@@ -341,7 +343,7 @@ ATF_TC_BODY(read_only_is_identity_on_a_collapsed_table, tc)
 {
 	static const struct pcie_attrs one = { .uncacheable = UC,
 	    .write_combining = WC, .write_back = WB, .device = UC,
-	    .device_np = UC, .window_read = UC };
+	    .device_bulk = UC, .device_np = UC, .window_read = UC };
 	static const int asked[] = { UC, WC, WB, OTHER };
 	size_t i;
 	int w;
@@ -365,7 +367,7 @@ ATF_TC_BODY(read_attribute_never_goes_to_a_mapping_that_can_write, tc)
 	enum { READ_VIEW = 8 };
 	static const struct pcie_attrs own = { .uncacheable = UC,
 	    .write_combining = WC, .write_back = WB, .device = DEV,
-	    .device_np = NP, .window_read = READ_VIEW };
+	    .device_bulk = BULK, .device_np = NP, .window_read = READ_VIEW };
 	int attr, w;
 
 	for (attr = 0; attr <= READ_VIEW + 1; attr++)
@@ -410,7 +412,7 @@ ATF_TP_ADD_TCS(tp)
 	ATF_TP_ADD_TC(tp, inactive_rule_is_identity);
 	ATF_TP_ADD_TC(tp, collapsed_table_maps_wc_and_uc_to_the_one_device_attribute);
 	ATF_TP_ADD_TC(tp, read_only_window_gets_the_read_attribute);
-	ATF_TP_ADD_TC(tp, read_write_window_gets_device);
+	ATF_TP_ADD_TC(tp, read_write_window_gets_device_bulk);
 	ATF_TP_ADD_TC(tp, read_only_register_stays_device);
 	ATF_TP_ADD_TC(tp, read_only_ram_stays_as_asked);
 	ATF_TP_ADD_TC(tp, read_only_is_identity_on_a_collapsed_table);

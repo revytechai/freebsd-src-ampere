@@ -34,6 +34,7 @@
 #define	DEV	4
 #define	NP	5
 #define	OTHER	6
+#define	BULK	7
 
 #define	MAX_RANGES	64	/* the room of the RAM map of the kernel */
 #define	W	PCIE_RAM_RANGE_WORDS	/* words of one range: start, end */
@@ -53,7 +54,7 @@
 
 static const struct pcie_attrs attrs = {
 	.uncacheable = UC, .write_combining = WC, .write_back = WB,
-	.device = DEV, .device_np = NP,
+	.device = DEV, .device_bulk = BULK, .device_np = NP,
 };
 
 /* The shapes of a random range, as a firmware could give them. */

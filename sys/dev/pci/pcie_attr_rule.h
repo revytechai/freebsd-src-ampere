@@ -24,11 +24,13 @@ struct pcie_attrs {
 	int	write_combining;	/* VM_MEMATTR_WRITE_COMBINING */
 	int	write_back;	/* VM_MEMATTR_WRITE_BACK */
 	int	device;		/* VM_MEMATTR_DEVICE */
+	int	device_bulk;	/* VM_MEMATTR_DEVICE_BULK */
 	int	device_np;	/* VM_MEMATTR_DEVICE_NP */
 	/*
 	 * The attribute of a mapping of a window that cannot be written: the
-	 * architecture's non-cacheable Normal where it has one, else the
-	 * attribute of a device.  One of the five above.
+	 * architecture's non-cacheable Normal where it has one that is not
+	 * its bulk Device attribute, else the bulk Device attribute.  One of
+	 * the six above.
 	 */
 	int	window_read;
 };
@@ -57,12 +59,13 @@ pcie_access_of(bool writable)
  * effect: one rule, for every path that makes a mapping.  A range that is RAM
  * is never changed.  Of a range that is not RAM, uncacheable (a register
  * mapping) becomes Device, write-combining (a window that the caller asked to
- * be gathered) becomes Device for a mapping that can write, and the
- * architecture's read attribute for one that cannot, and Device stays.
- * Write-back, which no device window asks for, is also Device when the
- * mapping is a page of a window ("window_page": a /dev/mem or device pager
- * page), and stays write-back for a mapping of the kernel's, which maps
- * firmware tables with it.  Anything else stays as it was asked.
+ * be gathered) becomes the bulk Device attribute, which the kernel emulates,
+ * for a mapping that can write, and the architecture's read attribute for one
+ * that cannot, and Device stays.  Write-back, which no device window asks
+ * for, is also Device when the mapping is a page of a window ("window_page":
+ * a /dev/mem or device pager page), and stays write-back for a mapping of the
+ * kernel's, which maps firmware tables with it.  Anything else stays as it
+ * was asked.
  */
 static __inline int
 pcie_memattr_policy(const struct pcie_attrs *a, int attr,
@@ -75,7 +78,7 @@ pcie_memattr_policy(const struct pcie_attrs *a, int attr,
 		return (a->device);
 	if (attr == a->write_combining)
 		return (access == PCIE_ACCESS_READ_ONLY ? a->window_read :
-		    a->device);
+		    a->device_bulk);
 	if (attr == a->write_back && window_page)
 		return (a->device);
 	return (attr);

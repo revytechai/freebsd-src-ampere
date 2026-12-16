@@ -33,10 +33,11 @@
 #define	WB	3
 #define	DEV	4
 #define	NP	5
+#define	BULK	7
 
 static const struct pcie_attrs attrs = {
 	.uncacheable = UC, .write_combining = WC, .write_back = WB,
-	.device = DEV, .device_np = NP,
+	.device = DEV, .device_bulk = BULK, .device_np = NP,
 };
 
 #define	PAGE		((uint64_t)PAGE_SIZE)
@@ -81,7 +82,7 @@ ATF_TC_BODY(kept_range_is_left_alone_like_ram, tc)
 	/* One page outside either end is a window as before. */
 	ATF_CHECK_EQ(page_attr(CARVEOUT - PAGE, WB), DEV);
 	ATF_CHECK_EQ(page_attr(CARVEOUT + CARVEOUT_SIZE, WB), DEV);
-	ATF_CHECK_EQ(page_attr(CARVEOUT - PAGE, WC), DEV);
+	ATF_CHECK_EQ(page_attr(CARVEOUT - PAGE, WC), BULK);
 	/* A mapping that is partly kept is kept, as one partly RAM is. */
 	ATF_CHECK(pcie_kept_overlaps(&kept, CARVEOUT - PAGE, 2 * PAGE));
 	ATF_CHECK(pcie_kept_overlaps(&kept,

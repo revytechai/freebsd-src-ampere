@@ -34,7 +34,7 @@ PCIE_PLATFORM(none_platform);
 #define	WB	3
 static const struct pcie_attrs amd64_like = { .uncacheable = UC,
     .write_combining = WC, .write_back = WB, .device = UC,
-    .device_np = UC };
+    .device_bulk = UC, .device_np = UC };
 
 static bool
 never_asked(void *arg __unused)
