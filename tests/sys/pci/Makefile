@@ -19,6 +19,7 @@ ATF_TESTS_C=	pci_host_generic_ecam_test \
 		pcie_ecam_knob_test \
 		pcie_knob_word_test \
 		pcie_mcfg_detect_test \
+		pcie_mcfg_quirks_test \
 		pcie_nothing_claimed_test \
 		pcie_platform_test \
 		pcie_window_access_test \

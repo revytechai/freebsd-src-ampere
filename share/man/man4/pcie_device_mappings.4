@@ -49,8 +49,10 @@ the OEM table ID of the
 .Ql MCFG
 table that describes it, its segment, and its first and last bus.
 A platform adds a file of its own, in
-.Pa sys/<arch>/<vendor>/<product>/ ,
-and one line to
+.Pa sys/<arch>/<vendor>/<product>/
+for one that belongs to a product, or in
+.Pa sys/<arch>/<arch>/
+for one that is the architecture's, and one line to
 .Pa sys/conf/files.<arch>
 of the architecture it is for, and edits nothing of the framework.
 The file defines a
@@ -130,6 +132,104 @@ turns them on (section 6).
 If the table was read, the platform's function says whether the machine is its
 own.
 .El
+.Ss 1.1. The MCFG quirk table
+Most machines need none of this.
+Those that do, and are told apart by the identity of their
+.Ql MCFG
+table, are listed in one table,
+.Va pcie_mcfg_quirk_ids
+in
+.Pa sys/dev/pci/pcie_mcfg_quirks.h ,
+which is machine independent.
+A row is the OEM ID and the OEM table ID that the firmware reports, each at the
+full width of its field and as the firmware writes it, padding included, and
+nothing else.
+The kernel reads the
+.Ql MCFG
+table of the running machine at boot and compares the two fields, byte for
+byte: nothing about the machine is assumed, and no address is.
+The OEM revision of the table is not looked at, because the firmware sets it
+per table and a new firmware may change it.
+The identifiers of a machine are in the
+.Ql MCFG
+entry of the output of
+.Xr acpidump 8
+with
+.Fl dt .
+.Pp
+The platform of the table is called
+.Dq MCFG quirk table
+on the console.
+It declares, for every host bridge that the table of a listed machine
+describes,
+.Va ecam_read
+.Li aligned_dword
+and
+.Va windows
+.Li device ,
+and as a machine it asks for the Device mappings, so that
+.Va hw.pci.device_mappings.active
+is 1 on it; setting the tunable
+.Va hw.pci.device_mappings.enable
+to
+.Li off
+is refused.
+The identity is that of the table, so it covers every host bridge that the
+table describes, in every segment and bus range, of any number of sockets and
+of any number of allocations in the table: each host bridge asks on its own,
+and each is claimed.
+A machine whose table carries other identifiers gets nothing, even if it shows
+the symptoms below: it needs a row of its own, and until it has one the loader
+tunable
+.Va hw.pci.device_mappings.enable
+set to
+.Li on
+in
+.Pa /boot/loader.conf
+forces the Device mappings (section 6), though not the aligned read of its
+configuration space.
+.Bl -tag -width "windows device" -compact
+.It Va ecam_read No aligned_dword
+A read of a configuration register that is narrower than 32 bits returns wrong
+data from some devices of the machine, and the symptom is that it shows fewer
+PCIe devices than it has: the output of
+.Xr pciconf 8
+with
+.Fl l
+has one line for each device that the kernel found.
+The read is made as an aligned 32-bit read (section 2).
+.It Va windows No device
+The root complex can send a CPU write with discontiguous byte enables to the
+wrong address, and a Normal (write-combining) mapping of a PCIe window
+produces such writes.
+The windows are mapped as Device mappings (sections 3, 4 and 5).
+.El
+.Pp
+Another machine with the same needs is one more row of
+.Va pcie_mcfg_quirk_ids ,
+and nothing else, on an architecture that registers the table, which arm64
+does; another architecture adds a registration of its own, with the fields
+that the header gives.
+A machine that needs other properties registers a platform
+of its own, as described in section 1.
+If the firmware lists the
+.Ql MCFG
+table and it cannot be mapped, the machine is neither one of the table's nor
+known not to be, and the console says so, in the words that section 6 gives,
+without naming a platform.
+The platform is registered by
+.Pa sys/arm64/arm64/pcie_mcfg_quirks.c ,
+one file and one line of
+.Pa sys/conf/files.arm64 .
+The recognition of the machine from its table is the framework's, in
+.Pa sys/dev/pci/pcie_mcfg_detect.h ,
+which is given the compare of the identity.
+The table is looked up with
+.Fn acpi_lookup_table
+in
+.Pa sys/arm64/acpica/acpi_machdep.c ,
+which answers that the table is absent, that it is listed and cannot be read,
+or that it is found.
 .Ss 2. Configuration space reads
 Every PCIe device has a configuration space, which the generic host bridge
 driver reaches through the ECAM (enhanced configuration access mechanism)
@@ -780,10 +880,10 @@ on, and not that they stay off.
 The tests are in
 .Pa tests/sys/pci ,
 which are the machine independent ones, and in
-.Pa tests/sys/arm64 ,
-.Pa tests/sys/amd64
-and the tests of each platform's own directory, which are one
-architecture's.
+.Pa tests/sys/arm64
+and
+.Pa tests/sys/amd64 ,
+which are one architecture's.
 They are programs of userland only, with types of a fixed width, and they are
 run on arm64 and on amd64.
 They cover:
@@ -803,6 +903,11 @@ several bridges of one claimed table in different segments and bus ranges, a
 bridge of another table, a platform that claims by segment, two platforms that
 disagree, a platform with no function that claims nothing, several platforms
 that claim a machine, and one that says yes and declares no Device mappings;
+.It
+the table of section 1.1, with a row of a made-up machine: the identity at full
+width and at each of its bytes, every host bridge of a table in several
+segments and bus ranges, the properties through the registration, every row
+that the table has, and the recognition against a made-up firmware;
 .It
 the decoder and the emulator of section 3, the reason that it gives for
 declining an access, the words of the console against this page, and the test
@@ -936,10 +1041,11 @@ permission and attribute.
 .It Pa sys/amd64/amd64/pcie_device_mappings_machdep.c
 What amd64 gives: its attributes, its RAM map and the change of a mapping's
 permission.
-.It Pa sys/<arch>/<vendor>/<product>/
-The platforms, one directory each, for example
-.Pa sys/arm64/ampere/altra/ ,
-which has a page of its own.
+.It Pa sys/dev/pci/pcie_mcfg_quirks.h
+The table of the machines that are told from the identity of their table, and
+what their host bridges need (section 1.1).
+.It Pa sys/arm64/arm64/pcie_mcfg_quirks.c
+The platform of that table.
 .It Pa tests/sys/pci , tests/sys/arm64 , tests/sys/amd64
 The tests.
 .El
@@ -947,4 +1053,5 @@ The tests.
 .Xr linuxkpi 4 ,
 .Xr pci 4 ,
 .Xr pcib 4 ,
-.Xr acpidump 8
+.Xr acpidump 8 ,
+.Xr pciconf 8

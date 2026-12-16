@@ -568,10 +568,6 @@
         arch
         ..
         arm64
-            ampere
-                altra
-                ..
-            ..
         ..
         audit
         ..

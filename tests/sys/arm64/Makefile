@@ -5,8 +5,6 @@
 
 TESTSDIR=	${TESTSBASE}/sys/arm64
 
-TESTS_SUBDIRS+=	ampere
-
 ATF_TESTS_C=	align_fixup_decode_test \
 		align_fixup_emulate_test \
 		align_fixup_pte_test \

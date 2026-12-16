@@ -6,8 +6,9 @@
  */
 
 /*
- * Registers the Ampere Altra, which is recognised from its MCFG table, with
- * the PCIe platforms; see ampere_altra(4).
+ * Registers the machines of the MCFG quirk table (pcie_mcfg_quirks.h), which
+ * are recognised from the identity of their MCFG table, with the PCIe
+ * platforms; see pcie_device_mappings(4).
  */
 
 #include "opt_acpi.h"
@@ -25,8 +26,8 @@
 #include <machine/machdep.h>
 
 #include <dev/pci/pcie_mcfg_detect.h>
+#include <dev/pci/pcie_mcfg_quirks.h>
 #include <dev/pci/pcie_platform.h>
-#include <arm64/ampere/altra/altra_mcfg.h>
 
 /*
  * The detection takes its functions with the types of the test, which are
@@ -37,7 +38,7 @@ CTASSERT(sizeof(vm_paddr_t) == sizeof(uint64_t));
 #ifdef DEV_ACPI
 /* The OEM ID and the OEM table ID of a table that was mapped. */
 static void
-altra_mcfg_ids(const void *table, const char **oem_id,
+pcie_mcfg_quirk_ids_of(const void *table, const char **oem_id,
     const char **oem_table_id)
 {
 	const ACPI_TABLE_HEADER *hdr = table;
@@ -46,29 +47,29 @@ altra_mcfg_ids(const void *table, const char **oem_id,
 	*oem_table_id = hdr->OemTableId;
 }
 
-static const struct pcie_mcfg_source altra_mcfg_kernel_source = {
+static const struct pcie_mcfg_source pcie_mcfg_quirk_kernel_source = {
 	.signature = ACPI_SIG_MCFG,
 	.lookup = acpi_lookup_table,
 	.map = acpi_map_table,
 	.unmap = acpi_unmap_table,
-	.ids = altra_mcfg_ids,
+	.ids = pcie_mcfg_quirk_ids_of,
 };
 #endif
 
-/* Reads the MCFG table of the machine: is this an Altra? */
+/* Reads the MCFG table of the machine: is it one of the table's? */
 static struct pcie_detection
-altra_mcfg_detect(void)
+pcie_mcfg_quirk_detect(void)
 {
 #ifdef DEV_ACPI
 	if (arm64_bus_method == ARM64_BUS_ACPI)
-		return (pcie_mcfg_detect_from(&altra_mcfg_kernel_source,
-		    ampere_altra_match));
+		return (pcie_mcfg_detect_from(&pcie_mcfg_quirk_kernel_source,
+		    pcie_mcfg_quirk_match));
 #endif
 	return ((struct pcie_detection){ PCIE_DETECT_NO, NULL });
 }
 
-static const struct pcie_platform altra_mcfg_platform = {
-	AMPERE_ALTRA_PLATFORM_FIELDS,
-	.detect = altra_mcfg_detect,
+static const struct pcie_platform pcie_mcfg_quirk_platform = {
+	PCIE_MCFG_QUIRK_PLATFORM_FIELDS,
+	.detect = pcie_mcfg_quirk_detect,
 };
-PCIE_PLATFORM(altra_mcfg_platform);
+PCIE_PLATFORM(pcie_mcfg_quirk_platform);
