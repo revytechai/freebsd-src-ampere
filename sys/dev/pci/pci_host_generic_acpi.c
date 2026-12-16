@@ -45,6 +45,7 @@
 #include <sys/endian.h>
 #include <sys/cpuset.h>
 #include <sys/rwlock.h>
+#include <sys/sysctl.h>
 
 #include <dev/acpica/acpivar.h>
 #include <dev/acpica/acpi_pcibvar.h>
@@ -58,6 +59,8 @@
 #include <machine/cpu.h>
 #include <machine/bus.h>
 #include <machine/intr.h>
+
+#include <dev/pci/pcie_platform.h>
 
 #include "pcib_if.h"
 
@@ -212,6 +215,28 @@ pci_host_acpi_get_oem_quirks(struct generic_pcie_acpi_softc *sc,
 	}
 }
 
+/*
+ * The properties that the registered platforms declare for this host bridge:
+ * each bridge, whatever its segment and bus range, asks on its own.
+ */
+static void
+pci_host_acpi_get_bridge_props(device_t dev,
+    struct generic_pcie_acpi_softc *sc, ACPI_TABLE_HEADER *hdr)
+{
+	struct pcie_bridge_resolved r;
+	struct pcie_bridge_id id;
+
+	id.oem_id = hdr->OemId;
+	id.oem_table_id = hdr->OemTableId;
+	/* The softc keeps the segment, which the MCFG table names, in ecam. */
+	id.segment = sc->base.ecam;
+	id.bus_start = sc->base.bus_start;
+	id.bus_end = sc->base.bus_end;
+	r = pcie_bridge_resolve(&id);
+	sc->base.ecam_read_mode = r.props.ecam_read;
+	pcie_bridge_sysctls(dev, &id, &r, sc->base.ecam_read_mode);
+}
+
 static int
 pci_host_acpi_get_ecam_resource(device_t dev)
 {
@@ -252,6 +277,7 @@ pci_host_acpi_get_ecam_resource(device_t dev)
 			return (ENXIO);
 		}
 		pci_host_acpi_get_oem_quirks(sc, hdr);
+		pci_host_acpi_get_bridge_props(dev, sc, hdr);
 		if (sc->base.quirks & PCIE_ECAM_DESIGNWARE_QUIRK)
 			device_set_desc(dev, "Synopsys DesignWare PCIe Controller");
 	} else {
