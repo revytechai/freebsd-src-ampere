@@ -34,6 +34,8 @@
 
 #include "pci_if.h"
 
+#include <dev/pci/pci_host_generic_ecam.h>
+
 /* Assembling ECAM Configuration Address */
 #define	PCIE_BUS_SHIFT		20
 #define	PCIE_SLOT_SHIFT		15
@@ -83,6 +85,8 @@ struct generic_pcie_core_softc {
 	bus_space_handle_t	ioh;
 	bus_dma_tag_t		dmat;
 	uint32_t		quirks;
+	/* How a configuration register is read; see pcie_device_mappings(4). */
+	enum pcie_ecam_mode	ecam_read_mode;
 };
 
 /* Quirks */
