@@ -141,8 +141,8 @@ ATF_TC_BODY(every_bridge_of_a_listed_table_is_claimed, tc)
  * registration, not spelled here: a platform made of the fields that the
  * table registers with (all but its detection, which only the kernel has)
  * registers, and every bridge of a listed table, of any number of segments,
- * comes out reading aligned dwords, while another table's bridge keeps the
- * stock read.  Removing a field or a property from the
+ * comes out reading aligned dwords with Device windows, while another table's
+ * bridge keeps the stock read.  Removing a field or a property from the
  * header fails it.  The platform of the table's own fields is registered
  * beside one of the made-up machine, so that the same registry holds both:
  * a bridge of the made-up machine is claimed by its platform, and a bridge
@@ -176,6 +176,8 @@ ATF_TC_BODY(bridges_get_the_listed_properties, tc)
 		r = pcie_bridge_resolve(&id);
 		ATF_CHECK_EQ_MSG(r.props.ecam_read,
 		    PCIE_ECAM_MODE_ALIGNED_DWORD, "segment %u", segment);
+		ATF_CHECK_EQ_MSG(r.props.windows, PCIE_WINDOWS_DEVICE,
+		    "segment %u", segment);
 		ATF_CHECK_EQ(r.nclaims, 1U);
 		ATF_CHECK_STREQ(r.first_claim, PCIE_MCFG_QUIRK_NAME);
 	}
@@ -186,6 +188,7 @@ ATF_TC_BODY(bridges_get_the_listed_properties, tc)
 	id.bus_end = 0xff;
 	r = pcie_bridge_resolve(&id);
 	ATF_CHECK_EQ(r.props.ecam_read, PCIE_ECAM_MODE_AS_ASKED);
+	ATF_CHECK_EQ(r.props.windows, PCIE_WINDOWS_AS_ASKED);
 	ATF_CHECK_EQ(r.nclaims, 0U);
 }
 
@@ -225,6 +228,8 @@ ATF_TC_BODY(every_row_of_the_table_is_claimed_and_recognised, tc)
 		r = pcie_bridge_resolve(&id);
 		ATF_CHECK_EQ_MSG(r.props.ecam_read,
 		    PCIE_ECAM_MODE_ALIGNED_DWORD, "row %zu", i);
+		ATF_CHECK_EQ_MSG(r.props.windows, PCIE_WINDOWS_DEVICE,
+		    "row %zu", i);
 		ATF_CHECK_EQ_MSG(r.nclaims, 1U, "row %zu", i);
 		fake_firmware(ACPI_TABLE_LOOKUP_FOUND, &t, false);
 		d = pcie_mcfg_detect_from(&fake_source, pcie_mcfg_quirk_match);

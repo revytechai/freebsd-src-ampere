@@ -60,6 +60,8 @@
 #include <dev/pci/pcireg.h>
 #include <dev/pci/pcivar.h>
 
+#include <dev/pci/pcie_device_mappings.h>
+
 #include "pcib_if.h"
 #include "pci_if.h"
 
@@ -997,6 +999,8 @@ pci_bar_mmap(device_t pcidev, struct pci_bar_mmap *pbm)
 		error = EIO;
 		goto out;
 	}
+	/* The attribute that the mapping gets is the one that is reported. */
+	pbm->pbm_memattr = pcie_page_memattr(pbase, pbm->pbm_memattr);
 	obj->memattr = pbm->pbm_memattr;
 	flags = MAP_SHARED;
 	addr = 0;

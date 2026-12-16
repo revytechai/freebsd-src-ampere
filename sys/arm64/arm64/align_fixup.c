@@ -26,14 +26,18 @@
 #include <machine/vmparam.h>
 #include <machine/md_var.h>
 
+#include <dev/pci/pcie_device_mappings.h>
+
 #include "align_fixup_emul.h"
+
+SYSCTL_DECL(_hw_pci_device_mappings);
 
 static struct timeval arm64_align_declined_last;
 static int arm64_align_declined_pps;
 
 /* The count of the emulated accesses; it only ever grows. */
 static uint64_t arm64_align_fixup_count;
-SYSCTL_U64(_machdep, OID_AUTO, align_fixups,
+SYSCTL_U64(_hw_pci_device_mappings, OID_AUTO, align_fixups,
     CTLFLAG_RD | CTLFLAG_MPSAFE, &arm64_align_fixup_count, 0,
     "The misaligned kernel accesses that were emulated");
 
@@ -83,6 +87,8 @@ arm64_kern_align_fixup(struct trapframe *frame, uint64_t far)
 	uint32_t insn;
 	u_int i;
 
+	if (!pcie_device_mappings_active())
+		return (0);
 	why = af_kern_pc_why(frame->tf_elr, VM_MIN_KERNEL_ADDRESS);
 	if (why != AF_REFUSE_NONE) {
 		kern_align_declined(frame, far, why);

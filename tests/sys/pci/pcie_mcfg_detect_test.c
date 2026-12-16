@@ -69,15 +69,18 @@ beta_detect(void)
 	return (pcie_mcfg_detect_from(&fake_source, beta_match));
 }
 
+/* Both ask for Device mappings of their windows, so each can claim a machine. */
 static const struct pcie_platform alpha_platform = {
 	.name = "Alpha Machine",
 	.detect = alpha_detect,
+	.props = { .windows = PCIE_WINDOWS_DEVICE },
 };
 PCIE_PLATFORM(alpha_platform);
 
 static const struct pcie_platform beta_platform = {
 	.name = "Beta Machine",
 	.detect = beta_detect,
+	.props = { .windows = PCIE_WINDOWS_DEVICE },
 };
 PCIE_PLATFORM(beta_platform);
 
@@ -234,6 +237,48 @@ ATF_TC_BODY(unreadable_table_cannot_tell_for_every_platform, tc)
 	ATF_CHECK_EQ(alpha_compares, 0U);
 }
 
+/*
+ * Both platforms registered, asked as the boot asks: the machine is the one
+ * that its table says, claimed by that platform alone; another table is
+ * nobody's; a table that cannot be read is told with its reason, once.
+ */
+ATF_TC_WITHOUT_HEAD(machine_scan_over_two_platforms);
+ATF_TC_BODY(machine_scan_over_two_platforms, tc)
+{
+	struct pcie_machine m;
+
+	firmware(ACPI_TABLE_LOOKUP_FOUND, &alpha_table, false);
+	m = pcie_machine_scan();
+	ATF_CHECK_EQ(m.nclaims, 1U);
+	ATF_CHECK_STREQ(m.first_claim, alpha_platform.name);
+	ATF_CHECK(m.cannot_tell == NULL);
+	ATF_CHECK_EQ(alpha_compares, 1U);
+	ATF_CHECK_EQ(beta_compares, 1U);
+	ATF_CHECK_EQ(maps, 2U);
+	ATF_CHECK_EQ(unmaps, 2U);
+
+	firmware(ACPI_TABLE_LOOKUP_FOUND, &beta_table, false);
+	m = pcie_machine_scan();
+	ATF_CHECK_EQ(m.nclaims, 1U);
+	ATF_CHECK_STREQ(m.first_claim, beta_platform.name);
+
+	firmware(ACPI_TABLE_LOOKUP_FOUND, &other_table, false);
+	m = pcie_machine_scan();
+	ATF_CHECK_EQ(m.nclaims, 0U);
+	ATF_CHECK(m.first_claim == NULL);
+	ATF_CHECK(m.cannot_tell == NULL);
+
+	firmware(ACPI_TABLE_LOOKUP_ABSENT, &alpha_table, false);
+	m = pcie_machine_scan();
+	ATF_CHECK_EQ(m.nclaims, 0U);
+	ATF_CHECK(m.cannot_tell == NULL);
+
+	firmware(ACPI_TABLE_LOOKUP_UNREADABLE, &alpha_table, false);
+	m = pcie_machine_scan();
+	ATF_CHECK_EQ(m.nclaims, 0U);
+	ATF_CHECK_STREQ(m.cannot_tell, PCIE_MCFG_UNREADABLE);
+}
+
 /* The words of the reason are one text, shared by every platform. */
 ATF_TC_WITHOUT_HEAD(reason_is_the_frameworks_own);
 ATF_TC_BODY(reason_is_the_frameworks_own, tc)
@@ -253,6 +298,7 @@ ATF_TP_ADD_TCS(tp)
 	ATF_TP_ADD_TC(tp, table_that_was_read_is_unmapped_once);
 	ATF_TP_ADD_TC(tp, no_table_is_nobodys_machine);
 	ATF_TP_ADD_TC(tp, unreadable_table_cannot_tell_for_every_platform);
+	ATF_TP_ADD_TC(tp, machine_scan_over_two_platforms);
 	ATF_TP_ADD_TC(tp, reason_is_the_frameworks_own);
 	return (atf_no_error());
 }
