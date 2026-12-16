@@ -1,0 +1,197 @@
+.\" SPDX-License-Identifier: BSD-2-Clause
+.\"
+.\" Copyright (c) 2026 REVYTECH, Inc.
+.\" Copyright (c) 2026 Mark LaPointe
+.\"
+.Dd December 16, 2026
+.Dt PCIE_DEVICE_MAPPINGS 4
+.Os
+.Sh NAME
+.Nm pcie_device_mappings
+.Nd workarounds for PCIe host bridges whose configuration reads and memory
+mappings need them
+.Sh SYNOPSIS
+The rule is part of every kernel that has
+.Xr pci 4
+and ACPI:
+.Bd -ragged -offset indent
+.Cd "device pci"
+.Cd "device acpi"
+.Ed
+.Pp
+The tunable
+.Va hw.pci.device_mappings.enable
+is read once at boot.
+The sysctls below it are read-only.
+.Sh DESCRIPTION
+The firmware describes the host bridges of a PCIe machine in an MCFG table
+(Memory Mapped Configuration space table): the header of the table gives the
+machine an identity, and each allocation in it gives one host bridge a
+segment, a bus range and the address of its configuration space, which is
+reached through the ECAM (Enhanced Configuration Access Mechanism).
+.Pp
+Some machines need more than the standard behaviour of their host bridges:
+a configuration space read that is narrower than 32 bits may return the wrong
+data, and a device window mapped as ordinary cached memory may be read or
+written in a way the device does not accept.
+The quirk table,
+.Pa sys/dev/pci/pcie_mcfg_quirks.h ,
+holds one row per machine, keyed by the OEM ID and the OEM table ID of its
+MCFG table, and says what every host bridge that the table describes needs:
+.Dq the aligned dword read
+of its configuration space, and
+.Dq the Device mappings
+of its memory windows.
+.Pp
+The rule is the same on every architecture: a machine is recognised from its
+firmware, not from the architecture that runs it, and every architecture with
+an ACPI MCFG table applies it.
+A machine that no row lists is unchanged: its configuration space is read as
+asked, and its windows are mapped as each caller asks.
+.Sh THE CONFIGURATION READ
+A configuration space read that is narrower than 32 bits is made by reading
+the aligned 32-bit word (a dword) of the ECAM window that holds the register
+and taking the byte lane out of that word.
+Writes are not changed.
+.Pp
+The decision is made for each host bridge on its own, from the identity of the
+MCFG table that describes it, its segment and its bus range.
+Where several rows claim one bridge and disagree, the aligned dword read
+wins.
+A bridge that no row claims is read as asked.
+.Pp
+Every host bridge shows the read in effect as the sysctl
+.Va dev.pcib.N.ecam_read ,
+with the accepted words in
+.Va dev.pcib.N.ecam_read_values :
+.Bl -tag -width "aligned_dword" -compact
+.It as_asked
+Read the width that is asked for.
+.It aligned_dword
+Read the aligned 32-bit word and take the lane out of it.
+.El
+.Sh THE DEVICE MAPPINGS
+A memory window behind a host bridge is a range that is not RAM and that no
+driver has claimed.
+On a machine that the quirk table lists, such a window is mapped as Device
+instead of as the caller asks:
+.Bl -column "write-combining" "cannot write" "a page of a window" -compact
+.It Sy Asked Ta Sy Access Ta Sy Gets
+.It uncacheable Ta any Ta Device
+.It write-combining Ta can write Ta Device
+.It write-combining Ta cannot write Ta the read attribute
+.It Device Ta any Ta Device
+.It write-back Ta a page of a window Ta Device
+.It any other Ta any Ta as asked
+.El
+.Pp
+Device is the attribute that neither gathers stores nor speculates: it is
+Device-nGnRE on arm64 and PAT uncacheable on amd64.
+The read attribute of a mapping that cannot write a window is Normal
+non-cacheable on arm64 and uncacheable on amd64.
+.Pp
+The attribute follows the permission of the mapping, not the use that is made
+of it: a mapping that can write a window is never given an attribute that
+gathers stores, and a mapping that cannot write cannot produce a gathered
+write.
+.Pp
+RAM is never changed, and neither is a range that a driver keeps.
+A range that is partly RAM and partly a window is changed in parts, each with
+the attribute that the rule gives it.
+.Pp
+A machine that reports no RAM keeps the mappings off, so that the rule cannot
+take the kernel's own memory for a window; the boot says why.
+.Sh KERNEL INTERFACES
+A driver that owns a range of device memory has the rule leave it as asked:
+.Bd -ragged -offset indent
+.Ft int
+.Fn pcie_keep_range "vm_paddr_t pa" "vm_size_t size"
+.Pp
+.Ft int
+.Fn pcie_release_range "vm_paddr_t pa" "vm_size_t size"
+.Ed
+.Pp
+Both take whole pages, and return 0, or an error number: an empty range, one
+that wraps or ends at the end of the address space, or one that does not start
+and end on a page boundary is
+.Er EINVAL ;
+a table that is full is
+.Er ENOSPC ,
+and a release of a range that is not kept is
+.Er ENOENT .
+.Sh SYSCTLS
+The state of the rule is under
+.Va hw.pci.device_mappings :
+.Bl -tag -width "kept_ranges_max" -compact
+.It Va enable
+The value of the knob in effect, one of the words in
+.Va enable_values .
+.It Va enable_values
+The accepted words:
+.Dq auto ,
+the default, which is on where a machine of the table claims it;
+.Dq off ;
+and
+.Dq on ,
+which is on everywhere.
+An
+.Dq off
+that a machine of the table needs is refused.
+.It Va active
+Whether the Device mappings are in effect.
+.It Va kept_ranges
+How many ranges drivers keep.
+.It Va kept_ranges_max
+The most ranges that drivers can keep.
+.El
+.Pp
+The tunable of the knob is
+.Va hw.pci.device_mappings.enable ,
+set in
+.Xr loader.conf 5 .
+.Sh EXAMPLES
+See whether the mappings are in effect on this machine:
+.Bd -literal -offset indent
+sysctl hw.pci.device_mappings.active
+.Ed
+.Pp
+See how a host bridge reads its configuration space:
+.Bd -literal -offset indent
+sysctl dev.pcib.0.ecam_read
+.Ed
+.Pp
+Force the mappings on at the next boot:
+.Bd -literal -offset indent
+hw.pci.device_mappings.enable="on"
+.Ed
+.Sh DIAGNOSTICS
+A machine whose mappings are forced on says so once:
+.Dq Device mappings of PCIe windows: forced on by hw.pci.device_mappings.enable .
+A machine that a row claims says so on a verbose boot, which the loader makes
+with
+.Fl v .
+.Pp
+An
+.Dq off
+that a machine of the table needs is refused, and the boot names the row that
+claims the machine: remove the setting, or use
+.Dq auto .
+A word of the knob that is not on the list is taken for
+.Dq auto , and the boot says so.
+.Pp
+Where a row could not tell whether the machine is its own, the boot says that
+the mappings stay off and how to force them on.
+Where the machine reports no RAM, the boot says that the rule would take the
+kernel's own memory for a window, and the mappings stay off.
+.Sh SEE ALSO
+.Xr pci 4 ,
+.Xr pcib 4 ,
+.Xr loader.conf 5 ,
+.Xr sysctl 8
+.Sh HISTORY
+The
+.Nm
+rule first appeared in
+.Fx 16.0 .
+.Sh AUTHORS
+.An Mark LaPointe
