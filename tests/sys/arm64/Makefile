@@ -11,6 +11,7 @@ ATF_TESTS_C=	align_fixup_bulk_window_test \
 		align_fixup_pte_test \
 		align_fixup_refuse_test \
 		align_fixup_rule_test \
+		align_fixup_why_test \
 		pcie_machdep_attrs_test \
 		weird_decoder_test \
 		weird_fixup_glue_test \
@@ -19,5 +20,15 @@ ATF_TESTS_C=	align_fixup_bulk_window_test \
 CFLAGS+=	-I${SRCTOP}/sys/arm64/arm64 \
 		-I${SRCTOP}/tests/sys/pci \
 		-idirafter ${SRCTOP}/sys
+
+# The words of the console are held to the manual page that lists them: the
+# list and the example are taken out of the page, by name.
+.DELETE_ON_ERROR:
+align_fixup_why_test.o align_fixup_why_test.pieo: man_extract.inc
+man_extract.inc: ${.CURDIR}/extract_man.sh \
+    ${SRCTOP}/share/man/man4/pcie_device_mappings.4
+	sh ${.CURDIR}/extract_man.sh ${SRCTOP} > ${.TARGET}
+CFLAGS.align_fixup_why_test.c+=	-I${.OBJDIR}
+CLEANFILES+=	man_extract.inc
 
 .include <bsd.test.mk>
