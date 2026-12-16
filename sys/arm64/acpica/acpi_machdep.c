@@ -56,58 +56,6 @@ acpi_machdep_quirks(int *quirks)
 	return (0);
 }
 
-static void *
-map_table(vm_paddr_t pa, const char *sig)
-{
-	ACPI_TABLE_HEADER *header;
-	vm_size_t length;
-	void *table;
-
-	header = pmap_mapbios(pa, sizeof(ACPI_TABLE_HEADER));
-	if (strncmp(header->Signature, sig, ACPI_NAMESEG_SIZE) != 0) {
-		pmap_unmapbios(header, sizeof(ACPI_TABLE_HEADER));
-		return (NULL);
-	}
-	length = header->Length;
-	pmap_unmapbios(header, sizeof(ACPI_TABLE_HEADER));
-
-	table = pmap_mapbios(pa, length);
-	if (ACPI_FAILURE(AcpiUtChecksum(table, length))) {
-		if (bootverbose)
-			printf("ACPI: Failed checksum for table %s\n", sig);
-#if (ACPI_CHECKSUM_ABORT)
-		pmap_unmapbios(table, length);
-		return (NULL);
-#endif
-	}
-	return (table);
-}
-
-/*
- * See if a given ACPI table is the requested table.  Returns the
- * length of the table if it matches or zero on failure.
- */
-static int
-probe_table(vm_paddr_t address, const char *sig)
-{
-	ACPI_TABLE_HEADER *table;
-
-	table = pmap_mapbios(address, sizeof(ACPI_TABLE_HEADER));
-	if (table == NULL) {
-		if (bootverbose)
-			printf("ACPI: Failed to map table at 0x%jx\n",
-			    (uintmax_t)address);
-		return (0);
-	}
-
-	if (strncmp(table->Signature, sig, ACPI_NAMESEG_SIZE) != 0) {
-		pmap_unmapbios(table, sizeof(ACPI_TABLE_HEADER));
-		return (0);
-	}
-	pmap_unmapbios(table, sizeof(ACPI_TABLE_HEADER));
-	return (1);
-}
-
 /* Unmap a table previously mapped via acpi_map_table(). */
 void
 acpi_unmap_table(void *table)
@@ -126,7 +74,7 @@ void *
 acpi_map_table(vm_paddr_t pa, const char *sig)
 {
 
-	return (map_table(pa, sig));
+	return (acpi_lookup_map_table(pa, sig));
 }
 
 /*
@@ -136,73 +84,10 @@ acpi_map_table(vm_paddr_t pa, const char *sig)
 vm_paddr_t
 acpi_find_table(const char *sig)
 {
-	ACPI_PHYSICAL_ADDRESS rsdp_ptr;
-	ACPI_TABLE_RSDP *rsdp;
-	ACPI_TABLE_XSDT *xsdt;
-	ACPI_TABLE_HEADER *table;
 	vm_paddr_t addr;
-	int i, count;
 
-	if (resource_disabled("acpi", 0))
+	if (acpi_lookup_table(sig, &addr) != ACPI_TABLE_LOOKUP_FOUND)
 		return (0);
-
-	/*
-	 * Map in the RSDP.  Since ACPI uses AcpiOsMapMemory() which in turn
-	 * calls pmap_mapbios() to find the RSDP, we assume that we can use
-	 * pmap_mapbios() to map the RSDP.
-	 */
-	if ((rsdp_ptr = AcpiOsGetRootPointer()) == 0)
-		return (0);
-	rsdp = pmap_mapbios(rsdp_ptr, sizeof(ACPI_TABLE_RSDP));
-	if (rsdp == NULL) {
-		printf("ACPI: Failed to map RSDP\n");
-		return (0);
-	}
-
-	addr = 0;
-	if (rsdp->Revision >= 2 && rsdp->XsdtPhysicalAddress != 0) {
-		/*
-		 * AcpiOsGetRootPointer only verifies the checksum for
-		 * the version 1.0 portion of the RSDP.  Version 2.0 has
-		 * an additional checksum that we verify first.
-		 */
-		if (AcpiUtChecksum((UINT8 *)rsdp, ACPI_RSDP_XCHECKSUM_LENGTH)) {
-			printf("ACPI: RSDP failed extended checksum\n");
-			pmap_unmapbios(rsdp, sizeof(ACPI_TABLE_RSDP));
-			return (0);
-		}
-		xsdt = map_table(rsdp->XsdtPhysicalAddress, ACPI_SIG_XSDT);
-		if (xsdt == NULL) {
-			printf("ACPI: Failed to map XSDT\n");
-			pmap_unmapbios(rsdp, sizeof(ACPI_TABLE_RSDP));
-			return (0);
-		}
-		count = (xsdt->Header.Length - sizeof(ACPI_TABLE_HEADER)) /
-		    sizeof(UINT64);
-		for (i = 0; i < count; i++)
-			if (probe_table(xsdt->TableOffsetEntry[i], sig)) {
-				addr = xsdt->TableOffsetEntry[i];
-				break;
-			}
-		acpi_unmap_table(xsdt);
-	} else {
-		printf("ACPI: Unsupported RSDP version %d and XSDT %#lx\n",
-		    rsdp->Revision, rsdp->XsdtPhysicalAddress);
-	}
-	pmap_unmapbios(rsdp, sizeof(ACPI_TABLE_RSDP));
-
-	if (addr == 0)
-		return (0);
-
-	/*
-	 * Verify that we can map the full table and that its checksum is
-	 * correct, etc.
-	 */
-	table = map_table(addr, sig);
-	if (table == NULL)
-		return (0);
-	acpi_unmap_table(table);
-
 	return (addr);
 }
 

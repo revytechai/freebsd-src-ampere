@@ -34,6 +34,8 @@
 #ifndef __ACPICA_MACHDEP_H__
 #define	__ACPICA_MACHDEP_H__
 
+#include <dev/acpica/acpi_lookup.h>
+
 #ifdef _KERNEL
 
 #include <machine/_bus.h>
