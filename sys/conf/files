@@ -773,6 +773,7 @@ dev/acpica/acpi_fan.c		optional acpi
 dev/acpica/acpi_ged.c		optional acpi_ged acpi
 dev/acpica/acpi_isab.c		optional acpi isa
 dev/acpica/acpi_lid.c		optional acpi
+dev/acpica/acpi_lookup.c	optional acpi
 dev/acpica/acpi_package.c	optional acpi
 dev/acpica/acpi_perf.c		optional acpi
 dev/acpica/acpi_pld.c		optional acpi
@@ -2704,6 +2705,9 @@ dev/pci/pci_subr.c		optional pci
 dev/pci/pci_user.c		optional pci
 dev/pci/pcib_if.m		standard
 dev/pci/pcib_support.c		standard
+dev/pci/pcie_bridge_sysctl.c	optional pci
+dev/pci/pcie_mcfg_detect_kernel.c	optional pci acpi
+dev/pci/platforms/pcie_platform_ampere_altra.c	optional pci acpi
 dev/pci/vga_pci.c		optional pci
 dev/phy/phy.c			optional phy
 dev/phy/phydev_if.m		optional phy fdt
