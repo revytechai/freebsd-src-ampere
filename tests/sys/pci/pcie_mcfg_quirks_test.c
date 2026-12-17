@@ -144,12 +144,14 @@ ATF_TC_BODY(every_bridge_of_a_listed_table_is_claimed, tc)
  * What a platform declares for each bridge it claims is read through the
  * registration, not spelled here: a platform of the made-up machine registers,
  * and every bridge of its table, of any number of segments, comes out reading
- * aligned dwords, while another table's bridge keeps the stock read.
+ * aligned dwords with Device windows, while another table's bridge keeps the
+ * stock read and the stock windows.
  */
 static const struct pcie_platform fixture_platform = {
 	.name = FIXTURE_NAME,
 	.claims_bridge = fixture_claims_bridge,
-	.props = { .ecam_read = PCIE_ECAM_MODE_ALIGNED_DWORD },
+	.props = { .ecam_read = PCIE_ECAM_MODE_ALIGNED_DWORD,
+	    .windows = PCIE_WINDOWS_DEVICE },
 };
 PCIE_PLATFORM(fixture_platform);
 
@@ -169,6 +171,8 @@ ATF_TC_BODY(bridges_get_the_listed_properties, tc)
 		r = pcie_bridge_resolve(&id);
 		ATF_CHECK_EQ_MSG(r.props.ecam_read,
 		    PCIE_ECAM_MODE_ALIGNED_DWORD, "segment %u", segment);
+		ATF_CHECK_EQ_MSG(r.props.windows, PCIE_WINDOWS_DEVICE,
+		    "segment %u", segment);
 		ATF_CHECK_EQ(r.nclaims, 1U);
 		ATF_CHECK_STREQ(r.first_claim, FIXTURE_NAME);
 	}
@@ -179,6 +183,7 @@ ATF_TC_BODY(bridges_get_the_listed_properties, tc)
 	id.bus_end = 0xff;
 	r = pcie_bridge_resolve(&id);
 	ATF_CHECK_EQ(r.props.ecam_read, PCIE_ECAM_MODE_AS_ASKED);
+	ATF_CHECK_EQ(r.props.windows, PCIE_WINDOWS_AS_ASKED);
 	ATF_CHECK_EQ(r.nclaims, 0U);
 }
 

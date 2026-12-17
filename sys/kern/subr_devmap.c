@@ -37,6 +37,8 @@
 #include <vm/pmap.h>
 #include <machine/vmparam.h>
 
+#include <dev/pci/pcie_device_mappings.h>
+
 #ifdef __arm__
 #include <machine/pte.h>
 #endif
@@ -296,6 +298,13 @@ pmap_mapdev_attr(vm_paddr_t pa, vm_size_t size, vm_memattr_t ma)
 	if (va == NULL)
 		panic("pmap_mapdev: Couldn't alloc kernel virtual memory");
 
+	/*
+	 * The Device mappings of PCIe windows; see pcie_device_mappings(4).
+	 * This is the mapping of device memory for the kernel, the layer that
+	 * amd64 applies it at in pmap_mapdev_internal(); with the mappings off
+	 * it is the mode that was asked for.
+	 */
+	ma = pcie_memattr(pa, size, ma);
 	pmap_kenter((vm_offset_t)va, size, pa, ma);
 
 	return (va + offset);

@@ -58,13 +58,15 @@ pcie_ampere_altra_claims_bridge(const struct pcie_bridge_id *id)
 /*
  * The platform as it registers, but for its detection of the machine, which
  * only the kernel has: its name, which bridges it claims, and what each needs
- * (the aligned dword read of its configuration space).  The file that
+ * (the aligned dword read of its configuration space and the Device
+ * mappings of its windows).  The file that
  * registers the platform and the test take these fields from here, so a field
  * or a property that is dropped fails the test.
  */
 #define	PCIE_AMPERE_ALTRA_PLATFORM_FIELDS	\
 	.name = PCIE_AMPERE_ALTRA_NAME,	\
 	.claims_bridge = pcie_ampere_altra_claims_bridge,	\
-	.props = { .ecam_read = PCIE_ECAM_MODE_ALIGNED_DWORD }
+	.props = { .ecam_read = PCIE_ECAM_MODE_ALIGNED_DWORD,	\
+	    .windows = PCIE_WINDOWS_DEVICE }
 
 #endif	/* _DEV_PCI_PLATFORMS_PCIE_PLATFORM_AMPERE_ALTRA_H_ */

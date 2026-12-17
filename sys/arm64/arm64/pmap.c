@@ -156,6 +156,8 @@
 #include <machine/rsi.h>
 #include <machine/sysinsn.h>
 
+#include <dev/pci/pcie_device_mappings.h>
+
 #include "align_fixup_insn.h"
 
 #ifdef NUMA
@@ -8755,6 +8757,9 @@ pmap_unmapbios(void *p, vm_size_t size)
 void
 pmap_page_set_memattr(vm_page_t m, vm_memattr_t ma)
 {
+	/* A page of a window: pcie_device_mappings(4) says what it gets. */
+	if ((m->flags & PG_FICTITIOUS) != 0)
+		ma = pcie_page_memattr(VM_PAGE_TO_PHYS(m), ma);
 	if (m->md.pv_memattr == ma)
 		return;
 
@@ -8769,6 +8774,38 @@ pmap_page_set_memattr(vm_page_t m, vm_memattr_t ma)
 	    pmap_change_attr(VM_PAGE_TO_DMAP(m), PAGE_SIZE,
 	    m->md.pv_memattr) != 0)
 		panic("memory attribute change on the direct map failed");
+}
+
+static void
+pmap_change_attr_lock(void)
+{
+
+	PMAP_LOCK(kernel_pmap);
+}
+
+static void
+pmap_change_attr_unlock(void)
+{
+
+	PMAP_UNLOCK(kernel_pmap);
+}
+
+/* One run of the change, with the pmap lock held by the caller. */
+static int
+pmap_change_attr_run(uint64_t va, uint64_t size, int mode)
+{
+
+	PMAP_LOCK_ASSERT(kernel_pmap, MA_OWNED);
+	return (pmap_change_props_locked((void *)(vm_offset_t)va, size,
+	    PROT_NONE, mode, -1, false));
+}
+
+/* The physical address of a page, which pmap_kextract() reads without a lock. */
+static uint64_t
+pmap_change_attr_kextract(uint64_t va)
+{
+
+	return (pmap_kextract((vm_offset_t)va));
 }
 
 /*
@@ -8793,12 +8830,17 @@ pmap_page_set_memattr(vm_page_t m, vm_memattr_t ma)
 int
 pmap_change_attr(void *va, vm_size_t size, int mode)
 {
-	int error;
 
-	PMAP_LOCK(kernel_pmap);
-	error = pmap_change_props_locked(va, size, PROT_NONE, mode, -1, false);
-	PMAP_UNLOCK(kernel_pmap);
-	return (error);
+	/*
+	 * The Device mappings of PCIe windows: a range that is partly RAM and
+	 * partly a window is changed in parts, each with the attribute that
+	 * pcie_device_mappings(4) gives it, with the pmap lock held across
+	 * the look at each page and every part, as the stock change holds it
+	 * across its one change; with the mappings off, one change.
+	 */
+	return (pcie_change_attr(pmap_change_attr_lock,
+	    pmap_change_attr_unlock, pmap_change_attr_kextract,
+	    pmap_change_attr_run, (vm_offset_t)va, size, mode));
 }
 
 int

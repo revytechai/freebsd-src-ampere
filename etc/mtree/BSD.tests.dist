@@ -563,7 +563,11 @@
         ..
         aio
         ..
+        amd64
+        ..
         arch
+        ..
+        arm64
         ..
         audit
         ..
