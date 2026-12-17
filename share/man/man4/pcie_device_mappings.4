@@ -1,0 +1,386 @@
+.\" SPDX-License-Identifier: BSD-2-Clause
+.\"
+.\" Copyright (c) 2026 REVYTECH, Inc.
+.\" Copyright (c) 2026 Mark LaPointe
+.\"
+.Dd December 16, 2026
+.Dt PCIE_DEVICE_MAPPINGS 4
+.Os
+.Sh NAME
+.Nm pcie_device_mappings
+.Nd workarounds for PCIe host bridges whose configuration reads and memory
+mappings need them
+.Sh SYNOPSIS
+The rule is part of every kernel that has
+.Xr pci 4
+and ACPI:
+.Bd -ragged -offset indent
+.Cd "device pci"
+.Cd "device acpi"
+.Ed
+.Pp
+The tunable
+.Va hw.pci.device_mappings.enable
+is read once at boot.
+The sysctls below it are read-only.
+.Sh DESCRIPTION
+The firmware describes the host bridges of a PCIe machine in an MCFG table
+(Memory Mapped Configuration space table): the header of the table gives the
+machine an identity, and each allocation in it gives one host bridge a
+segment, a bus range and the address of its configuration space, which is
+reached through the ECAM (Enhanced Configuration Access Mechanism).
+.Pp
+Some machines need more than the standard behaviour of their host bridges:
+a configuration space read that is narrower than 32 bits may return the wrong
+data, and a device window mapped as ordinary cached memory may be read or
+written in a way the device does not accept.
+A platform is one machine, or one family of them, recognised by the OEM ID and
+the OEM table ID of its MCFG table.
+The framework,
+.Pa sys/dev/pci/pcie_platform.h ,
+holds no platform: each is one file under
+.Pa sys/dev/pci/platforms/ ,
+such as
+.Pa pcie_platform_ampere_altra.c ,
+which lists the rows of its own identity and registers itself with
+.Fn PCIE_PLATFORM ,
+and a new platform is one file more, its tests and a line of
+.Pa sys/conf/files .
+A platform says what every host bridge that its table describes needs:
+.Dq the aligned dword read
+of its configuration space, and
+.Dq the Device mappings
+of its memory windows.
+.Pp
+The rule is the same on every architecture: a machine is recognised from its
+firmware, not from the architecture that runs it, and every architecture with
+an ACPI MCFG table applies it.
+A machine that no platform claims is unchanged:
+its configuration space is read as
+asked, and its windows are mapped as each caller asks.
+.Sh THE CONFIGURATION READ
+A configuration space read that is narrower than 32 bits is made by reading
+the aligned 32-bit word (a dword) of the ECAM window that holds the register
+and taking the byte lane out of that word.
+Writes are not changed.
+.Pp
+The decision is made for each host bridge on its own, from the identity of the
+MCFG table that describes it, its segment and its bus range.
+Where several platforms claim one bridge and disagree, the aligned dword read
+wins.
+A bridge that no platform claims is read as asked.
+.Pp
+Every host bridge shows the read in effect as the sysctl
+.Va dev.pcib.N.ecam_read ,
+with the accepted words in
+.Va dev.pcib.N.ecam_read_values :
+.Bl -tag -width "aligned_dword" -compact
+.It as_asked
+Read the width that is asked for.
+.It aligned_dword
+Read the aligned 32-bit word and take the lane out of it.
+.El
+.Pp
+The sysctl
+.Va dev.pcib.N.windows
+shows whether the windows are mapped by the rule of the machine, with the
+accepted words in
+.Va dev.pcib.N.windows_values :
+.Bl -tag -width "as_asked" -compact
+.It as_asked
+Map the windows as each caller asks.
+.It device
+Map the windows by the rule below.
+.El
+.Sh THE DEVICE MAPPINGS
+A memory window behind a host bridge is a range that is not RAM and that no
+driver has claimed.
+On a machine that a platform claims, such a window is mapped as Device
+instead of as the caller asks:
+.Bl -column "write-combining" "cannot write" "a page of a window" -compact
+.It Sy Asked Ta Sy Access Ta Sy Gets
+.It uncacheable Ta any Ta bulk Device
+.It write-combining Ta can write Ta bulk Device
+.It write-combining Ta cannot write Ta the read attribute
+.It Device Ta any Ta Device
+.It write-back Ta a page of a window Ta bulk Device
+.It any other Ta any Ta as asked
+.El
+.Pp
+Device is the attribute that neither gathers stores nor speculates: it is
+Device-nGnRE on arm64 and PAT uncacheable on amd64.
+Bulk Device is the attribute of a writable window that is memory-like, such as
+video memory, which code fills and copies with
+.Fn memset
+and
+.Fn memcpy :
+it is Device on the bus, and on arm64 it has an attribute index of its own, so
+that the kernel can emulate the unaligned accesses that Device memory faults
+on (see
+.Sx ALIGNMENT FAULT EMULATION ) .
+amd64 has no second Device attribute and nothing to emulate, so its bulk Device
+is PAT uncacheable too.
+The read attribute of a mapping that cannot write a window is Normal
+non-cacheable on arm64 and uncacheable on amd64.
+.Pp
+The attribute follows the permission of the mapping, not the use that is made
+of it: a mapping that can write a window is never given an attribute that
+gathers stores, and a mapping that cannot write cannot produce a gathered
+write.
+.Pp
+RAM is never changed, and neither is a range that a driver keeps.
+A range that is partly RAM and partly a window is changed in parts, each with
+the attribute that the rule gives it.
+A range with a page in it that is not mapped is looked at before anything is
+changed, and is refused whole, as it is where the rule is off.
+On amd64 a claimed machine maps a writable window that was asked for as
+write-combining as uncacheable.
+.Pp
+A machine that reports no RAM keeps the mappings off, so that the rule cannot
+take the kernel's own memory for a window; the boot says why.
+.Sh ALIGNMENT FAULT EMULATION
+This section is about arm64, the one architecture with a bulk attribute to
+emulate.
+On Device memory every unaligned access, and every
+.Ql DC ZVA ,
+takes an alignment fault.
+A writable write-combining window of a device that is memory-like, such as the
+video memory of a GPU, is accessed by code that does not keep its accesses
+aligned, for example
+.Fn memset
+and
+.Fn memcpy .
+The rule therefore gives such a window the memory attribute
+.Dv VM_MEMATTR_DEVICE_BULK :
+a Device-nGnRE mapping, identical on the bus to the
+.Dv VM_MEMATTR_DEVICE
+that
+.Fn bus_space
+uses, and different only in the attribute index of its translation table
+entry.
+The kernel emulates the faulting kernel-mode instruction as naturally aligned
+accesses and resumes after it, when its target is wholly a mapping of the
+bulk Device
+attribute.
+The emulation does not depend on the rule: it serves any mapping of the bulk
+attribute.
+A strict register mapping, which is every Device mapping that is not of this
+attribute, is never emulated: an unaligned access to a register is a driver
+bug, and it panics as it always did.
+.Va machdep.align_fixups
+counts the emulated instructions.
+Only a fault of the kernel is emulated: a user-mode unaligned access to such a
+mapping, such as a process makes to a window that it mapped from
+.Pa /dev/mem
+or a device, still gets
+.Dv SIGBUS .
+On amd64 the bulk attribute is PAT uncacheable, as the other Device
+attributes are, and nothing is emulated.
+.Pp
+Emulated: the general-purpose register
+.Ql LDR
+and
+.Ql STR
+(unsigned immediate, unscaled, pre-index, post-index and register offset),
+including the sign-extending forms,
+.Ql LDP ,
+.Ql STP ,
+.Ql LDNP ,
+.Ql STNP ,
+.Ql LDPSW
+(each word is sign-extended to 64 bits), and
+.Ql DC ZVA .
+.Pp
+Not emulated, and so the kernel panics with the usual alignment fault
+report, which is the failure that the emulation is there to avoid: a vector,
+atomic or exclusive access, a prefetch
+.Ql ( PRFM
+or
+.Ql PRFUM ) ,
+which makes no access that can fault, a load that changes one of x18 to x28
+(the exception return does not load those registers back, so the change would
+be lost), an unprivileged or an unallocated form, an access whose address
+is not one of the bytes that the faulting instruction reaches, and an access
+that is not wholly a Device mapping of a bulk window.
+The translation table entry of the kernel is read for the first byte, the last
+byte, the faulting address and every page boundary of the access, before
+anything is touched: it must be valid, carry the attribute of a bulk window
+and, for a write, be writable.
+.Ql DC ZVA
+is emulated only when the zeroing block size, in bytes, is a power of two of at
+least eight.
+.Pp
+When the emulation declines an access, the console says so, at most once a
+second and before the usual report, with the faulting address, the program
+counter and the check that refused it, on one line:
+.Bd -literal -offset indent
+alignment fault at 0xffff000123456789 (pc 0xffff0000004a1b2c) not emulated: part of the access is not a Device mapping of a bulk window; see pcie_device_mappings(4)
+.Ed
+.Pp
+The checks, in the words the console uses, and what to do about each: a driver
+that gets one should make its accesses to the device naturally aligned.
+.Bl -tag -width indent -compact
+.It the instruction is not at a kernel address
+The faulting program counter is not in the kernel.
+.It the instruction address is not aligned to four bytes
+The faulting program counter is in the kernel but is not a multiple of four,
+so it is not the address of an instruction.
+.It not a load or store that is emulated
+A vector, atomic, exclusive or other instruction: use plain loads and stores.
+.It a form with no emulation
+An unprivileged or unallocated form: use plain loads and stores.
+.It a prefetch makes no access that can fault
+A prefetch cannot be the instruction that faulted.
+.It the exception return would drop a change of x18 to x28
+The access loads into, or writes back to, one of those registers: load into
+another one.
+.It the DC ZVA block is not a power of two of at least eight bytes
+The zeroing block size of the machine cannot be emulated.
+.It the fault address is not inside the decoded access
+The faulting address is not one of the bytes that the instruction reaches.
+.It the access wraps around the address space
+The last byte of the access is below its first.
+.It part of the access is not a Device mapping of a bulk window
+Some byte of the access, or a page it crosses, is a strict register mapping,
+Normal memory, or not mapped.
+A driver that gets this one on a window that it fills or copies with
+.Fn memset
+or
+.Fn memcpy
+should map the window as write-combining, which gets the attribute of a bulk
+window where the machine needs it, or make the access aligned.
+.El
+.Pp
+The code is in
+.Pa sys/arm64/arm64/align_fixup.c
+(the glue between the trap frame and the emulator),
+.Pa sys/arm64/arm64/align_fixup_fields.h
+(the instruction fields),
+.Pa sys/arm64/arm64/align_fixup_insn.h
+(the aligned pieces of an access and the fields of a table entry),
+.Pa sys/arm64/arm64/align_fixup_emul.h
+(the decoder and the emulator) and
+.Pa sys/arm64/arm64/align_fixup_refusal.h
+(the reasons and the console words).
+.Fn align_abort
+in
+.Pa sys/arm64/arm64/trap.c
+calls the glue, just before the report of an alignment fault that panics, and
+.Pa sys/arm64/include/md_var.h
+declares it.
+The attribute is in
+.Pa sys/arm64/include/vm.h ,
+its entry in the register that holds the attributes is in
+.Pa sys/arm64/arm64/locore.S ,
+and
+.Fn pmap_kernel_pte
+in
+.Pa sys/arm64/arm64/pmap.c
+reads the entry.
+.Pp
+The emulation checks the entries before it touches the memory, and a
+window that another CPU tears down while an access is being emulated races
+with it, as it would with any access: that is the caller's bug.
+.Sh KERNEL INTERFACES
+A driver that owns a range of device memory has the rule leave it as asked:
+.Bd -ragged -offset indent
+.Ft int
+.Fn pcie_keep_range "vm_paddr_t pa" "vm_size_t size"
+.Pp
+.Ft int
+.Fn pcie_release_range "vm_paddr_t pa" "vm_size_t size"
+.Ed
+.Pp
+Both take whole pages, and return 0, or an error number: an empty range, one
+that wraps or ends at the end of the address space, or one that does not start
+and end on a page boundary is
+.Er EINVAL ;
+a table that is full is
+.Er ENOSPC ,
+and a release of a range that is not kept is
+.Er ENOENT .
+.Sh SYSCTLS
+The state of the rule is under
+.Va hw.pci.device_mappings :
+.Bl -tag -width "kept_ranges_max" -compact
+.It Va enable
+The value of the knob in effect, one of the words in
+.Va enable_values .
+.It Va enable_values
+The accepted words:
+.Dq auto ,
+the default, which is on where a platform claims the machine;
+.Dq off ;
+and
+.Dq on ,
+which is on everywhere.
+An
+.Dq off
+that a platform needs is refused.
+.It Va active
+Whether the Device mappings are in effect.
+.It Va kept_ranges
+How many ranges drivers keep.
+.It Va kept_ranges_max
+The most ranges that drivers can keep.
+.El
+.Pp
+On arm64,
+.Va machdep.align_fixups
+shows how many unaligned kernel accesses to bulk windows were emulated.
+.Pp
+The tunable of the knob is
+.Va hw.pci.device_mappings.enable ,
+set in
+.Xr loader.conf 5 .
+.Sh EXAMPLES
+See whether the mappings are in effect on this machine:
+.Bd -literal -offset indent
+sysctl hw.pci.device_mappings.active
+.Ed
+.Pp
+See how a host bridge reads its configuration space:
+.Bd -literal -offset indent
+sysctl dev.pcib.0.ecam_read
+.Ed
+.Pp
+Force the mappings on at the next boot, by adding this line to
+.Pa /boot/loader.conf :
+.Bd -literal -offset indent
+hw.pci.device_mappings.enable="on"
+.Ed
+.Sh DIAGNOSTICS
+A machine whose mappings are forced on says so once:
+.Dq Device mappings of PCIe windows: forced on by hw.pci.device_mappings.enable .
+A machine that a platform claims says so on a verbose boot,
+which the loader makes
+with
+.Fl v .
+.Pp
+An
+.Dq off
+that a platform needs is refused, and the boot names the platform that
+claims the machine: remove the line from
+.Pa /boot/loader.conf ,
+or use
+.Dq auto .
+A word of the knob that is not on the list is taken for
+.Dq auto , and the boot says so.
+.Pp
+Where a platform could not tell whether the machine is its own,
+the boot says that
+the mappings stay off and how to force them on.
+Where the machine reports no RAM, the boot says that the rule would take the
+kernel's own memory for a window, and the mappings stay off.
+.Sh SEE ALSO
+.Xr pci 4 ,
+.Xr pcib 4 ,
+.Xr loader.conf 5 ,
+.Xr sysctl 8
+.Sh HISTORY
+The
+.Nm
+rule first appeared in
+.Fx 16.0 .
+.Sh AUTHORS
+.An Mark LaPointe
