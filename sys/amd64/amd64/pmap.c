@@ -1331,6 +1331,7 @@ static caddr_t crashdumpmap;
  */
 #define	MAPDEV_FLUSHCACHE	0x00000001	/* Flush cache after mapping. */
 #define	MAPDEV_SETATTR		0x00000002	/* Modify existing attrs. */
+#define	MAPDEV_CANFAIL		0x00000008	/* Return NULL on exhaustion. */
 #define	MAPDEV_ASSERTVALID	0x00000004	/* Assert mapping validity. */
 
 TAILQ_HEAD(pv_chunklist, pv_chunk);
@@ -9399,6 +9400,20 @@ pmap_pte_props(pt_entry_t *pte, u_long bits, u_long mask)
 }
 
 /*
+ * A mapping that could not be made: return NULL when the caller allows the
+ * mapping to fail (MAPDEV_CANFAIL), and otherwise panic, as it always did.
+ */
+static void *
+pmap_mapdev_failed(int flags, const char *func, const char *what)
+{
+
+	if ((flags & MAPDEV_CANFAIL) != 0)
+		return (NULL);
+	panic("%s: %s", func, what);
+	return (NULL);
+}
+
+/*
  * Map a set of physical memory pages into the kernel virtual
  * address space. Return a pointer to where it is mapped. This
  * routine is intended to be used for mapping device memory,
@@ -9432,7 +9447,8 @@ pmap_mapdev_internal(vm_paddr_t pa, vm_size_t size, int mode, int flags)
 			}
 		}
 		if (va == NULL)
-			panic("%s: too many preinit mappings", __func__);
+			return (pmap_mapdev_failed(flags, __func__,
+			    "too many preinit mappings"));
 	} else {
 		/*
 		 * If we have a preinit mapping, reuse it.
@@ -9462,7 +9478,8 @@ pmap_mapdev_internal(vm_paddr_t pa, vm_size_t size, int mode, int flags)
 		}
 		va = kva_alloc(size);
 		if (va == NULL)
-			panic("%s: Couldn't allocate KVA", __func__);
+			return (pmap_mapdev_failed(flags, __func__,
+			    "Couldn't allocate KVA"));
 	}
 	for (tmpsize = 0; tmpsize < size; tmpsize += PAGE_SIZE)
 		pmap_kenter_attr((vm_offset_t)va + tmpsize, pa + tmpsize, mode);
@@ -9495,6 +9512,17 @@ pmap_mapdev_pciecfg(vm_paddr_t pa, vm_size_t size)
 
 	return (pmap_mapdev_internal(pa, size, PAT_UNCACHEABLE,
 	    MAPDEV_SETATTR));
+}
+
+void *
+pmap_try_mapbios(vm_paddr_t pa, vm_size_t size)
+{
+
+	if (size == 0 || pa > (PG_FRAME | PAGE_MASK) ||
+	    size - 1 > (PG_FRAME | PAGE_MASK) - pa)
+		return (NULL);
+	return (pmap_mapdev_internal(pa, size, PAT_WRITE_BACK,
+	    MAPDEV_FLUSHCACHE | MAPDEV_CANFAIL));
 }
 
 void *

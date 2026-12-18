@@ -4999,6 +4999,16 @@ restart:
 }
 
 void *
+pmap_try_mapbios(vm_paddr_t pa, vm_size_t size)
+{
+
+	if (size == 0 || pa > UINT64_MAX - size || !PHYS_IN_DMAP(pa) ||
+	    !PHYS_IN_DMAP(pa + size - 1))
+		return (NULL);
+	return (pmap_mapbios(pa, size));
+}
+
+void *
 pmap_mapbios(vm_paddr_t pa, vm_size_t size)
 {
 

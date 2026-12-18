@@ -407,6 +407,7 @@ int	pmap_large_map(vm_paddr_t, vm_size_t, void **, vm_memattr_t);
 void	pmap_large_map_wb(void *sva, vm_size_t len);
 void	pmap_large_unmap(void *sva, vm_size_t len);
 void	*pmap_mapbios(vm_paddr_t, vm_size_t);
+void	*pmap_try_mapbios(vm_paddr_t, vm_size_t);
 void	*pmap_mapdev(vm_paddr_t, vm_size_t);
 void	*pmap_mapdev_attr(vm_paddr_t, vm_size_t, int);
 void	*pmap_mapdev_pciecfg(vm_paddr_t pa, vm_size_t size);

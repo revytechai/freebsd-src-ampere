@@ -8512,8 +8512,8 @@ restart:
 	rw_wunlock(lock);
 }
 
-void *
-pmap_mapbios(vm_paddr_t pa, vm_size_t size)
+static void *
+pmap_mapbios_internal(vm_paddr_t pa, vm_size_t size, bool canfail)
 {
 	struct pmap_preinit_mapping *ppim;
 	vm_offset_t va, offset;
@@ -8533,10 +8533,10 @@ pmap_mapbios(vm_paddr_t pa, vm_size_t size)
 		 * There may be duplicate mappings (multiple VA -> same PA) but
 		 * ARM64 dcache is always PIPT so that's acceptable.
 		 */
-		 if (size == 0)
-			 return (NULL);
+		if (size == 0)
+			return (NULL);
 
-		 /* Calculate how many L2 blocks are needed for the mapping */
+		/* Calculate how many L2 blocks are needed for the mapping */
 		l2_blocks = (roundup2(pa + size, L2_SIZE) -
 		    rounddown2(pa, L2_SIZE)) >> L2_SHIFT;
 
@@ -8568,8 +8568,11 @@ pmap_mapbios(vm_paddr_t pa, vm_size_t size)
 					break;
 			}
 		}
-		if (free_l2_count != l2_blocks)
+		if (free_l2_count != l2_blocks) {
+			if (canfail)
+				return (NULL);
 			panic("%s: too many preinit mappings", __func__);
+		}
 
 		va = preinit_map_va + (start_idx * L2_SIZE);
 		for (i = start_idx; i < start_idx + l2_blocks; i++) {
@@ -8619,8 +8622,11 @@ pmap_mapbios(vm_paddr_t pa, vm_size_t size)
 		size = round_page(offset + size);
 
 		va = (vm_offset_t)kva_alloc(size);
-		if (va == 0)
+		if (va == 0) {
+			if (canfail)
+				return (NULL);
 			panic("%s: Couldn't allocate KVA", __func__);
+		}
 
 		pde = pmap_pde(kernel_pmap, va, &lvl);
 		KASSERT(lvl == 2, ("pmap_mapbios: Invalid level %d", lvl));
@@ -8632,6 +8638,26 @@ pmap_mapbios(vm_paddr_t pa, vm_size_t size)
 	}
 
 	return ((void *)(va + offset));
+}
+
+void *
+pmap_mapbios(vm_paddr_t pa, vm_size_t size)
+{
+
+	return (pmap_mapbios_internal(pa, size, false));
+}
+
+void *
+pmap_try_mapbios(vm_paddr_t pa, vm_size_t size)
+{
+	pt_entry_t last;
+
+	if (size == 0 || pa > UINT64_MAX - size)
+		return (NULL);
+	last = PHYS_TO_PTE(pa + size - 1);
+	if (PTE_TO_PHYS(last) != trunc_page(pa + size - 1))
+		return (NULL);
+	return (pmap_mapbios_internal(pa, size, true));
 }
 
 void
