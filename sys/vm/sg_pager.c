@@ -117,6 +117,7 @@ sg_pager_alloc(void *handle, vm_ooffset_t size, vm_prot_t prot,
 	object = vm_object_allocate(OBJT_SG, npages);
 	object->handle = sglist_hold(sg);
 	TAILQ_INIT(&object->un_pager.sgp.sgp_pglist);
+	object->un_pager.sgp.sgp_readonly = false;
 	return (object);
 }
 
@@ -192,7 +193,8 @@ sg_pager_getpages(vm_object_t object, vm_page_t *m, int count, int *rbehind,
 	    ("backing page for SG is fake"));
 
 	/* Construct a new fake page. */
-	page = vm_page_getfake(paddr, memattr);
+	page = vm_page_getfake_access(paddr, memattr,
+	    object->un_pager.sgp.sgp_readonly);
 	VM_OBJECT_WLOCK(object);
 	TAILQ_INSERT_TAIL(&object->un_pager.sgp.sgp_pglist, page, plinks.q);
 	vm_page_replace(page, object, offset, m[0]);

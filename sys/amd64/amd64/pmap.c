@@ -167,6 +167,8 @@
 #include <machine/sysarch.h>
 #include <machine/tss.h>
 
+#include <dev/pci/pcie_device_mappings.h>
+
 #ifdef NUMA
 #define	PMAP_MEMDOM	MAXMEMDOM
 #else
@@ -1331,6 +1333,7 @@ static caddr_t crashdumpmap;
  */
 #define	MAPDEV_FLUSHCACHE	0x00000001	/* Flush cache after mapping. */
 #define	MAPDEV_SETATTR		0x00000002	/* Modify existing attrs. */
+#define	MAPDEV_PREPARE		0x00000010	/* Demote without changing attrs. */
 #define	MAPDEV_CANFAIL		0x00000008	/* Return NULL on exhaustion. */
 #define	MAPDEV_ASSERTVALID	0x00000004	/* Assert mapping validity. */
 
@@ -3757,6 +3760,39 @@ pmap_flush_cache_phys_range(vm_paddr_t spa, vm_paddr_t epa, vm_memattr_t mattr)
 	vmem_free(kernel_arena, vaddr, PAGE_SIZE);
 }
 
+/* Keep translation failure distinct from a valid mapping of frame zero. */
+static bool
+pmap_extract_locked(pmap_t pmap, vm_offset_t va, vm_paddr_t *pap)
+{
+	pdp_entry_t *pdpe;
+	pd_entry_t *pde;
+	pt_entry_t *pte, PG_V;
+	vm_paddr_t pa;
+
+	PMAP_LOCK_ASSERT(pmap, MA_OWNED);
+	PG_V = pmap_valid_bit(pmap);
+	pdpe = pmap_pdpe(pmap, va);
+	if (pdpe == NULL || (*pdpe & PG_V) == 0)
+		return (false);
+	if ((*pdpe & PG_PS) != 0)
+		pa = (*pdpe & PG_PS_FRAME) | (va & PDPMASK);
+	else {
+		pde = pmap_pdpe_to_pde(pdpe, va);
+		if ((*pde & PG_V) == 0)
+			return (false);
+		if ((*pde & PG_PS) != 0)
+			pa = (*pde & PG_PS_FRAME) | (va & PDRMASK);
+		else {
+			pte = pmap_pde_to_pte(pde, va);
+			if ((*pte & PG_V) == 0)
+				return (false);
+			pa = (*pte & PG_FRAME) | (va & PAGE_MASK);
+		}
+	}
+	*pap = pa;
+	return (true);
+}
+
 /*
  *	Routine:	pmap_extract
  *	Function:
@@ -3766,32 +3802,11 @@ pmap_flush_cache_phys_range(vm_paddr_t spa, vm_paddr_t epa, vm_memattr_t mattr)
 vm_paddr_t
 pmap_extract(pmap_t pmap, vm_offset_t va)
 {
-	pdp_entry_t *pdpe;
-	pd_entry_t *pde;
-	pt_entry_t *pte, PG_V;
 	vm_paddr_t pa;
 
-	pa = 0;
-	PG_V = pmap_valid_bit(pmap);
 	PMAP_LOCK(pmap);
-	pdpe = pmap_pdpe(pmap, va);
-	if (pdpe != NULL && (*pdpe & PG_V) != 0) {
-		if ((*pdpe & PG_PS) != 0)
-			pa = (*pdpe & PG_PS_FRAME) | (va & PDPMASK);
-		else {
-			pde = pmap_pdpe_to_pde(pdpe, va);
-			if ((*pde & PG_V) != 0) {
-				if ((*pde & PG_PS) != 0) {
-					pa = (*pde & PG_PS_FRAME) |
-					    (va & PDRMASK);
-				} else {
-					pte = pmap_pde_to_pte(pde, va);
-					pa = (*pte & PG_FRAME) |
-					    (va & PAGE_MASK);
-				}
-			}
-		}
-	}
+	if (!pmap_extract_locked(pmap, va, &pa))
+		pa = 0;
 	PMAP_UNLOCK(pmap);
 	return (pa);
 }
@@ -9432,6 +9447,13 @@ pmap_mapdev_internal(vm_paddr_t pa, vm_size_t size, int mode, int flags)
 	size = round_page(offset + size);
 	pa = trunc_page(pa);
 
+	/*
+	 * The Device mappings of PCIe windows; see pcie_device_mappings(4).
+	 * With the mappings off this is the mode that was asked for, and it
+	 * needs no state that exists before pmap_initialized.
+	 */
+	mode = pcie_memattr(pa, size, mode);
+
 	if (!pmap_initialized) {
 		va = NULL;
 		for (i = 0; i < PMAP_PREINIT_MAPPING_COUNT; i++) {
@@ -9644,6 +9666,10 @@ pmap_demote_pdpe(pmap_t pmap, pdp_entry_t *pdpe, vm_offset_t va, vm_page_t m)
 void
 pmap_page_set_memattr(vm_page_t m, vm_memattr_t ma)
 {
+	/* A page of a window: pcie_device_mappings(4) says what it gets. */
+	if ((m->flags & PG_FICTITIOUS) != 0)
+		ma = pcie_page_memattr(VM_PAGE_TO_PHYS(m), ma,
+		    pcie_access_of((m->oflags & VPO_FAKE_READONLY) == 0));
 	if (m->md.pat_mode == ma)
 		return;
 
@@ -9664,6 +9690,10 @@ pmap_page_set_memattr_noflush(vm_page_t m, vm_memattr_t ma)
 {
 	int error;
 
+	/* A page of a window: pcie_device_mappings(4) says what it gets. */
+	if ((m->flags & PG_FICTITIOUS) != 0)
+		ma = pcie_page_memattr(VM_PAGE_TO_PHYS(m), ma,
+		    pcie_access_of((m->oflags & VPO_FAKE_READONLY) == 0));
 	if (m->md.pat_mode == ma)
 		return;
 
@@ -9677,6 +9707,40 @@ pmap_page_set_memattr_noflush(vm_page_t m, vm_memattr_t ma)
 	PMAP_UNLOCK(kernel_pmap);
 	if (error != 0)
 		panic("memory attribute change on the direct map failed");
+}
+
+static void
+pmap_change_attr_lock(void)
+{
+
+	PMAP_LOCK(kernel_pmap);
+}
+
+static void
+pmap_change_attr_unlock(void)
+{
+
+	PMAP_UNLOCK(kernel_pmap);
+}
+
+/* One run of the change, with the pmap lock held by the caller. */
+static int
+pmap_change_attr_run(uint64_t va, uint64_t size, int mode, bool prepare)
+{
+
+	PMAP_LOCK_ASSERT(kernel_pmap, MA_OWNED);
+	return (pmap_change_props_locked((void *)(vm_offset_t)va, size,
+	    PROT_NONE, mode, prepare ? MAPDEV_PREPARE : MAPDEV_FLUSHCACHE));
+}
+
+/* Walk the actual entries even for addresses inside the direct map. */
+static bool
+pmap_change_attr_kextract(uint64_t va, uint64_t *pa)
+{
+
+	if (va < kva_layout.dmap_low)
+		return (false);
+	return (pmap_extract_locked(kernel_pmap, va, pa));
 }
 
 /*
@@ -9701,13 +9765,17 @@ pmap_page_set_memattr_noflush(vm_page_t m, vm_memattr_t ma)
 int
 pmap_change_attr(void *va, vm_size_t size, int mode)
 {
-	int error;
 
-	PMAP_LOCK(kernel_pmap);
-	error = pmap_change_props_locked(va, size, PROT_NONE, mode,
-	    MAPDEV_FLUSHCACHE);
-	PMAP_UNLOCK(kernel_pmap);
-	return (error);
+	/*
+	 * The Device mappings of PCIe windows: a range that is partly RAM and
+	 * partly a window is changed in parts, each with the attribute that
+	 * pcie_device_mappings(4) gives it, with the pmap lock held across
+	 * the look at each page and every part, as the stock change holds it
+	 * across its one change; with the mappings off, one change.
+	 */
+	return (pcie_change_attr(pmap_change_attr_lock,
+	    pmap_change_attr_unlock, pmap_change_attr_kextract,
+	    pmap_change_attr_run, (vm_offset_t)va, size, mode));
 }
 
 /*
@@ -9733,17 +9801,57 @@ pmap_change_prot(void *va, vm_size_t size, vm_prot_t prot)
 	return (error);
 }
 
+struct pmap_prop_run {
+	vm_paddr_t	start;
+	vm_paddr_t	end;
+	vm_prot_t	prot;
+	int		mode;
+	int		flags;
+	bool		changed;
+};
+
+/* The page size identifies the leaf level and its physical frame mask. */
+static int
+pmap_change_props_leaf(struct pmap_prop_run *run, vm_offset_t va,
+    pt_entry_t *entry, vm_size_t page_size, pt_entry_t bits, pt_entry_t mask)
+{
+	vm_paddr_t pa;
+	int error;
+
+	if ((run->flags & MAPDEV_PREPARE) == 0 && (*entry & mask) != bits) {
+		pmap_pte_props(entry, bits, mask);
+		run->changed = true;
+	}
+	if (va < kva_layout.km_low)
+		return (0);
+	pa = *entry & (page_size == PAGE_SIZE ? PG_FRAME : PG_PS_FRAME);
+	if (pa >= dmaplimit)
+		return (0);
+
+	/* Flush a discontiguous run before starting the next one. */
+	if (run->start != run->end && run->end != pa) {
+		error = pmap_change_props_locked(PHYS_TO_DMAP(run->start),
+		    run->end - run->start, run->prot, run->mode, run->flags);
+		if (error != 0)
+			return (error);
+		run->start = pa;
+	} else if (run->start == run->end)
+		run->start = pa;
+	run->end = pa + page_size;
+	return (0);
+}
+
 static int
 pmap_change_props_locked(void *addr, vm_size_t size, vm_prot_t prot,
     int mode, int flags)
 {
 	vm_offset_t base, offset, tmpva, va;
-	vm_paddr_t pa_start, pa_end, pa_end1;
+	vm_paddr_t limit;
 	pdp_entry_t *pdpe;
 	pd_entry_t *pde, pde_bits, pde_mask;
 	pt_entry_t *pte, pte_bits, pte_mask;
 	int error;
-	bool changed;
+	struct pmap_prop_run run;
 
 	va = (vm_offset_t)addr;
 	PMAP_LOCK_ASSERT(kernel_pmap, MA_OWNED);
@@ -9865,109 +9973,47 @@ pmap_change_props_locked(void *addr, vm_size_t size, vm_prot_t prot,
 	 * Ok, all the pages exist, so run through them updating their
 	 * properties if required.
 	 */
-	changed = false;
-	pa_start = pa_end = 0;
+	run = (struct pmap_prop_run){
+		.prot = prot, .mode = mode, .flags = flags,
+	};
 	for (tmpva = base; tmpva < base + size; ) {
 		pdpe = pmap_pdpe(kernel_pmap, tmpva);
 		if (*pdpe & PG_PS) {
-			if ((*pdpe & pde_mask) != pde_bits) {
-				pmap_pte_props(pdpe, pde_bits, pde_mask);
-				changed = true;
-			}
-			if (tmpva >= kva_layout.km_low &&
-			    (*pdpe & PG_PS_FRAME) < dmaplimit) {
-				if (pa_start == pa_end) {
-					/* Start physical address run. */
-					pa_start = *pdpe & PG_PS_FRAME;
-					pa_end = pa_start + NBPDP;
-				} else if (pa_end == (*pdpe & PG_PS_FRAME))
-					pa_end += NBPDP;
-				else {
-					/* Run ended, update direct map. */
-					error = pmap_change_props_locked(
-					    PHYS_TO_DMAP(pa_start),
-					    pa_end - pa_start, prot, mode,
-					    flags);
-					if (error != 0)
-						break;
-					/* Start physical address run. */
-					pa_start = *pdpe & PG_PS_FRAME;
-					pa_end = pa_start + NBPDP;
-				}
-			}
+			error = pmap_change_props_leaf(&run, tmpva, pdpe,
+			    NBPDP, pde_bits, pde_mask);
+			if (error != 0)
+				break;
 			tmpva = trunc_1gpage(tmpva) + NBPDP;
 			continue;
 		}
 		pde = pmap_pdpe_to_pde(pdpe, tmpva);
 		if (*pde & PG_PS) {
-			if ((*pde & pde_mask) != pde_bits) {
-				pmap_pte_props(pde, pde_bits, pde_mask);
-				changed = true;
-			}
-			if (tmpva >= kva_layout.km_low &&
-			    (*pde & PG_PS_FRAME) < dmaplimit) {
-				if (pa_start == pa_end) {
-					/* Start physical address run. */
-					pa_start = *pde & PG_PS_FRAME;
-					pa_end = pa_start + NBPDR;
-				} else if (pa_end == (*pde & PG_PS_FRAME))
-					pa_end += NBPDR;
-				else {
-					/* Run ended, update direct map. */
-					error = pmap_change_props_locked(
-					    PHYS_TO_DMAP(pa_start),
-					    pa_end - pa_start, prot, mode,
-					    flags);
-					if (error != 0)
-						break;
-					/* Start physical address run. */
-					pa_start = *pde & PG_PS_FRAME;
-					pa_end = pa_start + NBPDR;
-				}
-			}
+			error = pmap_change_props_leaf(&run, tmpva, pde,
+			    NBPDR, pde_bits, pde_mask);
+			if (error != 0)
+				break;
 			tmpva = trunc_2mpage(tmpva) + NBPDR;
 		} else {
 			pte = pmap_pde_to_pte(pde, tmpva);
-			if ((*pte & pte_mask) != pte_bits) {
-				pmap_pte_props(pte, pte_bits, pte_mask);
-				changed = true;
-			}
-			if (tmpva >= kva_layout.km_low &&
-			    (*pte & PG_FRAME) < dmaplimit) {
-				if (pa_start == pa_end) {
-					/* Start physical address run. */
-					pa_start = *pte & PG_FRAME;
-					pa_end = pa_start + PAGE_SIZE;
-				} else if (pa_end == (*pte & PG_FRAME))
-					pa_end += PAGE_SIZE;
-				else {
-					/* Run ended, update direct map. */
-					error = pmap_change_props_locked(
-					    PHYS_TO_DMAP(pa_start),
-					    pa_end - pa_start, prot, mode,
-					    flags);
-					if (error != 0)
-						break;
-					/* Start physical address run. */
-					pa_start = *pte & PG_FRAME;
-					pa_end = pa_start + PAGE_SIZE;
-				}
-			}
+			error = pmap_change_props_leaf(&run, tmpva, pte,
+			    PAGE_SIZE, pte_bits, pte_mask);
+			if (error != 0)
+				break;
 			tmpva += PAGE_SIZE;
 		}
 	}
-	if (error == 0 && pa_start != pa_end && pa_start < dmaplimit) {
-		pa_end1 = MIN(pa_end, dmaplimit);
-		if (pa_start != pa_end1)
-			error = pmap_change_props_locked(PHYS_TO_DMAP(pa_start),
-			    pa_end1 - pa_start, prot, mode, flags);
+	if (error == 0 && run.start != run.end && run.start < dmaplimit) {
+		limit = MIN(run.end, dmaplimit);
+		if (run.start != limit)
+			error = pmap_change_props_locked(PHYS_TO_DMAP(run.start),
+			    limit - run.start, prot, mode, flags);
 	}
 
 	/*
 	 * Flush CPU caches if required to make sure any data isn't cached that
 	 * shouldn't be, etc.
 	 */
-	if (changed) {
+	if (run.changed) {
 		pmap_invalidate_range(kernel_pmap, base, tmpva);
 		if ((flags & MAPDEV_FLUSHCACHE) != 0)
 			pmap_invalidate_cache_range(base, tmpva);

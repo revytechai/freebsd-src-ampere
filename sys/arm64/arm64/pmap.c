@@ -156,6 +156,8 @@
 #include <machine/rsi.h>
 #include <machine/sysinsn.h>
 
+#include <dev/pci/pcie_device_mappings.h>
+
 #include "align_fixup_insn.h"
 
 #ifdef NUMA
@@ -583,7 +585,7 @@ static void pmap_abort_ptp(pmap_t pmap, vm_offset_t va, vm_page_t mpte);
 static bool pmap_activate_int(struct thread *td, pmap_t pmap);
 static void pmap_alloc_asid(pmap_t pmap);
 static int pmap_change_props_locked(void *addr, vm_size_t size,
-    vm_prot_t prot, int mode, int old_mode, bool skip_unmapped);
+    vm_prot_t prot, int mode, int old_mode, bool skip_unmapped, bool prepare);
 static bool pmap_copy_l3c(pmap_t pmap, pt_entry_t *l3p, vm_offset_t va,
     pt_entry_t l3e, vm_page_t ml3, struct rwlock **lockp);
 static pt_entry_t *pmap_demote_l1(pmap_t pmap, pt_entry_t *l1, vm_offset_t va);
@@ -2399,6 +2401,50 @@ pmap_invalidate_all(pmap_t pmap)
 		pmap_s2_invalidate_all(pmap);
 }
 
+/* Keep translation failure distinct from a valid mapping of frame zero. */
+static bool
+pmap_extract_locked(pmap_t pmap, vm_offset_t va, vm_paddr_t *pap)
+{
+	pt_entry_t *pte, tpte;
+	vm_paddr_t pa;
+	int lvl;
+
+	PMAP_LOCK_ASSERT(pmap, MA_OWNED);
+	/*
+	 * Find the block or page map for this virtual address. pmap_pte
+	 * will return either a valid block/page entry, or NULL.
+	 */
+	pte = pmap_pte(pmap, va, &lvl);
+	if (pte == NULL)
+		return (false);
+
+	tpte = pmap_load(pte);
+	pa = PTE_TO_PHYS(tpte);
+	switch (lvl) {
+	case 1:
+		PMAP_ASSERT_L1_BLOCKS_SUPPORTED;
+		KASSERT((tpte & ATTR_DESCR_MASK) == L1_BLOCK,
+		    ("pmap_extract: Invalid L1 pte found: %lx",
+		    tpte & ATTR_DESCR_MASK));
+		pa |= (va & L1_OFFSET);
+		break;
+	case 2:
+		KASSERT((tpte & ATTR_DESCR_MASK) == L2_BLOCK,
+		    ("pmap_extract: Invalid L2 pte found: %lx",
+		    tpte & ATTR_DESCR_MASK));
+		pa |= (va & L2_OFFSET);
+		break;
+	case 3:
+		KASSERT((tpte & ATTR_DESCR_MASK) == L3_PAGE,
+		    ("pmap_extract: Invalid L3 pte found: %lx",
+		    tpte & ATTR_DESCR_MASK));
+		pa |= (va & L3_OFFSET);
+		break;
+	}
+	*pap = pa;
+	return (true);
+}
+
 /*
  *	Routine:	pmap_extract
  *	Function:
@@ -2408,42 +2454,11 @@ pmap_invalidate_all(pmap_t pmap)
 vm_paddr_t
 pmap_extract(pmap_t pmap, vm_offset_t va)
 {
-	pt_entry_t *pte, tpte;
 	vm_paddr_t pa;
-	int lvl;
 
-	pa = 0;
 	PMAP_LOCK(pmap);
-	/*
-	 * Find the block or page map for this virtual address. pmap_pte
-	 * will return either a valid block/page entry, or NULL.
-	 */
-	pte = pmap_pte(pmap, va, &lvl);
-	if (pte != NULL) {
-		tpte = pmap_load(pte);
-		pa = PTE_TO_PHYS(tpte);
-		switch(lvl) {
-		case 1:
-			PMAP_ASSERT_L1_BLOCKS_SUPPORTED;
-			KASSERT((tpte & ATTR_DESCR_MASK) == L1_BLOCK,
-			    ("pmap_extract: Invalid L1 pte found: %lx",
-			    tpte & ATTR_DESCR_MASK));
-			pa |= (va & L1_OFFSET);
-			break;
-		case 2:
-			KASSERT((tpte & ATTR_DESCR_MASK) == L2_BLOCK,
-			    ("pmap_extract: Invalid L2 pte found: %lx",
-			    tpte & ATTR_DESCR_MASK));
-			pa |= (va & L2_OFFSET);
-			break;
-		case 3:
-			KASSERT((tpte & ATTR_DESCR_MASK) == L3_PAGE,
-			    ("pmap_extract: Invalid L3 pte found: %lx",
-			    tpte & ATTR_DESCR_MASK));
-			pa |= (va & L3_OFFSET);
-			break;
-		}
-	}
+	if (!pmap_extract_locked(pmap, va, &pa))
+		pa = 0;
 	PMAP_UNLOCK(pmap);
 	return (pa);
 }
@@ -8716,7 +8731,8 @@ pmap_unmapbios(void *p, vm_size_t size)
 		/* Ensure the attributes are as expected for the DMAP region */
 		PMAP_LOCK(kernel_pmap);
 		error = pmap_change_props_locked(va, size,
-		    PROT_READ | PROT_WRITE, VM_MEMATTR_DEFAULT, -1, false);
+		    PROT_READ | PROT_WRITE, VM_MEMATTR_DEFAULT, -1, false,
+		    false);
 		PMAP_UNLOCK(kernel_pmap);
 		KASSERT(error == 0, ("%s: Failed to reset DMAP attributes: %d",
 		    __func__, error));
@@ -8781,6 +8797,10 @@ pmap_unmapbios(void *p, vm_size_t size)
 void
 pmap_page_set_memattr(vm_page_t m, vm_memattr_t ma)
 {
+	/* A page of a window: pcie_device_mappings(4) says what it gets. */
+	if ((m->flags & PG_FICTITIOUS) != 0)
+		ma = pcie_page_memattr(VM_PAGE_TO_PHYS(m), ma,
+		    pcie_access_of((m->oflags & VPO_FAKE_READONLY) == 0));
 	if (m->md.pv_memattr == ma)
 		return;
 
@@ -8795,6 +8815,41 @@ pmap_page_set_memattr(vm_page_t m, vm_memattr_t ma)
 	    pmap_change_attr(VM_PAGE_TO_DMAP(m), PAGE_SIZE,
 	    m->md.pv_memattr) != 0)
 		panic("memory attribute change on the direct map failed");
+}
+
+static void
+pmap_change_attr_lock(void)
+{
+
+	PMAP_LOCK(kernel_pmap);
+}
+
+static void
+pmap_change_attr_unlock(void)
+{
+
+	PMAP_UNLOCK(kernel_pmap);
+}
+
+/* One run of the change, with the pmap lock held by the caller. */
+static int
+pmap_change_attr_run(uint64_t va, uint64_t size, int mode, bool prepare)
+{
+
+	PMAP_LOCK_ASSERT(kernel_pmap, MA_OWNED);
+	return (pmap_change_props_locked((void *)(vm_offset_t)va, size,
+	    PROT_NONE, mode, -1, false, prepare));
+}
+
+/* Walk the actual entries even for addresses inside the direct map. */
+static bool
+pmap_change_attr_kextract(uint64_t va, uint64_t *pa)
+{
+
+	if (!VIRT_IN_DMAP(va) &&
+	    !(va >= VM_MIN_KERNEL_ADDRESS && va < VM_MAX_KERNEL_ADDRESS))
+		return (false);
+	return (pmap_extract_locked(kernel_pmap, va, pa));
 }
 
 /*
@@ -8819,12 +8874,17 @@ pmap_page_set_memattr(vm_page_t m, vm_memattr_t ma)
 int
 pmap_change_attr(void *va, vm_size_t size, int mode)
 {
-	int error;
 
-	PMAP_LOCK(kernel_pmap);
-	error = pmap_change_props_locked(va, size, PROT_NONE, mode, -1, false);
-	PMAP_UNLOCK(kernel_pmap);
-	return (error);
+	/*
+	 * The Device mappings of PCIe windows: a range that is partly RAM and
+	 * partly a window is changed in parts, each with the attribute that
+	 * pcie_device_mappings(4) gives it, with the pmap lock held across
+	 * the look at each page and every part, as the stock change holds it
+	 * across its one change; with the mappings off, one change.
+	 */
+	return (pcie_change_attr(pmap_change_attr_lock,
+	    pmap_change_attr_unlock, pmap_change_attr_kextract,
+	    pmap_change_attr_run, (vm_offset_t)va, size, mode));
 }
 
 int
@@ -8838,7 +8898,8 @@ pmap_change_dmap_attr(int mode)
 
 	PMAP_LOCK(kernel_pmap);
 	error = pmap_change_props_locked((void *)DMAP_MIN_ADDRESS,
-	    dmap_max_addr - DMAP_MIN_ADDRESS, PROT_NONE, mode, dmap_attr, true);
+	    dmap_max_addr - DMAP_MIN_ADDRESS, PROT_NONE, mode, dmap_attr,
+	    true, false);
 	if (error == 0)
 		dmap_attr = mode;
 	PMAP_UNLOCK(kernel_pmap);
@@ -8862,21 +8923,196 @@ pmap_change_prot(void *va, vm_size_t size, vm_prot_t prot)
 		return (EINVAL);
 
 	PMAP_LOCK(kernel_pmap);
-	error = pmap_change_props_locked(va, size, prot, -1, -1, false);
+	error = pmap_change_props_locked(va, size, prot, -1, -1, false,
+	    false);
 	PMAP_UNLOCK(kernel_pmap);
 	return (error);
 }
 
+/* Prepare aliases without writing the entry or remapping its table. */
+static pt_entry_t
+pmap_change_props_entry(pt_entry_t *ptep, vm_offset_t tmpva,
+    vm_size_t pte_size, pt_entry_t bits, pt_entry_t mask, bool prepare)
+{
+	pt_entry_t pte;
+	char *tmpptep;
+
+	if (prepare)
+		return (pmap_load(ptep));
+	tmpptep = 0;
+	if (tmpva <= (vm_offset_t)ptep &&
+	    tmpva + pte_size > (vm_offset_t)ptep) {
+		vm_paddr_t pte_pa;
+
+		mtx_lock(&cmap_lock);
+		tmpptep = cmap1_addr;
+		pte_pa = DMAP_TO_PHYS((vm_offset_t)ptep);
+		pmap_store(cmap1_pte, ATTR_AF |
+		    pmap_sh_attr | ATTR_S1_AP(ATTR_S1_AP_RW) |
+		    ATTR_S1_XN | ATTR_KERN_GP |
+		    ATTR_S1_IDX(VM_MEMATTR_WRITE_BACK) |
+		    PHYS_TO_PTE(pte_pa &~L3_OFFSET) | L3_PAGE);
+		dsb(ishst);
+		ptep = (pt_entry_t *)(tmpptep +
+		    ((vm_offset_t)ptep & PAGE_MASK));
+	}
+
+	/* Update the entry */
+	pte = pmap_load(ptep);
+	pte &= ~mask;
+	pte |= bits;
+
+	switch (pte_size) {
+	case L2C_SIZE:
+		pmap_update_strided(kernel_pmap, ptep, ptep +
+		    L2C_ENTRIES, pte, tmpva, L2_SIZE, L2C_SIZE,
+		    TLBI_TTL_L2);
+		break;
+	case L3C_SIZE:
+		pmap_update_strided(kernel_pmap, ptep, ptep +
+		    L3C_ENTRIES, pte, tmpva, L3_SIZE, L3C_SIZE,
+		    TLBI_TTL_L3);
+		break;
+	default:
+		/*
+		 * We are updating a single block or page entry,
+		 * so regardless of pte_size pass PAGE_SIZE in
+		 * order that a single TLB invalidation is
+		 * performed.
+		 */
+		pmap_update_entry(kernel_pmap, ptep, pte, tmpva,
+		    PAGE_SIZE, true);
+		break;
+	}
+
+	if (tmpptep != 0) {
+		pmap_clear(cmap1_pte);
+		pmap_s1_invalidate_page(kernel_pmap,
+		    (vm_offset_t)tmpptep, true, TLBI_TTL_L3);
+		mtx_unlock(&cmap_lock);
+	}
+
+	return (pte);
+}
+
+static vm_offset_t
+pmap_next_mapping(vm_offset_t va, int lvl)
+{
+
+	switch (lvl) {
+	case 1:
+		return ((va & ~L1_OFFSET) + L1_SIZE);
+	case 2:
+		return ((va & ~L2_OFFSET) + L2_SIZE);
+	case 3:
+		return (va + PAGE_SIZE);
+	default:
+		panic("Invalid DMAP table level: %d\n", lvl);
+	}
+}
+
+/* Return zero if a partial block cannot be demoted. */
+static vm_size_t
+pmap_change_props_demote(pt_entry_t **entry, int lvl, vm_offset_t tmpva,
+    vm_size_t remaining)
+{
+	pt_entry_t *ptep;
+	vm_size_t pte_size;
+
+	ptep = *entry;
+	switch (lvl) {
+	default:
+		panic("Invalid DMAP table level: %d\n", lvl);
+	case 1:
+		PMAP_ASSERT_L1_BLOCKS_SUPPORTED;
+		if ((tmpva & L1_OFFSET) == 0 &&
+		    (remaining) >= L1_SIZE) {
+			pte_size = L1_SIZE;
+			break;
+		}
+		ptep = pmap_demote_l1(kernel_pmap, ptep,
+		    tmpva & ~L1_OFFSET);
+		if (ptep == NULL)
+			return (0);
+		ptep = &ptep[pmap_l2_index(tmpva)];
+		/* FALLTHROUGH */
+	case 2:
+		if ((pmap_load(ptep) & ATTR_CONTIGUOUS) != 0) {
+			if ((tmpva & L2C_OFFSET) == 0 &&
+			    (remaining) >= L2C_SIZE) {
+				pte_size = L2C_SIZE;
+				break;
+			}
+			if (!pmap_demote_l2c(kernel_pmap, ptep,
+			    tmpva))
+				return (0);
+		}
+		if ((tmpva & L2_OFFSET) == 0 &&
+		    (remaining) >= L2_SIZE) {
+			pte_size = L2_SIZE;
+			break;
+		}
+		ptep = pmap_demote_l2(kernel_pmap, ptep, tmpva);
+		if (ptep == NULL)
+			return (0);
+		ptep = &ptep[pmap_l3_index(tmpva)];
+		/* FALLTHROUGH */
+	case 3:
+		if ((pmap_load(ptep) & ATTR_CONTIGUOUS) != 0) {
+			if ((tmpva & L3C_OFFSET) == 0 &&
+			    (remaining) >= L3C_SIZE) {
+				pte_size = L3C_SIZE;
+				break;
+			}
+			if (!pmap_demote_l3c(kernel_pmap, ptep,
+			    tmpva))
+				return (0);
+		}
+		pte_size = PAGE_SIZE;
+		break;
+	}
+	*entry = ptep;
+	return (pte_size);
+}
+
+static vm_prot_t
+pmap_change_props_prot(vm_offset_t base, vm_prot_t prot, pt_entry_t *bits,
+    pt_entry_t *mask)
+{
+
+	if (prot != VM_PROT_NONE) {
+		/* Don't mark the DMAP as executable. It never is on arm64. */
+		if (VIRT_IN_DMAP(base)) {
+			prot &= ~VM_PROT_EXECUTE;
+			/*
+			 * XXX Mark the DMAP as writable for now. We rely
+			 * on this in ddb & dtrace to insert breakpoint
+			 * instructions.
+			 */
+			prot |= VM_PROT_WRITE;
+		}
+
+		if ((prot & VM_PROT_WRITE) == 0) {
+			*bits |= ATTR_S1_AP(ATTR_S1_AP_RO);
+		}
+		if ((prot & VM_PROT_EXECUTE) == 0) {
+			*bits |= ATTR_S1_PXN;
+		}
+		*bits |= ATTR_S1_UXN;
+		*mask |= ATTR_S1_AP_MASK | ATTR_S1_XN;
+	}
+	return (prot);
+}
+
 static int
 pmap_change_props_locked(void *addr, vm_size_t size, vm_prot_t prot,
-    int mode, int old_mode, bool skip_unmapped)
+    int mode, int old_mode, bool skip_unmapped, bool prepare)
 {
 	vm_offset_t base, offset, tmpva, va;
 	vm_size_t pte_size;
 	vm_paddr_t pa;
 	pt_entry_t pte, *ptep;
 	pt_entry_t bits, mask, old_mode_bits, old_mode_mask;
-	char *tmpptep;
 	int lvl, rv;
 
 	PMAP_LOCK_ASSERT(kernel_pmap, MA_OWNED);
@@ -8903,33 +9139,13 @@ pmap_change_props_locked(void *addr, vm_size_t size, vm_prot_t prot,
 		old_mode_bits = ATTR_S1_IDX(old_mode);
 		old_mode_mask = ATTR_S1_IDX_MASK;
 	}
-	if (prot != VM_PROT_NONE) {
-		/* Don't mark the DMAP as executable. It never is on arm64. */
-		if (VIRT_IN_DMAP(base)) {
-			prot &= ~VM_PROT_EXECUTE;
-			/*
-			 * XXX Mark the DMAP as writable for now. We rely
-			 * on this in ddb & dtrace to insert breakpoint
-			 * instructions.
-			 */
-			prot |= VM_PROT_WRITE;
-		}
-
-		if ((prot & VM_PROT_WRITE) == 0) {
-			bits |= ATTR_S1_AP(ATTR_S1_AP_RO);
-		}
-		if ((prot & VM_PROT_EXECUTE) == 0) {
-			bits |= ATTR_S1_PXN;
-		}
-		bits |= ATTR_S1_UXN;
-		mask |= ATTR_S1_AP_MASK | ATTR_S1_XN;
-	}
+	prot = pmap_change_props_prot(base, prot, &bits, &mask);
 
 	for (tmpva = base; tmpva < base + size; ) {
 		ptep = pmap_pte(kernel_pmap, tmpva, &lvl);
-		if (ptep == NULL && !skip_unmapped) {
+		if (ptep == NULL && !skip_unmapped)
 			return (EINVAL);
-		} else if ((ptep == NULL && skip_unmapped) ||
+		if (ptep == NULL ||
 		    (pmap_load(ptep) & mask) == bits ||
 		    (pmap_load(ptep) & old_mode_mask) != old_mode_bits) {
 			/*
@@ -8939,19 +9155,7 @@ pmap_change_props_locked(void *addr, vm_size_t size, vm_prot_t prot,
 			 *  - The new attributes are already set
 			 *  - The expected attributes are incorrect
 			 */
-			switch (lvl) {
-			default:
-				panic("Invalid DMAP table level: %d\n", lvl);
-			case 1:
-				tmpva = (tmpva & ~L1_OFFSET) + L1_SIZE;
-				break;
-			case 2:
-				tmpva = (tmpva & ~L2_OFFSET) + L2_SIZE;
-				break;
-			case 3:
-				tmpva += PAGE_SIZE;
-				break;
-			}
+			tmpva = pmap_next_mapping(tmpva, lvl);
 		} else {
 			/* We can't demote/promote this entry */
 			MPASS((pmap_load(ptep) & ATTR_SW_NO_PROMOTE) == 0);
@@ -8961,111 +9165,13 @@ pmap_change_props_locked(void *addr, vm_size_t size, vm_prot_t prot,
 			 * only applies to part of the address range mapped by
 			 * the entry.
 			 */
-			switch (lvl) {
-			default:
-				panic("Invalid DMAP table level: %d\n", lvl);
-			case 1:
-				PMAP_ASSERT_L1_BLOCKS_SUPPORTED;
-				if ((tmpva & L1_OFFSET) == 0 &&
-				    (base + size - tmpva) >= L1_SIZE) {
-					pte_size = L1_SIZE;
-					break;
-				}
-				ptep = pmap_demote_l1(kernel_pmap, ptep,
-				    tmpva & ~L1_OFFSET);
-				if (ptep == NULL)
-					return (EINVAL);
-				ptep = &ptep[pmap_l2_index(tmpva)];
-				/* FALLTHROUGH */
-			case 2:
-				if ((pmap_load(ptep) & ATTR_CONTIGUOUS) != 0) {
-					if ((tmpva & L2C_OFFSET) == 0 &&
-					    (base + size - tmpva) >= L2C_SIZE) {
-						pte_size = L2C_SIZE;
-						break;
-					}
-					if (!pmap_demote_l2c(kernel_pmap, ptep,
-					    tmpva))
-						return (EINVAL);
-				}
-				if ((tmpva & L2_OFFSET) == 0 &&
-				    (base + size - tmpva) >= L2_SIZE) {
-					pte_size = L2_SIZE;
-					break;
-				}
-				ptep = pmap_demote_l2(kernel_pmap, ptep, tmpva);
-				if (ptep == NULL)
-					return (EINVAL);
-				ptep = &ptep[pmap_l3_index(tmpva)];
-				/* FALLTHROUGH */
-			case 3:
-				if ((pmap_load(ptep) & ATTR_CONTIGUOUS) != 0) {
-					if ((tmpva & L3C_OFFSET) == 0 &&
-					    (base + size - tmpva) >= L3C_SIZE) {
-						pte_size = L3C_SIZE;
-						break;
-					}
-					if (!pmap_demote_l3c(kernel_pmap, ptep,
-					    tmpva))
-						return (EINVAL);
-				}
-				pte_size = PAGE_SIZE;
-				break;
-			}
+			pte_size = pmap_change_props_demote(&ptep, lvl, tmpva,
+			    base + size - tmpva);
+			if (pte_size == 0)
+				return (EINVAL);
 
-			tmpptep = 0;
-			if (tmpva <= (vm_offset_t)ptep &&
-			    tmpva + pte_size > (vm_offset_t)ptep) {
-				vm_paddr_t pte_pa;
-
-				mtx_lock(&cmap_lock);
-				tmpptep = cmap1_addr;
-				pte_pa = DMAP_TO_PHYS((vm_offset_t)ptep);
-				pmap_store(cmap1_pte, ATTR_AF |
-				    pmap_sh_attr | ATTR_S1_AP(ATTR_S1_AP_RW) |
-				    ATTR_S1_XN | ATTR_KERN_GP |
-				    ATTR_S1_IDX(VM_MEMATTR_WRITE_BACK) |
-				    PHYS_TO_PTE(pte_pa &~L3_OFFSET) | L3_PAGE);
-				dsb(ishst);
-				ptep = (pt_entry_t *)(tmpptep +
-				    ((vm_offset_t)ptep & PAGE_MASK));
-			}
-
-			/* Update the entry */
-			pte = pmap_load(ptep);
-			pte &= ~mask;
-			pte |= bits;
-
-			switch (pte_size) {
-			case L2C_SIZE:
-				pmap_update_strided(kernel_pmap, ptep, ptep +
-				    L2C_ENTRIES, pte, tmpva, L2_SIZE, L2C_SIZE,
-				    TLBI_TTL_L2);
-				break;
-			case L3C_SIZE:
-				pmap_update_strided(kernel_pmap, ptep, ptep +
-				    L3C_ENTRIES, pte, tmpva, L3_SIZE, L3C_SIZE,
-				    TLBI_TTL_L3);
-				break;
-			default:
-				/*
-				 * We are updating a single block or page entry,
-				 * so regardless of pte_size pass PAGE_SIZE in
-				 * order that a single TLB invalidation is
-				 * performed.
-				 */
-				pmap_update_entry(kernel_pmap, ptep, pte, tmpva,
-				    PAGE_SIZE, true);
-				break;
-			}
-
-			if (tmpptep != 0) {
-				pmap_clear(cmap1_pte);
-				pmap_s1_invalidate_page(kernel_pmap,
-				    (vm_offset_t)tmpptep, true, TLBI_TTL_L3);
-				mtx_unlock(&cmap_lock);
-			}
-
+			pte = pmap_change_props_entry(ptep, tmpva, pte_size,
+			    bits, mask, prepare);
 			pa = PTE_TO_PHYS(pte);
 			if (!VIRT_IN_DMAP(tmpva) && PHYS_IN_DMAP(pa)) {
 				int dmap_mode;
@@ -9085,7 +9191,7 @@ pmap_change_props_locked(void *addr, vm_size_t size, vm_prot_t prot,
 				 */
 				rv = pmap_change_props_locked(
 				    PHYS_TO_DMAP(pa), pte_size,
-				    prot, dmap_mode, old_mode, true);
+				    prot, dmap_mode, old_mode, true, prepare);
 				if (rv != 0)
 					return (rv);
 			}
@@ -9094,7 +9200,7 @@ pmap_change_props_locked(void *addr, vm_size_t size, vm_prot_t prot,
 			 * If moving to a non-cacheable entry flush
 			 * the cache.
 			 */
-			if (mode == VM_MEMATTR_UNCACHEABLE)
+			if (!prepare && mode == VM_MEMATTR_UNCACHEABLE)
 				cpu_dcache_wbinv_range((void *)tmpva, pte_size);
 			tmpva += pte_size;
 		}

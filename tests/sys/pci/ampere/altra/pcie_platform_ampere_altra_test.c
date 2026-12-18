@@ -72,6 +72,8 @@ ATF_TC_BODY(every_row_of_the_platform_is_claimed_and_recognised, tc)
 		r = pcie_bridge_resolve(&id);
 		ATF_CHECK_EQ_MSG(r.props.ecam_read,
 		    PCIE_ECAM_MODE_ALIGNED_DWORD, "row %zu", i);
+		ATF_CHECK_EQ_MSG(r.props.windows, PCIE_WINDOWS_DEVICE,
+		    "row %zu", i);
 		ATF_CHECK_EQ_MSG(r.nclaims, 1U, "row %zu", i);
 		ATF_CHECK_STREQ(r.first_claim, PCIE_AMPERE_ALTRA_NAME);
 		fake_firmware(ACPI_TABLE_LOOKUP_FOUND, &t, false);
@@ -89,6 +91,7 @@ ATF_TC_BODY(every_row_of_the_platform_is_claimed_and_recognised, tc)
 	id.bus_end = 0xff;
 	r = pcie_bridge_resolve(&id);
 	ATF_CHECK_EQ(r.props.ecam_read, PCIE_ECAM_MODE_AS_ASKED);
+	ATF_CHECK_EQ(r.props.windows, PCIE_WINDOWS_AS_ASKED);
 	ATF_CHECK_EQ(r.nclaims, 0U);
 }
 

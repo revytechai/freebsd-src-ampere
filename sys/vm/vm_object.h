@@ -145,6 +145,7 @@ struct vm_object {
 		 */
 		struct {
 			TAILQ_HEAD(, vm_page) sgp_pglist;
+			bool sgp_readonly; /* Owner forbids writable maps. */
 		} sgp;
 
 		/*

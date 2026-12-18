@@ -1323,15 +1323,13 @@ PHYS_TO_VM_PAGE(vm_paddr_t pa)
 vm_page_t
 vm_page_getfake(vm_paddr_t paddr, vm_memattr_t memattr)
 {
-	vm_page_t m;
 
-	m = uma_zalloc(fakepg_zone, M_WAITOK | M_ZERO);
-	vm_page_initfake(m, paddr, memattr);
-	return (m);
+	return (vm_page_getfake_access(paddr, memattr, false));
 }
 
-void
-vm_page_initfake(vm_page_t m, vm_paddr_t paddr, vm_memattr_t memattr)
+static void
+vm_page_initfake_access(vm_page_t m, vm_paddr_t paddr, vm_memattr_t memattr,
+    bool readonly)
 {
 
 	if ((m->flags & PG_FICTITIOUS) != 0) {
@@ -1347,13 +1345,30 @@ vm_page_initfake(vm_page_t m, vm_paddr_t paddr, vm_memattr_t memattr)
 	/* Fictitious pages don't use "segind". */
 	m->flags = PG_FICTITIOUS;
 	/* Fictitious pages don't use "order" or "pool". */
-	m->oflags = VPO_UNMANAGED;
+	m->oflags = VPO_UNMANAGED | (readonly ? VPO_FAKE_READONLY : 0);
 	m->busy_lock = VPB_CURTHREAD_EXCLUSIVE;
 	/* Fictitious pages are unevictable. */
 	m->ref_count = 1;
 	pmap_page_init(m);
 memattr:
 	pmap_page_set_memattr(m, memattr);
+}
+
+void
+vm_page_initfake(vm_page_t m, vm_paddr_t paddr, vm_memattr_t memattr)
+{
+
+	vm_page_initfake_access(m, paddr, memattr, false);
+}
+
+vm_page_t
+vm_page_getfake_access(vm_paddr_t paddr, vm_memattr_t memattr, bool readonly)
+{
+	vm_page_t m;
+
+	m = uma_zalloc(fakepg_zone, M_WAITOK | M_ZERO);
+	vm_page_initfake_access(m, paddr, memattr, readonly);
+	return (m);
 }
 
 /*

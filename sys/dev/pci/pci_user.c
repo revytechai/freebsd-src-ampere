@@ -60,6 +60,8 @@
 #include <dev/pci/pcireg.h>
 #include <dev/pci/pcivar.h>
 
+#include <dev/pci/pcie_device_mappings.h>
+
 #include "pcib_if.h"
 #include "pci_if.h"
 
@@ -997,7 +999,16 @@ pci_bar_mmap(device_t pcidev, struct pci_bar_mmap *pbm)
 		error = EIO;
 		goto out;
 	}
+	/*
+	 * Report the base page's attribute.  Keep the original request for
+	 * each fault: a later page may be kept, and a Normal read attribute
+	 * would otherwise be mistaken for an uncacheable register request.
+	 * vm_mmap_object() below also sets prot as the maximum protection.
+	 */
 	obj->memattr = pbm->pbm_memattr;
+	obj->un_pager.sgp.sgp_readonly = (prot & VM_PROT_WRITE) == 0;
+	pbm->pbm_memattr = pcie_page_memattr(pbase, obj->memattr,
+	    pcie_access_of((prot & VM_PROT_WRITE) != 0));
 	flags = MAP_SHARED;
 	addr = 0;
 	if ((pbm->pbm_flags & PCIIO_BAR_MMAP_FIXED) != 0) {
