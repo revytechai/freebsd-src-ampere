@@ -73,4 +73,10 @@ int	swapueword8(volatile uint8_t *base, uint8_t *val);
 int	swapueword32(volatile uint32_t *base, uint32_t *val);
 #endif
 
+#ifdef _KERNEL
+struct trapframe;
+/* Emulate a misaligned access to a bulk window; 1 if it was done. */
+int	arm64_kern_align_fixup(struct trapframe *frame, uint64_t far);
+#endif
+
 #endif /* !_MACHINE_MD_VAR_H_ */
