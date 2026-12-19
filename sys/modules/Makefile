@@ -127,6 +127,7 @@ SUBDIR=	\
 	firewire \
 	firmware \
 	flash \
+	${_ftcam} \
 	${_ftgpio} \
 	${_ftwd} \
 	fusefs \
@@ -194,6 +195,7 @@ SUBDIR=	\
 	ip6_mroute_mod \
 	ip_mroute_mod \
 	${_ips} \
+	ir \
 	${_ipsec} \
 	${_ipw} \
 	${_ipwfw} \
@@ -807,6 +809,7 @@ _em=		em
 _enic=		enic
 _et=		et
 _exca=		exca
+_ftcam=		ftcam
 _ftgpio=	ftgpio
 _ftwd=		ftwd
 _hfsts=		hfsts
